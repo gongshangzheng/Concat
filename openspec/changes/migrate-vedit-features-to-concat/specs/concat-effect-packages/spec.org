@@ -1,0 +1,51 @@
+#+TITLE: Spec Delta — concat-effect-packages
+
+* Purpose
+
+Concat 的效果与模板都从用户目录装载，是声明式数据而不是代码。本能力定义我们投放的包在装载、校验、跨平台与模板实例化上的可观察行为。
+
+* ADDED Requirements
+
+** Requirement: 效果包从用户目录装载
+
+系统 SHALL 从应用配置目录下的 ~effects~ 装载效果与转场包，并在启动时与导入后各刷新一次。
+
+声明了后端不读取的参数、或读取了未声明的参数的包 MUST 被拒绝并报告；拒绝 MUST NOT 影响内置效果与已装载的其他包。
+
+*** Scenario: 参数与后端不一致
+- *GIVEN* 一个声明了 ~strength~ 参数但 FFmpeg 链未引用它的包
+- *WHEN* 应用启动并装载该包
+- *THEN* 该包不出现在效果列表，报告指明不一致之处，其他包照常可用
+
+** Requirement: 装载时校验着色器
+
+带着色器的包 SHALL 在装载时于 GPU 上按默认值与参数两端各跑一次，超时或结果异常的包 MUST 被拒绝。
+
+拒绝 MUST NOT 卡死窗口或设备，且被拒包的原因 SHALL 可读取。
+
+*** Scenario: 卡死设备的着色器
+- *GIVEN* 一个默认值下正常但极值下无限循环的着色器包
+- *WHEN* 该包被装载
+- *THEN* 校验超时后包被排除并报告，窗口仍可继续编辑
+
+** Requirement: 音频包跨平台一致
+
+以 FFmpeg 链实现的音频包 SHALL 在 macOS 与 Windows 上使用同一份包文件，并在相同参数下产生听感一致的结果。
+
+包 MUST 只使用目标平台 ffmpeg 构建中存在的滤镜；滤镜缺失时 SHALL 装载失败并指出滤镜名，MUST NOT 静默跳过。
+
+*** Scenario: Windows 上装载同一包
+- *GIVEN* 一个使用降噪与人声增强链的音频包
+- *WHEN* 在 Windows 构建中装载并应用
+- *THEN* 包可用且参数范围一致；若滤镜缺失则装载失败并报出滤镜名
+
+** Requirement: 模板包与随包字体
+
+系统 SHALL 支持从配置目录的 ~templates~ 装载模板包，实例化时把用户媒体填入槽位。
+
+模板包 MUST 自带其字体与素材；字体缺失时实例化 SHALL 明确失败并指出缺失字体，MUST NOT 回退到其他字体继续。
+
+*** Scenario: 实例化中文模板
+- *GIVEN* 一个带中文字体的讲解模板包与一段用户素材
+- *WHEN* 用户实例化该模板
+- *THEN* 生成新工程，槽位填入用户素材，标题与画面使用模板自带字体

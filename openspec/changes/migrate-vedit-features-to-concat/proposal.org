@@ -1,0 +1,114 @@
+#+TITLE: Proposal — 把 vedit 的口播能力迁到 Concat
+
+* Why
+
+Concat（~jub0t/Concat~，AGPL-3.0）是原生 Rust + wgpu 的 NLE，自带 GPU 实时预览、DeepFilterNet3 人声分离、whisper/parakeet 转写、TTS、157 个声明式效果包和内置 MCP 服务器。vedit（本仓，OpenFilm fork，MIT）是网页合成 + 无头 Chromium 渲染的智能体生产线，价值集中在中文口播的*编辑语义*：FunASR 逐字转写、气口检测、逐字审片裁剪、稿件对照、词表校对、审片反馈、Dashi 讲解模板、剪映/多 NLE 交付。
+
+两者互补但能力分散：中文口播的全流程今天只能在 vedit 里跑，而 vedit 的实时预览与手剪手感明显弱于 Concat；反过来，Concat 没有任何中文口播的编辑语义，转写只覆盖 whisper 擅长的场景。我们希望用 Concat 做手剪与交付端，就需要把这套中文口播能力搬到 Concat 侧，而不是长期维护两套互不相通的流程。
+
+本变更只做计划与结构决策：确定迁移分类、落点仓库、里程碑与验证标准，不写实现代码。
+
+* What Changes
+
+迁移按 Concat 真实的四个扩展面分成三类通道，每条通道的成本与风险差一个数量级，因此必须分开排期。
+
+** 通道 A：纯数据包（零 Rust，可立即验证）
+
+效果包与模板包都是运行时从用户目录加载的声明式数据，不需要改代码、不需要重新编译。
+
+- 效果包：$HOME/Library/Application Support/app.concat.editor/effects/<id>/ 下的 ~effect.toml~ 加 ~shader.wgsl~（画面）或 ~[ffmpeg] chain~（声音）。安装时会在 GPU 上跑一次 trial，坏包被拒绝并报告。
+- 音频链可以直接复用我们已验证的 FFmpeg 实践：~afftdn~、~highpass~、~deesser~、~acompressor~、~alimiter~、~loudnorm~ 等。
+- 模板包：config 目录 ~templates/<name>/~ 下的 ~template.json~、~template.concat~、~assets/~、~poster.jpg~。八套 Dashi 讲解模板改用这个格式承载，中文字体随 ~assets/~ 打包。
+
+** 通道 B：外部编排（MCP / HTTP API / CLI）
+
+Concat 的 ~concat --mcp~ 暴露约 40 个工具（工程、媒体、剪辑、字幕、关键帧、效果、模板、导出、取帧），另有 HTTP API 与 ~concat-cli~。我们已经成型的周边工程能力改成以 Concat 为目标：
+
+- 交付体检（首帧防黑、2 fps 联系表、切点条带、EBU R128）与多比例封面，改为读取 Concat 的导出产物，不再读 vedit 工程。
+- 长视频语义切片改为产出 Concat 工程可用的 EDL 片段序列。
+- 审片反馈从 vedit 的 ~.film/vedit-feedback.json~ 改挂在 Concat 工程目录旁，成为 Concat 可读的 sidecar，由 MCP 客户端读写。
+
+** 通道 C：核心补丁（必须改 Rust）
+
+编辑语义住在 ~concat-doc~（命令）、~concat-speech~（模型）、~concat-host~（任务）里，MCP 只能调用已存在的命令，不能新增命令，因此以下能力只有改代码一条路：
+
+- 中文逐字转写后端（FunASR Paraformer + FSMN-VAD + CT-Punc，或 SenseVoice-small）
+- 气口、静音与呼吸分析，输出可编辑的候选清单
+- 逐字审片裁剪：由词级时间戳驱动，同步裁剪画面、人声轨与字幕，一步撤销
+- 稿件对照与词表校对
+- 人声驱动的 BGM 自动让位（ducking）
+
+** 明确不迁移
+
+- 生成侧整条线（ComfyUI 连接器、Colab、Google Flow、本地生图）本次搁置。
+- vedit 自己的渲染管线与 OpenFilm 工程格式不迁，Concat 继续用 ~concat.json~ 与自己的时间线模型。
+- 我们不加运行时脚本插件（Concat 没有该扩展位，硬加等于自造一套沙箱）。
+
+* Non-Goals
+
+- 不改变 vedit 现有行为：本仓不删任何现有能力，中文口播流程在迁移完成前必须继续可用。
+- 不在本变更内实现任何一条通道；本变更只产出计划、结构与验收标准。
+- 不追求与上游 Concat 的功能对等或分叉收敛，上游同步策略在 design.org 讨论。
+- 不做 Concat 移动端（~concat-mobile~ / ~android-native~）适配。
+- 不重新实现 Concat 已有能力（人声分离、转写、字幕轨、TTS、波形、缩略图、模板实例化、编码导出）。
+
+* Capabilities
+
+** New Capabilities
+
+- ~specs/concat-chinese-speech/spec.org~ — 中文逐字转写、气口与静音分析、字词时间戳在编辑命令中的可用性。
+- ~specs/concat-editorial-review/spec.org~ — 逐字审片裁剪、稿件对照、词表校对、审片反馈 sidecar。
+- ~specs/concat-effect-packages/spec.org~ — 效果包与模板包的投放、中文字体打包、坏包拒绝与校验。
+- ~specs/concat-external-toolchain/spec.org~ — 交付体检、多比例封面、长视频切片、NLE 交接以 Concat 产物为输入。
+
+** Modified Capabilities
+
+无。本仓现有三个能力（~dashi-explainer-scenes~、~media-workflow-connectors~、~talking-head-workflow~）的 vedit 行为不变；若后续决定把 Dashi 模板的正本迁到 Concat，再单开变更修改 ~dashi-explainer-scenes~。
+
+* Impact
+
+** 需要决策的落点
+
+本变更的产物与未来实现代码很可能不在同一仓库：Concat 侧是 Rust，vedit 侧是 TypeScript 与 skills。落点未定，见 Open Questions 第一条；在确认前不写 design.org 与 tasks.org。
+
+** 影响的系统与接口
+
+- Concat 侧：~src/crates/concat-speech/src/transcribe.rs~（新转写后端）、~src/crates/concat-doc/src/commands/~（新编辑命令）、~src/crates/concat-api/src/contract.rs~（新方法，MCP 工具 schema 由此生成）、~src/crates/concat/src/panes/~（分析面板）、~src/crates/concat-effects/packages/~（新效果包）、config 目录 ~effects/~ 与 ~templates/~。
+- vedit 侧：~.agents/skills/audio-sfx-ducking~、~long-video-clipper~、~multi-ratio-cover~、~video-delivery-qa~ 四个 skill 的输入目标从 OpenFilm 工程改为 Concat 产物；~packages/openfilm/src/vedit-script-match.mjs~ 与 ~vedit-subtitle-ai.mjs~ 被抽成可复用的纯 CLI。
+- 分发与许可：Concat 为 AGPL-3.0；MIT 代码并入 AGPL 合法，反向不合法；对外发布二进制即触发源码开放义务。
+
+** 验证方式
+
+每条通道各有独立验收：通道 A 用 ~concat-cli check~ 校验效果包、用真实工程验证模板实例化；通道 B 用一次真实成片跑通体检与封面；通道 C 以同一段中文口播素材为准，比较迁移前后逐字稿、气口候选与裁剪结果是否一致。
+
+* Open Questions
+
+** 1. 变更落点与源码形态
+
+选项 A：新建 Concat fork（~gongshangzheng/Concat~，保留 ~jub0t~ 为 upstream），变更与实现同仓，另在 vedit 开一个小变更做 skill 适配。代价是多一个仓与一次 fork 维护。
+选项 B：全部落在 vedit 本仓。代价是产物与 Rust 代码分仓，orch 派活要跨仓。
+选项 C：两仓各一个变更，先写 Concat 侧。代价是两份计划需互相引用。
+
+** 2. 上游策略
+
+通用能力（中文转写后端、气口分析、逐字裁剪）提 PR 给上游，还是只在我们的分支演进？提 PR 的代价是评审周期与设计让步；不提的代价是长期 rebase。倾向：前三项提 PR，中文版式与审片流程留分支。
+
+** 3. 通道 C 的实现形态
+
+中文模型直接以 ONNX 内联进 ~concat-speech~（照 ~parakeet.rs~ 范式），还是先加一条"薄壳调外部 Python 子进程"的过渡路径？内联是一次到位但要背上 ONNX Runtime 依赖与模型分发；薄壳能一周内出结果但引入 Python 运行时依赖。
+
+** 4. 模型选型
+
+FunASR Paraformer 与 SenseVoice-small 的取舍未定，取决于对"呃""那个"等口语词的保留度、标点质量与模型体积。需要在同一段素材上做对比实验后再定。
+
+** 5. M1 是否纳入本变更
+
+通道 A 与通道 B（模板包、交付体检、封面）成本以人日计且零 Rust，可以先独立跑通。放进本变更会让首个可交付更早，但会扩大本变更范围。
+
+** 6. ducking 的归属
+
+FFmpeg 效果链是单输入模板，sidechain 让位需要跨轨自动化，可能只能改 doc 命令生成音量关键帧。先做可行性验证再决定是否纳入通道 C。
+
+** 7. 两套流程的长期关系
+
+迁移完成后 vedit 是保留为独立产品、退化为素材/切片工具，还是并行维护？这决定我们是否在两个仓之间长期同步中文能力。

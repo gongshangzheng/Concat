@@ -1,0 +1,112 @@
+#+TITLE: Design — 把 vedit 的口播能力迁到 Concat
+
+* 目标与约束
+
+目标是在 Concat 上跑通中文口播的完整链路：转写、气口分析、逐字裁剪、稿件对照、词表校对、审片反馈、模板化交付，并保持与上游可持续合并。约束是 Concat 为 AGPL-3.0 的快速演进项目（2026 年 12 月 1 日至 4 日实测四十个提交），任何长期分支都必须以低冲突为前提。
+
+* 决策
+
+** D1 落点与仓库拓扑
+
+在 $HOME/code/concat 建立 fork（外置盘，与现有代码同卷）。远端的 ~origin~ 指向我们的 fork，~upstream~ 指向 ~jub0t/Concat~。~master~ 只做上游镜像，我们的工作线是 ~vedit-zh~。
+
+本 OpenSpec 变更的权威副本 MOVED 到 fork 仓的 ~openspec/~ 下，vedit 内只留一行指针。理由是 ~orch run~ 以仓内变更为单位派活，产物与实现分仓会让每次派活都要跨仓。
+
+** D2 上游同步
+
+每周把 ~upstream/main~ 合并进 ~vedit-zh~，使用 ~--no-ff~ 保留来源，仓库级开启 ~git rerere~。合并周期不超过七天，因为上游日均约八个提交，拖长会让冲突从注册型扩散到逻辑型。
+
+增加守门检查：把我们对注册型文件（下一节列出）的改动行数与上游对比，超过阈值即失败。阈值按单处三行、单文件累计二十行。
+
+** D3 隔离结构与冲突热点
+
+新能力写成独立 crate：~src/crates/vedit-speech~、~vedit-editorial~、~vedit-audio~，workspace 成员表各加一行。效果包放在 ~src/crates/concat-effects/packages/concat.<name>/~，由于 ~build.rs~ 扫描目录生成内嵌表，新增包本身零冲突。
+
+需要触碰上游文件的地方只有四处，每处都是一次单行追加：
+
+- ~src/crates/concat-api/src/contract.rs~ 的方法表
+- ~src/crates/concat-doc/src/commands/~ 的模块注册
+- ~src/crates/concat/src/panes/~ 的面板注册
+- ~models/manifest.toml~ 的模型条目与镜像基址
+
+不动的边界：不改 ~concat.json~ 的文档格式版本（~FORMAT~ 常量保持为二），不重写调度与渲染结构，不引入上游未使用的新依赖（中文模型走已有的 ~ort~）。
+
+** D4 通道 C 的实现形态与模型
+
+采用内联 ONNX，通过已在依赖图中的 ~ort~ 运行，照 ~parakeet.rs~ 的范式实现；不采用 Python 子进程桥，理由是 Windows 上没有可依赖的 Python 与 ModelScope 环境，子进程桥会立刻退化为单平台能力。
+
+模型首选 SenseVoice-small：单模型同时给出标点与字级时间戳，覆盖中粤英日韩；备选 FunASR Paraformer 加 FSMN-VAD 加 CT-Punc，热词能力更强但需要三个模型。取舍先做 A/B 实验再定，判定标准是口语词保留度、标点质量与字级时间戳偏差。
+
+语音活动检测复用已内置的 silero 模型，不再引入新的 VAD。
+
+** D5 ducking 的实现路径
+
+FFmpeg 效果链是单输入模板，sidechain 让位需要跨轨，因此不能做成效果包。路径是：~vedit-audio~ 计算人声包络，生成 BGM 音量关键帧，由一个文档命令批量写入并可一步撤销。M4 先做可行性验证，若音质不及预期则退化为外部预渲染 BGM 后导入。
+
+** D6 外部工具链归属
+
+交付体检、多比例封面、长视频切片与 NLE 交接留在 vedit 仓，作为技能与命令行工具，输入契约改为 Concat 的导出产物与工程文件。这些不写 Rust，也不进 fork。
+
+** D7 Windows 可移植性
+
+Windows 是上游一等目标，因此我们的改动必须保持可移植：通道 C 用内联 ONNX 而非子进程；所有路径与目录经 ~concat-host/src/dirs.rs~ 的 ~AppDirs~ 取得；效果包只使用目标平台 ffmpeg 构建中存在的滤镜；模板包与中文字体随包分发，字体许可覆盖随二进制再分发。
+
+验收分两级：fork 的 CI 跑通 macOS 与 Windows 两个构建目标，真机做一次冒烟（打开工程、转写、裁剪、导出）。
+
+** D8 构建环境与磁盘预算
+
+工具链沿用外置盘上已有的 rustup（版本 1.95.0，与上游 ~src/rust-toolchain.toml~ 钉住的版本一致），~RUSTUP_HOME~ 与 ~CARGO_HOME~ 指向 ~/Volumes/LEGION_PSSD/toolchain~。
+
+~CARGO_TARGET_DIR~ 必须按仓独立设置：现有 ~toolchain/env.sh~ 把它写死到 ~target/torcho-core~，直接沿用会把 Concat 的产物倒进 torcho-core 的目录。
+
+预算：源码零点五吉字节，依赖与 ONNX Runtime 二至三吉字节，构建目录日常档六至十吉字节、开发档十二至二十吉字节，运行时模型三至六吉字节落在系统盘。外置盘当前可用一百七十六吉字节，系统盘可用四十六吉字节，均在预算内。
+
+日常用 ~--profile quick~ 迭代，出包用 ~release~，发版用 ~app~（fat LTO）。
+
+** D9 许可与发布
+
+Concat 为 AGPL-3.0。内部使用不触发义务；对外分发二进制即须提供对应源码。MIT 代码并入 AGPL 合法，反向不合法，因此不能把 Concat 的代码搬进 vedit。向上游提交需要签署其贡献条款、每个提交带 sign-off、基于 ~main~ 变基，并在动笔前先开 issue（其 CONTRIBUTING 明确大 PR 进 backlog）。
+
+* 组件与数据流
+
+#+BEGIN_SRC text
+素材 → concat-speech（SenseVoice + silero）→ 字级转写
+     → vedit-speech（气口、静音、呼吸）→ 候选清单
+     → vedit-editorial（逐字裁剪、稿件对照、词表校对）→ 文档命令（批量、可撤销）
+     → 时间线与字幕 → 导出（MP4 / ProRes / HDR）
+     → 外部工具（体检、封面、NLE 交接）
+#+END_SRC
+
+审片反馈以 sidecar 形式与工程同目录持久化，由面板与 MCP 双向读写。
+
+* 里程碑映射
+
+- M0 基线与隔离：fork、构建基线、合并守门（任务 1.x）
+- M1 通道 A 与 B：效果包、模板包、外部工具改输入（任务 2.x）
+- M2 中文语音：模型实验、模型镜像、转写后端、气口命令、面板、Windows 验证（任务 3.x）
+- M3 编辑语义：逐字裁剪、稿件对照、词表校对、审片反馈、端到端验收（任务 4.x）
+- M4 收尾：ducking、中文字体版式、上游 PR、归档（任务 5.x）
+
+* 验证策略
+
+命令级行为以 ~cargo test -p vedit-editorial~ 与 ~src/corpus/cases/~ 的样例固定；效果包用 ~concat-cli check~ 离线校验；跨平台以 fork CI 矩阵为准。
+
+端到端以同一段中文口播素材对齐迁移前后：字级时间戳偏差不超过一百毫秒，气口候选集匹配率不低于九成，裁剪后时长与人工审片结果一致。
+
+* 风险
+
+上游演进速度带来的合并成本是首要风险，缓解手段是每周合并、注册点单行追加与行数守门。
+
+其次是模型分发：上游把模型镜像在自己的 release 标签上，我们只能改基址一处，需要自建镜像并在校验失败时明确失败。
+
+第三是构建时长：Skia 让首次构建落在四十分钟到一小时以上，日常迭代必须依赖 ~quick~ 档与增量只要该档才有的增量缓存。
+
+第四是能力缺口：通道 C 需要 Rust，若团队不能持续投入，应把 M2 之后的任务拆给外部或先做薄壳实验，但不能因此回退到 Python 依赖形态。
+
+* 未决项
+
+落点按 D1 的 A 方案执行，需要一次明确确认后再 fork。
+
+模型选型依赖 M2 的实验结果。
+
+ducking 的可行性依赖 M4 的先行验证。

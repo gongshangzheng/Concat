@@ -1,0 +1,243 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DOING M0 基线与隔离
+:PROPERTIES:
+:ID: 0c2169a2-0b34-4f08-a111-a56208864dda
+:END:
+建立 fork、双远端、可重复构建与上游合并守门。这一阶段的产物决定后续所有任务能否低冲突地落地。
+
+** DONE fork Concat 并建立双远端
+:PROPERTIES:
+:ID: afb4c90a-2cf5-42a0-8711-1aaee2384e4f
+:END:
+把 ~jub0t/Concat~ fork 到 ~gongshangzheng/Concat~，克隆到 $HOME/code/concat，配置 ~origin~ 与 ~upstream~，建立 ~master~（上游镜像）与 ~vedit-zh~（工作线），开启 ~git rerere~。
+**** Acceptance Criteria
+~git remote -v~ 显示两个远端；~git log --oneline upstream/main -1~ 可取；~git config rerere.enabled~ 为 true；工作区干净。
+*** Evidence
+**** [PASS] 2026-12-05T09:09:19.902Z fork 到 gongshangzheng/Concat 成功（gh repo fork 返回 https://github.com/gongshangz...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 55eaecc81d98c61224ff78e84e6ae6cb018b72ee0690244aeadf79bcc074998d
+:RECORDED_AT: 2026-12-05T09:09:19.902Z
+:END:
+fork 到 gongshangzheng/Concat 成功（gh repo fork 返回 https://github.com/gongshangzheng/Concat，isFork=true）。克隆到 $HOME/code/concat（.git 114M），remote origin=git@github.com:gongshangzheng/Concat.git、upstream=git@github.com:jub0t/Concat.git（HTTPS 在该网络不可达，改用 SSH）。git fetch --unshallow 后 is-shallow-repository=false。工作分支 vedit-zh 自 origin/main d23fe5b1 建立，main 跟踪 origin/main。git config rerere.enabled=true。
+
+** DONE 把本变更迁到 fork 仓
+:PROPERTIES:
+:ID: bfa598c2-790b-477b-97ea-181f3f3de4dd
+:END:
+在 fork 仓执行 ~openspec init~（spec-driven-org），把 ~openspec/changes/migrate-vedit-features-to-concat~ 整体迁入，vedit 侧改为一行指针说明，避免两份计划分叉。
+**** Acceptance Criteria
+fork 仓 ~openspec validate migrate-vedit-features-to-concat~ 通过；vedit 仓内只剩指针说明；两处不出现同名变更的不同版本。
+*** Evidence
+**** [PASS] 2026-12-05T09:09:28.776Z fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spec-dri...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4e387afb39df294b165d92719f49dd1e3f16e668d45be27903a1b26fec4f35c6
+:RECORDED_AT: 2026-12-05T09:09:28.776Z
+:END:
+fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spec-driven-org。变更目录整体拷入 openspec/changes/migrate-vedit-features-to-concat（proposal/design/tasks + 四份 spec delta），fork 仓 openspec validate 通过。vedit 仓删除原变更目录，改为 openspec/changes/MOVED-TO-CONCAT.md 指针，vedit openspec list 显示 No active changes。
+
+** DOING 建立可重复的构建基线
+:PROPERTIES:
+:ID: ef703461-8e42-4446-8c87-77280fee600d
+:END:
+按 design 的 D8 导出 ~RUSTUP_HOME~ 与 ~CARGO_HOME~，把 ~CARGO_TARGET_DIR~ 独立到 fork 仓，用 ~cargo build --profile quick -p concat~ 编译成功，记录首次构建耗时与 ~target~ 体积。
+**** Acceptance Criteria
+~rustup show~ 显示 1.95.0；~cargo run -p concat~ 能开窗；首次耗时与 target 体积写入 evidence；未污染 ~toolchain/target/torcho-core~。
+
+** TODO 写上游合并守门检查
+:PROPERTIES:
+:ID: 4b36ef4a-8260-49b9-9e5f-e2c200919667
+:END:
+实现脚本比较我们相对 ~upstream/main~ 在注册型文件（~concat-api/src/contract.rs~、~concat-doc/src/commands~ 模块注册、~concat/src/panes~ 注册、~models/manifest.toml~）上的改动行数，超过设计阈值即失败。
+**** Acceptance Criteria
+在 ~contract.rs~ 加五行后脚本失败并指出文件与行数；回退后通过；脚本可在本地一条命令运行。
+
+* TODO M1 通道 A 与 B
+:PROPERTIES:
+:ID: f3c059e2-0765-432e-b1bb-01ca6e2cf249
+:END:
+只投放声明式数据包与改造外部工具，不写 Rust。这一阶段应能在两周内跑出第一个可用交付。
+
+** TODO 投放中文口播清理效果包
+:PROPERTIES:
+:ID: 4c60aaf0-9ad7-47c2-82c4-1ed24256cc6d
+:FILES: src/crates/concat-effects/packages/concat.zh-clean/**
+:END:
+在 ~src/crates/concat-effects/packages/concat.zh-clean/~ 写 ~effect.toml~（高通、降噪、去齿音、压缩、限幅的 FFmpeg 链）与 ~fixtures.toml~，参数与链严格对应。
+**** Acceptance Criteria
+~concat-cli check~ 通过；macOS 与 Windows 构建中参数范围一致；故意声明未被链引用的参数时装载被拒。
+
+** TODO 投放响度归一与削峰效果包
+:PROPERTIES:
+:ID: 7c207dc3-285c-4bd2-ab29-f2005ec4872e
+:END:
+新增响度归一包，使用 ~loudnorm~ 或等效链，暴露目标响度与峰值上限两个参数，参数与链严格对应。
+**** Acceptance Criteria
+~concat-cli check~ 通过；对同一素材应用后测得的 EBU R128 综合响度落在目标正负一 LU 内。
+
+** TODO 模板包打样与首次启动播种
+:PROPERTIES:
+:ID: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
+:END:
+先以一套讲解模板打样：~template.json~、~template.concat~、~assets/~（含中文字体与许可）、~poster.jpg~，并实现首次启动从随包目录播种到配置目录 ~templates/~。
+**** Acceptance Criteria
+干净用户目录启动后模板出现在列表中；实例化后槽位填入用户媒体、字体为模板自带；删除包内字体后实例化明确失败并指出字体名。
+
+** TODO 交付体检改吃 Concat 产物
+:PROPERTIES:
+:ID: ee8ebc74-2944-43ed-99d4-49d707aa1f1c
+:END:
+改造 ~.agents/skills/video-delivery-qa~，输入改为 Concat 导出的成片，报告增加输入来源标识。
+**** Acceptance Criteria
+对一条 Concat 导出成片输出完整报告（首帧、联系表、切点条带、R128、异常静音）；输入不可解码时明确失败而非产出空白报告。
+
+** TODO 封面与切片输入契约改造
+:PROPERTIES:
+:ID: 60a8c065-76ba-4fb1-8737-d5ad30bc99f8
+:END:
+把 ~multi-ratio-cover~ 与 ~long-video-clipper~ 的输入从 OpenFilm 工程改为 Concat 成片与工程元数据。
+**** Acceptance Criteria
+两技能各自对 Concat 产物跑通一次，输出比例与尺寸正确；切片结果能被 Concat 导入为片段序列。
+
+* TODO M2 中文语音
+:PROPERTIES:
+:ID: 16496a73-b5a2-49d2-9dc5-77f393d2727b
+:END:
+把中文转写与气口分析做成 Concat 内的一等能力。这一阶段开始动 Rust，是整条链路的地基。
+
+** TODO 中文模型 A/B 实验
+:PROPERTIES:
+:ID: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
+:END:
+在同一段二十秒中文口播上比较 SenseVoice-small 与 Paraformer 加 FSMN-VAD 加 CT-Punc：口语词保留、标点质量、字级时间戳偏差、模型体积与耗时。
+**** Acceptance Criteria
+实验脚本与结果表入仓；给出选型结论并回写 design 的 D4；结论含三项指标的实测数值。
+
+** TODO 模型镜像与清单条目
+:PROPERTIES:
+:ID: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
+:END:
+把选定模型镜像到 fork 的 release 标签，写入 ~models/manifest.toml~ 与引擎侧表（含 sha256），并把镜像基址改到我们自己的标签。
+**** Acceptance Criteria
+~scripts/models.py --check~ 通过；清空模型缓存后首次下载成功并校验通过；篡改 sha256 后下载被拒。
+
+** TODO 中文转写后端接入 concat-speech
+:PROPERTIES:
+:ID: af2278d8-17eb-4656-8e00-90ee953dea79
+:END:
+新增 ~src/crates/vedit-speech~ 并在 ~concat-speech~ 单行注册；实现 SenseVoice 推理、词级时间戳解码与标点，复用内置 silero 做切分。
+**** Acceptance Criteria
+~cargo test -p vedit-speech~ 通过；样例素材转写含口语词与标点，字级时间戳与人工标注偏差不超过一百毫秒；缺模型时失败并点名模型。
+
+** TODO 气口与静音分析命令
+:PROPERTIES:
+:ID: e04ce820-236e-4fc3-9500-52912d44584c
+:END:
+新增文档与 API 命令产出气口、静音、呼吸候选（源时间起止与建议入出点），并确认 MCP 工具 schema 由类型自动生成。
+**** Acceptance Criteria
+命令可通过 ~concat-cli api~ 调用并返回候选；候选不跨句；~concat --mcp~ 的工具列表出现对应工具且参数与 API 一致；取消时不落半成品。
+
+** TODO 分析面板接入窗口
+:PROPERTIES:
+:ID: 830f2940-ab2e-4280-b5df-2bf66935271a
+:END:
+在 ~src/crates/concat/src/panes/~ 新增口播分析面板：选择素材、显示阶段进度、取消与失败重试，界面文案走本地化文件。
+**** Acceptance Criteria
+面板可对素材跑完整分析与失败重试；取消后无残留产物；界面无硬编码文案。
+
+** TODO Windows 可移植性验证
+:PROPERTIES:
+:ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
+:END:
+在 fork 的 CI 跑通 macOS 与 Windows 构建目标，并在真机做一次冒烟：打开工程、中文转写、气口应用、导出。
+**** Acceptance Criteria
+CI 两个目标绿；真机记录版本、素材与四步操作结果；发现的问题要么修复，要么写入未决清单。
+
+* TODO M3 编辑语义
+:PROPERTIES:
+:ID: 0bcd7add-b327-4096-926d-c58f6faba5ac
+:END:
+在转写与气口之上建立审片语义：逐字裁剪、稿件对照、词表校对与审片反馈。这一阶段的产物决定中文口播是否真的比 vedit 好用。
+
+** TODO 逐字审片裁剪命令
+:PROPERTIES:
+:ID: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:END:
+新增 ~src/crates/vedit-editorial~ 与对应文档命令：由词级锚点生成批量裁剪，同步画面、人声轨与字幕，一次撤销。
+**** Acceptance Criteria
+~cargo test -p vedit-editorial~ 覆盖删除单字、删除跨句区间、锚点失效三种情形；应用后相邻词完整；一步撤销全还原；锚点失效整批拒绝。
+
+** TODO 稿件对照
+:PROPERTIES:
+:ID: b5d8b287-8e88-4f7f-9e4c-cebdbbb92283
+:END:
+实现录前稿与逐字稿的对照，标出漏说、多说、半句重来与稿中有意重复，不改写原始转写、不编造时码。
+**** Acceptance Criteria
+四类问题各有样例通过；原始转写文件字节不变；无法匹配的稿件片段只标注位置与邻近已匹配句。
+
+** TODO 词表校对
+:PROPERTIES:
+:ID: d644c1d5-e177-4bc1-b0c6-c39e3cb03462
+:END:
+实现工程级词表与批量应用，只改字幕显示文字；重新同步出现锚点歧义时标注冲突。
+**** Acceptance Criteria
+命中可预览并选择性应用；撤销只恢复字幕文字；原始转写与字级时间不变；冲突项被标出而非静默套用。
+
+** TODO 审片反馈 sidecar
+:PROPERTIES:
+:ID: 3ad64844-d537-470e-b98e-605073746f91
+:END:
+在工程目录旁新增反馈 sidecar（时间点、问题、可选截图、完成状态），面板与 MCP 双向读写，路径一律经 ~AppDirs~。
+**** Acceptance Criteria
+重开工程后三条批注可定位与编辑；素材移走后提示重定位；Windows 路径下同样可用。
+
+** TODO 端到端口播验收
+:PROPERTIES:
+:ID: f524296a-94b0-4ea9-a37c-dbeb00c27705
+:END:
+用同一段中文口播跑完整链路：转写、气口、逐字裁剪、稿件对照、词表校对、审片反馈、导出，并与 vedit 侧结果对齐比较。
+**** Acceptance Criteria
+记录素材、删减点与时长差异；字级时间戳偏差不超过一百毫秒；气口候选匹配率不低于九成；导出成片通过交付体检。
+
+* TODO M4 收尾与上游
+:PROPERTIES:
+:ID: 95766c54-e422-4a4e-b726-62355af9f63c
+:END:
+补齐 ducking 与中文版式，整理证据，并把通用能力推回上游。
+
+** TODO ducking 可行性验证
+:PROPERTIES:
+:ID: 3fc8636c-d08a-45d1-9f4e-fd2016da52a5
+:END:
+用 ~vedit-audio~ 计算人声包络并生成 BGM 音量关键帧，与外部预渲染方案比较听感与工作量。
+**** Acceptance Criteria
+给出可撤销关键帧方案的原型与对比听感记录；若不及预期，把退化为外部预渲染的决定写入 design。
+
+** TODO 中文字体与版式进模板
+:PROPERTIES:
+:ID: 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
+:END:
+把其余讲解模板改为模板包形态，字体随包分发并在包内声明许可。
+**** Acceptance Criteria
+每套模板实例化后中文字体正确、乱序取帧一致；缺字体时报错；许可文件随包存在。
+
+** TODO 向上游提交通用能力
+:PROPERTIES:
+:ID: 133242a3-9761-4bbe-ac91-c5928d74ca60
+:END:
+就中文转写后端、气口分析、逐字裁剪三项分别开 issue 并按贡献条款提交 PR（sign-off、基于 ~main~ 变基）。
+**** Acceptance Criteria
+三个 issue 有明确方案描述；至少一个 PR 进入评审；被拒项记录原因并保留在分支。
+
+** TODO 收尾与归档
+:PROPERTIES:
+:ID: 88d0110a-2f95-4db0-bb96-aaa533c6c0f9
+:END:
+整理证据、更新 vedit 侧指针、跑 ~openspec validate~ 与 ~openspec archive~，把未完成项写回未决清单。
+**** Acceptance Criteria
+变更归档成功；evidence 覆盖每个里程碑的实测记录；未完成项在归档说明中列明。
