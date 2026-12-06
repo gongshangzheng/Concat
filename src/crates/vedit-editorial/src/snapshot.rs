@@ -27,12 +27,20 @@
 //! degrade to a rough cut, guess at the mapping, or cut anyway: a cut is only
 //! worth having if the frame it lands on is the one the person asked for.
 //!
-//! This is not hypothetical on this machine: `media.import` records a file's
-//! duration as 0.7056 of what it is (it is filed separately as 3.8), so a clip
-//! built from an ordinary import plays at about 1.4173× and would have every cut
-//! planned from a transcript land about 40 % short. That kind of project should
-//! fail at the import, where the duration is recorded and can be fixed; what
-//! must not happen is a cut on the wrong tick that nobody is told about.
+//! The unit is the first ghost to lay: time here is `concat_doc`'s [`Tick`], of
+//! which a second is `TICKS_PER_SECOND` = 705 600 000, and nothing in this crate
+//! counts nanoseconds. `705_600_000 / 1_000_000_000` = 0.7056 is where a
+//! reported "`media.import` keeps 0.7056 of a file's duration" once came from:
+//! a tick read as a nanosecond, which made `14_112_000_000` read as 14.112 s
+//! rather than the 20 s it is. Nothing scaled a length, so there was no import
+//! to fix; 3.8 is that reckoning, and `concat-host/src/media_duration_tests.rs`
+//! is the guard that keeps the two clocks from drifting apart again.
+//!
+//! What there is to refuse is the pace that really is not 1 - and it is refused
+//! by name, [`Fail::NotAPlainPace`], never by guessing or degrading to a rough
+//! cut. [`Pace::is_own`] is exact - 1.0 or nothing - and a cut is only worth
+//! having if the frame it lands on is the one the person asked for. What must
+//! not happen is a cut on the wrong tick that nobody is told about.
 
 use concat_doc::model::{Content, ItemId, LaneId, LinkKind, Model, SequenceId, TimeMap, Title};
 use concat_doc::time::{Tick, TickLen};
