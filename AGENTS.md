@@ -68,8 +68,9 @@ things that come up every time:
    merge's failure reason and abandons the merge. Merge with
    `git -c rerere.enabled=false merge …`, or leave rerere off in this checkout.
 
-When a merge has to be finished by hand (the two cases above), run the gates
-yourself, then `openspec task start` / `task evidence` / `task done` for that task.
+`scripts/orch-premerge.sh <branch> <change>` does those three steps in order.
+When a merge still has to be finished by hand, run the gates yourself, then
+`openspec task start` / `task evidence` / `task done` for that task.
 
 ## Dispatching workers
 
@@ -86,6 +87,8 @@ yourself, then `openspec task start` / `task evidence` / `task done` for that ta
 - **Workers do not commit unless the task says so**, and they must not run
   `task done` (the planner owns OpenSpec state). Both belong in the task body, not
   in chat: `3.2` left its report and evidence uncommitted even after being told.
+- Wave 3 was dispatched with `pi` workers rather than `codex` and needed no
+  approvals at all; prefer them when the driver offers a choice.
 - Codex asks for approval on every new command prefix. `~/.codex/config.toml`
   carries `approval_policy = "never"` with `workspace-write` and writable roots for
   `/Volumes/LEGION_PSSD/toolchain`, the worktree root, and this checkout. Codex has

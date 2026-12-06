@@ -276,7 +276,7 @@ Herdr outcome: needs-human; status: status blocked
 :END:
 3.2 交付（分支 2 提交 024dd9a1 + f2bd0c54，合并 7c2bb38a）。模型镜像：fork 上创建 release models-v1，12 个资产含 SenseVoiceSmall(model.pt 936291369 B, sha 833ca2dc…) 与 Fa-zh(model.pt 158469618 B, sha f34ede55…)，来源均为 ModelScope 钉版 URL，逐个资产 sha256 与本地校验结果写入 models/mirror-report.md。清单与引擎侧表：models/manifest.toml +116、src/crates/concat-host/src/models.rs +139（镜像基址切到 models-v1）、scripts/models.py +19。集成 gate：typecheck Finished in 5m07s（cargo check，无 codegen）、verify 2.11s exit 0。合并冲突仅出现在 openspec 的 tasks.org/task-graph.json（每次运行都会重写），按 --ours 取主线，代码改动无冲突。越界文件 scripts/models.py 与 concat-host/src/models.rs 属镜像基址必要改动，已在 drift 账本记录。
 
-** TODO 中文转写后端接入 concat-speech
+** DOING 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
 :DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c
@@ -288,6 +288,25 @@ Herdr outcome: needs-human; status: status blocked
 交付要求（orch 派发，务必照做）：改动结束前必须 git commit 到你自己的 orch 分支（带 -s），未提交的改动 integrate 会判成 0 文件；随后按 Conclusion / Evidence / Uncovered 三段汇报，并用 openspec task evidence 记录 pass 证据（含实际命令与输出摘要）。不要自己运行 task done。
 **** Acceptance Criteria
 ~cargo test -p vedit-speech~ 通过；样例素材转写含口语词与标点，字级时间戳与人工标注偏差不超过一百毫秒；缺模型时失败并点名模型。
+*** Evidence
+**** [BLOCKED] 2026-12-06T10:55:00.548Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: c7d33893e3c78be4467eed5818f99f380aedb4cd0db8b48578ecebfee543b62c
+:RECORDED_AT: 2026-12-06T10:55:00.548Z
+:END:
+[orch:af2278d8-17eb-4656-8e00-90ee953dea79:blocked:t1sk]
+Outcome: success
+Terminal: t1sk
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
 
 ** TODO 气口与静音分析命令
 :PROPERTIES:
@@ -314,9 +333,11 @@ Herdr outcome: needs-human; status: status blocked
 :PROPERTIES:
 :ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
 :DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79, e04ce820-236e-4fc3-9500-52912d44584c, 830f2940-ab2e-4280-b5df-2bf66935271a
-:FILES: .github/workflows/build-app.yml
+:FILES: .github/workflows/build-app.yml,docs/windows-build.md
 :END:
-在 fork 的 CI 跑通 macOS 与 Windows 构建目标，并在真机做一次冒烟：打开工程、中文转写、气口应用、导出。
+
+
+执行方式（2026-12-06 起）：Windows 验证由 lamaison 机器上的独立 pi agent 承担，仓库在 D:\code\concat，任务书在仓库根 WINDOWS-VERIFY-BRIEF.md。它只允许新增 docs/windows-build.md 并提交到 windows-verify 分支，不改 src/**、不碰 openspec。因此本任务的写作用域应包含 docs/windows-build.md 与 .github/workflows/build-app.yml；CI 矩阵验证另行在 fork 上跑。
 **** Acceptance Criteria
 CI 两个目标绿；真机记录版本、素材与四步操作结果；发现的问题要么修复，要么写入未决清单。
 
@@ -464,7 +485,7 @@ Herdr outcome: needs-human; status: status blocked
 :END:
 5.1 交付（分支 2 提交 96dd1b8b + evidence 提交，合并 77148040）。原型成立：31.6s 素材、20ms 窗/10ms 跳、3159 帧包络，检出 15 段语音共 19.11s，生成 44 个音量关键帧（45 条编辑合成 1 个 batch，12KB RPC），应用/撤销/重做 44→0→44 且 one_step，分析耗时约 80–96ms。与外部 sidechain 不等价：语音段中位 A −15.01 dB vs B −14.09 dB；17 个停顿峰值 A 中位 −7.10（min −14.98 / max 0.01）vs B 0.00（min −2.42）；RMS 差 4.29 dB、最坏 22.67 dB；perceptually_close=false。release 确已执行：≥1.16s 停顿回到 0 dB，0.17–0.26s 短停顿因 hold 250ms+release 450ms 保持 −15 dB，属设计取舍而非缺陷。另发现导出把 80ms attack 塌成 20.48s 处 11.73 dB 台阶（volume=…:eval=frame 按音频帧求值，asetnsamples=n=64 可恢复斜坡），属上游 concat-media 问题。结论按 design D5 退化：M4 的 ducking 交付改用外部预渲染 BGM，关键帧原型保留但不作默认路径。集成 gate：cargo test -p vedit-audio 17 passed、cargo check -p concat-host Finished 13.82s。Cargo.lock 冲突取主线后由 cargo metadata 和解。
 
-** TODO 中文字体与版式进模板
+** DOING 中文字体与版式进模板
 :PROPERTIES:
 :ID: 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
 :DEPENDS_ON: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
@@ -475,6 +496,29 @@ Herdr outcome: needs-human; status: status blocked
 交付要求（orch 派发，务必照做）：改动结束前必须 git commit 到你自己的 orch 分支（带 -s），未提交的改动 integrate 会判成 0 文件；随后按 Conclusion / Evidence / Uncovered 三段汇报，并用 openspec task evidence 记录 pass 证据（含实际命令与输出摘要）。不要自己运行 task done。
 **** Acceptance Criteria
 每套模板实例化后中文字体正确、乱序取帧一致；缺字体时报错；许可文件随包存在。
+*** Evidence
+**** [BLOCKED] 2026-12-06T10:55:00.462Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: e6b6da2fe84aa49c9cb8024c549b2259b9e564424ea64e5aa7ec6e2862a8c420
+:RECORDED_AT: 2026-12-06T10:55:00.462Z
+:END:
+[orch:3eab7787-c9ca-4d01-9a6a-b2105aaff92b:blocked:t1sm]
+Outcome: success
+Terminal: t1sm
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/.worktrees/concat/orch-migrate-vedit-features-to-concat-5.2 (orch/migrate-vedit-features-to-concat/5.2)
+0.0%/1.0M (auto)                                                                                                                                                  opencode-go/deepseek-v4.1-flash • high
 
 ** TODO 向上游提交通用能力
 :PROPERTIES:
