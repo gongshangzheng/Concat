@@ -31,7 +31,17 @@ use vedit_speech::Models;
 use vedit_speech::bundle::Bundle;
 use vedit_speech::transcript::{Aligned, Transcript};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    // `Display` rather than `Debug`: what a run fails with is a sentence that
+    // names the model and the file, and that sentence is the useful thing to
+    // print.
+    if let Err(error) = run() {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut root = None;
     let mut wav = None;
     let mut reference = None;
