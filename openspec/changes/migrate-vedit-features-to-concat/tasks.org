@@ -206,7 +206,7 @@ verify: bash scripts/orch-gate.sh verify exited 0 in 221708ms
 
 drift: none
 
-** DOING 模型镜像与清单条目
+** DONE 模型镜像与清单条目
 :PROPERTIES:
 :ID: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
 :DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
@@ -268,6 +268,13 @@ Herdr outcome: needs-human; status: status blocked
     + 3 lines (⌃t to expand)
 
 • Ran ls -la experiments/model-ab/work 2>/dev/null; find /Volumes/LEGION_PSSD/Developer/caches/tmp -maxdepth 3 -iname '*sensevoice*' -o -iname '*fa-zh*' 2>/dev/null | head
+**** [PASS] 2026-12-06T07:39:03.939Z 3.2 交付（分支 2 提交 024dd9a1 + f2bd0c54，合并 7c2bb38a）。模型镜像：fork 上创建 release models-...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad
+:RECORDED_AT: 2026-12-06T07:39:03.939Z
+:END:
+3.2 交付（分支 2 提交 024dd9a1 + f2bd0c54，合并 7c2bb38a）。模型镜像：fork 上创建 release models-v1，12 个资产含 SenseVoiceSmall(model.pt 936291369 B, sha 833ca2dc…) 与 Fa-zh(model.pt 158469618 B, sha f34ede55…)，来源均为 ModelScope 钉版 URL，逐个资产 sha256 与本地校验结果写入 models/mirror-report.md。清单与引擎侧表：models/manifest.toml +116、src/crates/concat-host/src/models.rs +139（镜像基址切到 models-v1）、scripts/models.py +19。集成 gate：typecheck Finished in 5m07s（cargo check，无 codegen）、verify 2.11s exit 0。合并冲突仅出现在 openspec 的 tasks.org/task-graph.json（每次运行都会重写），按 --ours 取主线，代码改动无冲突。越界文件 scripts/models.py 与 concat-host/src/models.rs 属镜像基址必要改动，已在 drift 账本记录。
 
 ** TODO 中文转写后端接入 concat-speech
 :PROPERTIES:
