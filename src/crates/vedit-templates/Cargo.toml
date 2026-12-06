@@ -1,0 +1,18 @@
+[package]
+name = "vedit-templates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The explainer template bundles Concat ships, seeded into the user's template library on first launch."
+
+[dependencies]
+concat-doc.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

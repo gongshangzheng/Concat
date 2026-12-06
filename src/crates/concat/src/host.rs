@@ -73,6 +73,9 @@ impl Host {
     pub fn start(gpu: Option<Gpu>) -> Result<Host, String> {
         let dirs = AppDirs::locate()?;
         let _ = std::fs::create_dir_all(&dirs.config);
+        // The explainer templates this build carries, on the first launch
+        // that has never had them; see concat-host's templates.rs.
+        concat_host::templates::seed_bundled(&dirs.config);
         let host = Host {
             titles: Arc::new(concat_host::Titles::new(&dirs)),
             cutouts: Arc::new(concat_host::Cutouts::new(&dirs.data)),

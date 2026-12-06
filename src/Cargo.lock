@@ -1314,6 +1314,7 @@ dependencies = [
  "tempfile",
  "toml",
  "ureq 2.12.1",
+ "vedit-templates",
  "webpki-roots 0.26.11",
  "windows-sys 0.61.2",
 ]
@@ -7053,6 +7054,15 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "vedit-templates"
+version = "0.2.13"
+dependencies = [
+ "concat-doc",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "version_check"
