@@ -8,9 +8,9 @@
     }
   ],
   "integration": {
-    "buildCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo build --profile quick -p concat'",
-    "typecheckCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo check --profile quick -p concat-host -p vedit-templates'",
-    "verifyCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo test --profile quick -p concat-host --test templates_bundled_fonts'",
+    "buildCommand": "bash scripts/orch-gate.sh build",
+    "typecheckCommand": "bash scripts/orch-gate.sh typecheck",
+    "verifyCommand": "bash scripts/orch-gate.sh verify",
     "tester": {
       "enabled": false,
       "profile": "tester",
