@@ -144,13 +144,13 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 :END:
 multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-covers.mjs 成功，产出 cover-16x9 1920x1080、cover-3x4 1200x1600、cover-4x3 1600x1200，manifest 写入 covers-manifest.json（需先 pnpm install 与 playwright chromium-headless-shell，已就位）。long-video-clipper：新增 scripts/concat-import.mjs（提交 c453c81），经 concat-cli api 的 JSON-RPC 导入媒体并 addClipsInSequence、project.save。实测：两段 4s 素材建工程 qa-import，project.concat 中 items 为 a(0,4s)、b(4s,4s)，导出 qa-import.mp4 时长 8.000s；追加同一段后再跑，items 变三条（0/4/8s）共 12s，说明同名工程是追加而非覆盖。SKILL.md 已补第 4b 节用法。
 
-* TODO M2 中文语音
+* DOING M2 中文语音
 :PROPERTIES:
 :ID: 16496a73-b5a2-49d2-9dc5-77f393d2727b
 :END:
 把中文转写与气口分析做成 Concat 内的一等能力。这一阶段开始动 Rust，是整条链路的地基。
 
-** TODO 中文模型 A/B 实验
+** DONE 中文模型 A/B 实验
 :PROPERTIES:
 :ID: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
 :FILES: experiments/model-ab/**
@@ -158,6 +158,23 @@ multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-c
 在同一段二十秒中文口播上比较 SenseVoice-small 与 Paraformer 加 FSMN-VAD 加 CT-Punc：口语词保留、标点质量、字级时间戳偏差、模型体积与耗时。
 **** Acceptance Criteria
 实验脚本与结果表入仓；给出选型结论并回写 design 的 D4；结论含三项指标的实测数值。
+*** Evidence
+**** [PASS] 2026-12-06T04:34:08.794Z orch integrate migrate-vedit-features-to-concat: 3.1 integrated on vedit-zh (build exit 0 · typecheck pass · verify exit 0 · tester disabled; drift: none)
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3822e9e5eef57b89a7854e2237516d6335e5beb333bdc1148eda37c674f3e059
+:RECORDED_AT: 2026-12-06T04:34:08.794Z
+:END:
+[orch:integrate:4b718257-f6c2-4d4a-9139-8915cf3e3f74:pass]
+orch integrate migrate-vedit-features-to-concat · task 3.1 (id:4b718257-f6c2-4d4a-9139-8915cf3e3f74) · wave 0
+target: vedit-zh
+result: pass
+merge: orch/migrate-vedit-features-to-concat/3.1 -> vedit-zh at 22daec505e0a90471b2f85ea95fdc611ffc60dfd
+build: bash scripts/orch-gate.sh build exited 0
+typecheck: pass · bash scripts/orch-gate.sh typecheck; 0 blocking, 0 transitional diagnostic group(s)
+verify: bash scripts/orch-gate.sh verify exited 0 in 221708ms
+
+drift: none
 
 ** TODO 模型镜像与清单条目
 :PROPERTIES:
