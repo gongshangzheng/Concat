@@ -340,7 +340,7 @@ Herdr outcome: success; status: status idle
 :PROPERTIES:
 :ID: e04ce820-236e-4fc3-9500-52912d44584c
 :DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79
-:FILES: src/crates/vedit-speech/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/src/contract.rs
+:FILES: src/crates/vedit-speech/**,src/crates/concat-api/src/contract.rs,scripts/windows-zh-smoke.ps1,docs/windows-zh-smoke.md
 :RESOURCES: api-contract
 :END:
 新增文档与 API 命令产出气口、静音、呼吸候选（源时间起止与建议入出点），并确认 MCP 工具 schema 由类型自动生成。
