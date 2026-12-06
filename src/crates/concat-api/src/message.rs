@@ -27,6 +27,7 @@
 //! refusals.
 
 use crate::wire::{Command, ShapeStyle, TextStyle, VideoSettings};
+use concat_doc::commands as doc;
 use concat_host::export::Progress;
 use concat_host::media::MediaSummary;
 use concat_host::templates::TemplateInfo;
@@ -481,6 +482,52 @@ pub enum Request {
         digest: bool,
     },
 
+    /// Takes a stretch of what was said out of the timeline: the characters the
+    /// selection names, the candidates it names, or everything but the
+    /// characters it keeps. The picture, the sound and the subtitles are cut at
+    /// the same ticks, so what is left of them still lines up; a caption cue the
+    /// cut runs through keeps what is left of its words, timed again over what
+    /// is left of the speech.
+    ///
+    /// A read-only question, like `speech.candidates`: the plan is made and
+    /// handed back, and nothing is written, so there is no undo step to make.
+    /// The reply is the cut as **one batch of commands**, which `edit.apply`
+    /// makes as one edit and one step of undo, and a summary that says what each
+    /// command is for. Two calls with the same request give the same answer
+    /// while the timeline is the one the reply's identity names; a timeline that
+    /// has moved since would be cut where the plan says, which is not where the
+    /// person meant.
+    ///
+    /// A sequence whose linkage is on is refused: this call says where each lane
+    /// goes itself, and a linked lane would be moved by the ripple as well.
+    /// `setTimelineLinkage` turns it off.
+    #[serde(rename = "editorial.cut")]
+    EditorialCut {
+        /// The project folder.
+        path: String,
+        /// The clip the transcript was made from: its start is where the
+        /// transcript's clock zero sits, and the cut is clipped to what the clip
+        /// plays.
+        clip_id: String,
+        /// What was heard, with the time of every character.
+        transcript: TranscriptInput,
+        /// What to take out.
+        select: EditorialSelect,
+        /// Tracks to cut with the picture, over the ones the project already
+        /// ties to it: a second voice track, a read-aloud laid under the
+        /// picture. A caption lane is read as one whether it is named or not,
+        /// and every other track is left alone.
+        #[serde(default)]
+        lanes: Option<Vec<String>>,
+        /// The thresholds `select`'s candidates are read with, over the defaults
+        /// field by field. Not read for the other two selections.
+        #[serde(default)]
+        limits: Option<LimitsChange>,
+        /// What measured the sound, when the candidates are asked for breaths.
+        #[serde(default)]
+        envelope: Option<EnvelopeInput>,
+    },
+
     /// Holds the picture a video or image clip shows at `time`: the clip
     /// is split there and the still laid between its halves, the rest of
     /// its lane moved on by the hold - one undo step. A video's frame is
@@ -845,6 +892,8 @@ pub enum Reply {
     CaptionsEdited(Box<CaptionsEdited>),
     /// [`Request::SpeechCandidates`].
     Candidates(Box<CandidatesReport>),
+    /// [`Request::EditorialCut`]: the cut as one batch, and what it does.
+    Editorial(Box<EditorialPlan>),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -1924,4 +1973,232 @@ pub struct SentenceInfo {
     pub start_ms: f64,
     /// Its last character's end.
     pub end_ms: f64,
+}
+
+// ----- the editorial cut ---------------------------------------------------
+
+/// What to take out, for [`Request::EditorialCut`]: one of the three ways the
+/// review tools say it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum EditorialSelect {
+    /// The characters `[from, to)`, counted the way the transcript's `chars`
+    /// counts them, spaces left out. The cut runs from the first one's start to
+    /// the last one's end.
+    Chars {
+        /// The first character to delete.
+        from: usize,
+        /// One past the last.
+        to: usize,
+    },
+    /// The candidates with these indices, as `speech.candidates` gave them for
+    /// the same transcript (and the same envelope, when one is sent): each cut
+    /// runs over that candidate's `suggested` span.
+    Candidates {
+        /// Which candidates, in any order; a repeat counts once.
+        indices: Vec<usize>,
+    },
+    /// Everything but these characters: the gaps between the ranges, and
+    /// everything before the first and after the last, are what the cut takes.
+    Keep {
+        /// The ranges to keep, `[from, to)` each, in any order.
+        ranges: Vec<CharacterRange>,
+    },
+}
+
+/// A run of a transcript's characters, for [`EditorialSelect::Keep`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterRange {
+    /// The first character kept.
+    pub from: usize,
+    /// One past the last.
+    pub to: usize,
+}
+
+/// [`Request::EditorialCut`]'s reply: the cut as one batch of commands, and
+/// everything a person and a program can check it against.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialPlan {
+    /// The whole cut as one command: hand it to `edit.apply` as its `command`
+    /// and it lands as one transaction, one step of undo, undone by one undo.
+    /// Its `commands` are the batch, in the order they must run.
+    pub batch: Command,
+    /// Every stretch of the timeline taken out, in time order.
+    pub cuts: Vec<EditorialCut>,
+    /// What each lane the cut named lost.
+    pub lanes: Vec<EditorialLane>,
+    /// Every caption cue the cut changed, in time order.
+    pub captions: Vec<EditorialCaption>,
+    /// Where the sequence ended before the cut and after it.
+    pub duration: EditorialDuration,
+    /// One line per cut: where it is, how long, and what was said there.
+    pub summary: Vec<String>,
+    /// One line per command in the batch, in the same order, saying why it is
+    /// there.
+    pub notes: Vec<String>,
+    /// What the plan was made from.
+    pub identity: EditorialIdentity,
+}
+
+/// One stretch of the timeline taken out.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialCut {
+    /// Where it starts, in seconds on the timeline.
+    pub start: f64,
+    /// Where it ends.
+    pub end: f64,
+    /// How long it is, in seconds.
+    pub len: f64,
+    /// The characters of the transcript it takes out.
+    pub text: String,
+}
+
+/// What a cut did to one lane.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialLane {
+    /// The lane.
+    pub track_id: String,
+    /// What it was to the cut: `picture`, `voice` or `caption`.
+    pub role: String,
+    /// The clips taken out whole.
+    pub removed: Vec<String>,
+    /// The clip trimmed back to where the cut begins, if one was in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trimmed: Option<String>,
+}
+
+/// What a cut did to one caption cue.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialCaption {
+    /// The cue.
+    pub clip_id: String,
+    /// What it said before, and what it says now: empty when it went.
+    pub was: String,
+    /// The words it has left.
+    pub now: String,
+    /// How many characters were taken out of it.
+    pub removed_chars: usize,
+    /// Where it is now, in seconds, and how long.
+    pub start: f64,
+    /// How long it is now, in seconds.
+    pub len: f64,
+    /// Whether the cut left nothing of it, so it went.
+    pub gone: bool,
+}
+
+/// Where a sequence ended before a cut, and after it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialDuration {
+    /// The end of the longest lane before the cut, in seconds.
+    pub before: f64,
+    /// The same after it.
+    pub after: f64,
+    /// How much of the timeline the cuts take out: the sum of their lengths,
+    /// which is what `before - after` comes to when a cut is inside the lanes
+    /// it names.
+    pub removed: f64,
+}
+
+/// What a plan was made from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialIdentity {
+    /// The clip the transcript was made from.
+    pub clip_id: String,
+    /// The timeline it was planned on.
+    pub sequence_id: String,
+    /// Whether that timeline's linkage was on: a cut refuses one that is, so
+    /// this is always false.
+    pub linkage: bool,
+    /// Every lane the plan read, and what it read it as.
+    pub lanes: Vec<EditorialLaneRole>,
+    /// The transcript it was planned against.
+    pub transcript: TranscriptIdentity,
+    /// The timeline itself, lane by lane and clip by clip, as
+    /// `track:clip@start+len` in seconds. Two plans made against the same string
+    /// were made against the same timeline; any edit that moves a clip changes
+    /// it.
+    pub snapshot: String,
+}
+
+/// One lane of the timeline a plan was made on, and the role the cut read it as.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorialLaneRole {
+    /// The lane.
+    pub track_id: String,
+    /// What it was to the cut: `picture`, `voice`, `caption` or `other`.
+    pub role: String,
+}
+
+/// The plan's commands as the API spells them, for the reply's batch.
+///
+/// A plan is made of the document's own commands, and a caller makes it with
+/// `edit.apply`, so what a reply hands back has to be what `edit.apply` reads:
+/// this is the one place the two spellings meet. `None` for a command a cut does
+/// not make; a test holds every plan's batch to five kinds, all of them here.
+pub fn wire_command(command: &doc::Command) -> Option<Command> {
+    Some(match command {
+        doc::Command::Batch { commands } => Command::Batch {
+            commands: commands
+                .iter()
+                .map(wire_command)
+                .collect::<Option<Vec<Command>>>()?,
+        },
+        doc::Command::SplitClips { items, at } => Command::SplitClips {
+            clip_ids: items.iter().map(ToString::to_string).collect(),
+            time: at.display_seconds(),
+        },
+        doc::Command::RemoveClips { items, ripple } => Command::RemoveClips {
+            clip_ids: items.iter().map(ToString::to_string).collect(),
+            ripple: *ripple,
+        },
+        doc::Command::TrimClip {
+            item,
+            edge,
+            delta,
+            ripple,
+        } => Command::TrimClip {
+            clip_id: item.to_string(),
+            edge: match edge {
+                doc::Edge::Head => crate::wire::TrimEdge::Start,
+                doc::Edge::Tail => crate::wire::TrimEdge::End,
+            },
+            delta: delta.display_seconds(),
+            ripple: *ripple,
+        },
+        doc::Command::MoveClips { moves } => Command::MoveClips {
+            moves: moves
+                .iter()
+                .map(|step| crate::wire::ClipMove {
+                    clip_id: step.item.to_string(),
+                    start: step.start.display_seconds(),
+                    track_id: step.lane.map(|lane| lane.to_string()),
+                })
+                .collect(),
+        },
+        doc::Command::UpdateClip { item, patch } => Command::UpdateClip {
+            clip_id: item.to_string(),
+            patch: crate::wire::ClipPatch {
+                text: patch.title.as_ref().map(|title| Some(TextStyle::of(title))),
+                ..crate::wire::ClipPatch::default()
+            },
+        },
+        _ => return None,
+    })
 }

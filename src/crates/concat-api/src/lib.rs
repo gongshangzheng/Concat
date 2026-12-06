@@ -30,6 +30,8 @@
 
 #[cfg(feature = "schema")]
 mod contract;
+#[cfg(test)]
+mod editorial_tests;
 mod job;
 pub mod message;
 #[cfg(test)]
@@ -638,6 +640,17 @@ impl Api {
                 digest,
             } => Ok(Reply::Candidates(Box::new(self.speech_candidates(
                 &path, &clip_id, transcript, envelope, limits, digest,
+            )?))),
+            Request::EditorialCut {
+                path,
+                clip_id,
+                transcript,
+                select,
+                lanes,
+                limits,
+                envelope,
+            } => Ok(Reply::Editorial(Box::new(self.editorial_cut(
+                &path, &clip_id, transcript, select, lanes, limits, envelope,
             )?))),
             Request::ClipsFreeze {
                 path,
@@ -1907,6 +1920,192 @@ impl Api {
         Ok(report)
     }
 
+    /// [`Request::EditorialCut`]: a selection on a transcript planned into one
+    /// batch of document commands, with the summary that says what each of them
+    /// is for.
+    ///
+    /// Nothing here writes. The plan is a function of the timeline as it stands,
+    /// the transcript and the selection, and the caller makes it with
+    /// `edit.apply` - which is where the transaction and the one step of undo
+    /// come from, and why this call can be synchronous and read-only and still
+    /// hand back an edit. A timeline that cannot be cut - one whose lanes are
+    /// linked, one that does not cover the stretch, a selection past the
+    /// transcript, a cut that would leave less than a frame beside it - is
+    /// refused by name before a single command is made.
+    fn editorial_cut(
+        &self,
+        path: &str,
+        clip_id: &str,
+        transcript: message::TranscriptInput,
+        select: message::EditorialSelect,
+        lanes: Option<Vec<String>>,
+        limits: Option<message::LimitsChange>,
+        envelope: Option<message::EnvelopeInput>,
+    ) -> Result<message::EditorialPlan, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let no_clip = || ApiError::invalid(format!("no clip {clip_id} on the timeline"));
+        let anchor: ItemId = clip_id.parse().map_err(|_| no_clip())?;
+        let Some(item) = document.items.get(anchor) else {
+            return Err(no_clip());
+        };
+        let Some(home) = document.lanes.get(item.lane) else {
+            return Err(no_clip());
+        };
+        let sequence = home.sequence;
+        let declared = (transcript.timing.clone(), transcript.source.clone());
+        let transcript = transcript_of(&transcript)?;
+
+        let mut linked: Vec<dm::LaneId> = Vec::new();
+        for track in lanes.unwrap_or_default() {
+            let lane: dm::LaneId = track.parse().map_err(|_| {
+                ApiError::invalid(format!("no track {track} on the timeline {sequence}"))
+            })?;
+            linked.push(lane);
+        }
+        let snapshot = vedit_editorial::Snapshot::of(&document, sequence, anchor, &linked)
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+
+        // The candidates a selection by index counts into: the same analysis
+        // `speech.candidates` serves, on the same two inputs, so index 3 is the
+        // fourth gap that call reported.
+        let mut found = Vec::new();
+        if matches!(select, message::EditorialSelect::Candidates { .. }) {
+            let (effective, _) = gaps_limits(limits.as_ref());
+            let points = gaps_points(envelope.as_ref());
+            vedit_speech::candidates::check(&transcript, points.as_deref(), effective)
+                .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+            found = vedit_speech::candidates::candidates(&transcript, points.as_deref(), effective);
+        }
+
+        let selection = match &select {
+            message::EditorialSelect::Chars { from, to } => vedit_editorial::Selection::Chars {
+                from: *from,
+                to: *to,
+            },
+            message::EditorialSelect::Candidates { indices } => {
+                vedit_editorial::Selection::Candidates {
+                    indices: indices.clone(),
+                }
+            }
+            message::EditorialSelect::Keep { ranges } => vedit_editorial::Selection::Keep {
+                ranges: ranges.iter().map(|range| (range.from, range.to)).collect(),
+            },
+        };
+        let plan = vedit_editorial::plan(&vedit_editorial::Request {
+            snapshot: &snapshot,
+            transcript: &transcript,
+            selection: &selection,
+            candidates: &found,
+        })
+        .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+
+        let batch = message::wire_command(&plan.batch()).ok_or_else(|| {
+            ApiError::failed("a plan held a command the API has no spelling for".to_owned())
+        })?;
+        let summary = &plan.summary;
+        let role_of = |lane: dm::LaneId| {
+            snapshot
+                .lanes
+                .iter()
+                .find(|entry| entry.lane == lane)
+                .map_or("other", |entry| role_name(entry.role))
+        };
+        // The timeline itself, as one line: two calls made against the same line
+        // were made against the same clips in the same places.
+        let snapshot_id = snapshot
+            .lanes
+            .iter()
+            .map(|entry| {
+                let clips: Vec<String> = entry
+                    .clips
+                    .iter()
+                    .map(|clip| {
+                        format!(
+                            "{}@{:.3}+{:.3}",
+                            clip.item,
+                            clip.start.display_seconds(),
+                            clip.len.dur().display_seconds()
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{}:{}[{}]",
+                    entry.lane,
+                    role_name(entry.role),
+                    clips.join(",")
+                )
+            })
+            .collect::<Vec<String>>()
+            .join("; ");
+
+        Ok(message::EditorialPlan {
+            batch,
+            cuts: summary
+                .cuts
+                .iter()
+                .map(|cut| message::EditorialCut {
+                    start: cut.start.display_seconds(),
+                    end: cut.end.display_seconds(),
+                    len: cut.len().dur().display_seconds(),
+                    text: cut.text.clone(),
+                })
+                .collect(),
+            lanes: summary
+                .lanes
+                .iter()
+                .map(|lane| message::EditorialLane {
+                    track_id: lane.lane.to_string(),
+                    role: role_of(lane.lane).to_owned(),
+                    removed: lane.removed.iter().map(ToString::to_string).collect(),
+                    trimmed: lane.trimmed.map(|item| item.to_string()),
+                })
+                .collect(),
+            captions: summary
+                .captions
+                .iter()
+                .map(|cue| message::EditorialCaption {
+                    clip_id: cue.item.to_string(),
+                    was: cue.was.clone(),
+                    now: cue.now.clone(),
+                    removed_chars: cue.removed,
+                    start: cue.start.display_seconds(),
+                    len: cue.len.dur().display_seconds(),
+                    gone: cue.gone,
+                })
+                .collect(),
+            duration: message::EditorialDuration {
+                before: summary.before.display_seconds(),
+                after: summary.after.display_seconds(),
+                removed: summary.removed.display_seconds(),
+            },
+            summary: summary.lines.clone(),
+            notes: summary.notes.clone(),
+            identity: message::EditorialIdentity {
+                clip_id: clip_id.to_owned(),
+                sequence_id: sequence.to_string(),
+                linkage: snapshot.linkage,
+                lanes: snapshot
+                    .lanes
+                    .iter()
+                    .map(|entry| message::EditorialLaneRole {
+                        track_id: entry.lane.to_string(),
+                        role: role_name(entry.role).to_owned(),
+                    })
+                    .collect(),
+                transcript: message::TranscriptIdentity {
+                    timing: declared.0,
+                    source: declared.1,
+                    chars: transcript.chars.len(),
+                    sentences: transcript.sentences.len(),
+                    first_ms: transcript.chars.first().map_or(0.0, |char| char.start_ms),
+                    last_ms: transcript.chars.last().map_or(0.0, |char| char.end_ms),
+                },
+                snapshot: snapshot_id,
+            },
+        })
+    }
+
     /// [`Request::ClipsFreeze`]: what the window's Freeze does - the still
     /// written through the same `concat_host::media::freeze_still`, then
     /// the command that splits and holds.
@@ -2250,6 +2449,105 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
 }
 
 /// One span of the gap analysis, as the API spells it.
+/// The transcript a request carries, or the reason it is not one.
+///
+/// The same reading `speech.candidates` makes: a character is one character, its
+/// times are numbers, and its times are in order, because a cut planned on times
+/// that are not times lands on the wrong frame.
+fn transcript_of(input: &message::TranscriptInput) -> Result<vedit_speech::Transcript, ApiError> {
+    let mut chars = Vec::with_capacity(input.chars.len());
+    for (index, char) in input.chars.iter().enumerate() {
+        let mut given = char.ch.chars();
+        let Some(ch) = given.next() else {
+            return Err(ApiError::invalid(format!(
+                "character {index} is an empty string"
+            )));
+        };
+        if given.next().is_some() {
+            return Err(ApiError::invalid(format!(
+                "character {index} is {:?}, which is more than one character",
+                char.ch
+            )));
+        }
+        chars.push(vedit_speech::Char {
+            ch,
+            start_ms: char.start_ms,
+            end_ms: char.end_ms,
+        });
+    }
+    vedit_speech::Transcript::from_chars(chars).map_err(|fail| ApiError::invalid(fail.to_string()))
+}
+
+/// The thresholds a request asks for: the defaults with the fields it set folded
+/// in, and the names of the fields it set, in the order the reply spells them.
+fn gaps_limits(change: Option<&message::LimitsChange>) -> (vedit_speech::Limits, Vec<String>) {
+    let mut settled = vedit_speech::Limits::default();
+    let mut overridden: Vec<String> = Vec::new();
+    let Some(change) = change else {
+        return (settled, overridden);
+    };
+    for (name, given, effective) in [
+        (
+            "minSilenceMs",
+            change.min_silence_ms,
+            &mut settled.min_silence_ms,
+        ),
+        ("minPauseMs", change.min_pause_ms, &mut settled.min_pause_ms),
+        (
+            "minBreathMs",
+            change.min_breath_ms,
+            &mut settled.min_breath_ms,
+        ),
+        (
+            "maxBreathMs",
+            change.max_breath_ms,
+            &mut settled.max_breath_ms,
+        ),
+        (
+            "breathDbLow",
+            change.breath_db_low,
+            &mut settled.breath_db_low,
+        ),
+        (
+            "breathDbHigh",
+            change.breath_db_high,
+            &mut settled.breath_db_high,
+        ),
+        ("leadMs", change.lead_ms, &mut settled.lead_ms),
+        ("tailMs", change.tail_ms, &mut settled.tail_ms),
+    ] {
+        if let Some(value) = given {
+            *effective = value;
+            overridden.push(name.to_owned());
+        }
+    }
+    (settled, overridden)
+}
+
+/// The envelope a request carries, when it carries one.
+fn gaps_points(input: Option<&message::EnvelopeInput>) -> Option<Vec<vedit_speech::EnvelopePoint>> {
+    input.map(|input| {
+        input
+            .points
+            .iter()
+            .map(|point| vedit_speech::EnvelopePoint {
+                at_ms: point.at_ms,
+                db: point.db,
+            })
+            .collect()
+    })
+}
+
+/// What a lane was to a cut, as the API spells it.
+fn role_name(role: vedit_editorial::Role) -> &'static str {
+    match role {
+        vedit_editorial::Role::Picture => "picture",
+        vedit_editorial::Role::Voice => "voice",
+        vedit_editorial::Role::Caption => "caption",
+        vedit_editorial::Role::Other => "other",
+    }
+}
+
 fn span_info(span: vedit_speech::Span) -> message::SpanInfo {
     message::SpanInfo {
         start_ms: span.start_ms,

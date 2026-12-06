@@ -20,6 +20,9 @@ concat-speech.workspace = true
 # inference runtime to answer where the pauses are - the two models stay with
 # whoever made the transcript.
 vedit-speech = { workspace = true }
+# The editorial cut: a selection on a transcript planned into one batch of
+# document commands, which `editorial.cut` hands back for `edit.apply` to make.
+vedit-editorial.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 # The frame method hands back a PNG: the one picture format every

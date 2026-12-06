@@ -39,6 +39,11 @@ vedit-templates = { path = "crates/vedit-templates" }
 # ONNX runtime. Building the crate itself - `cargo test -p vedit-speech`, every
 # example - still uses its own defaults, which include them.
 vedit-speech = { path = "crates/vedit-speech", default-features = false }
+# The editorial cut: a selection on the transcript turned into one batch of
+# document commands that trims the picture, the voice and the subtitles
+# together. Pure arithmetic over `concat-doc`'s commands and `vedit-speech`'s
+# transcript, so it opens nothing either.
+vedit-editorial = { path = "crates/vedit-editorial" }
 
 # float_roundtrip: every number a save writes is read back as the same
 # number. Without it the parser is faster and a last digit off for about

@@ -1,0 +1,29 @@
+[package]
+name = "vedit-editorial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The editorial cut: what a person means by 'delete these characters' made into one batch of document commands that trims the picture, the voice track and the subtitles together, and undoes as one step."
+
+[dependencies]
+# The document's own terms: the commands a cut is made of, whole ticks, and
+# the title a caption cue keeps its words in.
+concat-doc.workspace = true
+# The character-timed transcript 3.4 delivers and the candidates 3.5 derives:
+# what a cut is asked for in, and what the pause suggestions are measured
+# against. Without the `graphs` feature, as the workspace entry has it - the
+# arithmetic here opens no inference runtime.
+vedit-speech.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The tests plan a cut against a real document, apply it through the document's
+# own `run`, and undo it: the same two crates, named again because an
+# integration test links what is written here.
+concat-doc.workspace = true
+vedit-speech.workspace = true
+
+[lints]
+workspace = true
