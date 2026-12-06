@@ -347,6 +347,13 @@ impl AnalysisPane {
             AnalysisMsg::Row(index) => {
                 if let Some(row) = self.found.get(index) {
                     studio.seek(row.at as f32);
+                    log::info!(
+                        "analysis: playhead to {:.3} s · {} {} · {}",
+                        row.at,
+                        row.kind,
+                        row.suggested,
+                        row.detail
+                    );
                 }
             }
         }
@@ -645,24 +652,45 @@ fn analyse(job: &Job, cancel: &AtomicBool, report: &dyn Fn(Step)) -> Ended {
 /// Decodes the window, opens the two models, transcribes it and finds the
 /// gaps; stopping whenever the flag says so.
 fn run(job: &Job, cancel: &AtomicBool, report: &dyn Fn(Step)) -> Result<Outcome, Stop> {
+    // The run's trail, said where each stage really begins: a machine that
+    // ran this panel can be read back from the log afterwards, stage by
+    // stage, without the screen.
+    log::info!(
+        "analysis: decoding {:.2} s of sound from {:.2} s",
+        job.window,
+        job.source_start
+    );
     let pcm = decode(job, cancel, report)?;
+    log::info!(
+        "analysis: decoded {} samples · {:.2} s at 16 kHz",
+        pcm.len(),
+        pcm.len() as f64 / f64::from(RATE)
+    );
     if cancel.load(Ordering::Relaxed) {
         // Nothing was made that anyone would miss; the stop is the answer.
         return Err(Stop::Cancelled);
     }
+    log::info!("analysis: opening the models · {}", job.models.display());
     let bundle = Bundle::open(&job.models).map_err(|fail| Stop::Failed(fail.to_string()))?;
     let models = open_models(&bundle, cancel, report)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(Stop::Cancelled);
     }
     report(Step::Transcribing);
+    log::info!("analysis: transcribing");
     let transcript = models
         .transcript(&pcm)
         .map_err(|fail| Stop::Failed(fail.to_string()))?;
+    log::info!(
+        "analysis: heard {} characters in {} sentence(s)",
+        transcript.chars.len(),
+        transcript.sentences.len()
+    );
     if cancel.load(Ordering::Relaxed) {
         return Err(Stop::Cancelled);
     }
     report(Step::Finding);
+    log::info!("analysis: finding the gaps");
     let envelope = envelope_of(&pcm);
     let limits = Limits::default();
     gaps::check(&transcript, envelope.as_deref(), limits)
@@ -723,20 +751,24 @@ fn decode(job: &Job, cancel: &AtomicBool, report: &dyn Fn(Step)) -> Result<Vec<f
     Ok(samples)
 }
 
-/// Opens the two graphs, reporting one step per model as it opens them.
+/// Opens the two graphs, reporting - and logging - one step per model as it
+/// opens them.
 fn open_models(
     bundle: &Bundle,
     cancel: &AtomicBool,
     report: &dyn Fn(Step),
 ) -> Result<vedit_speech::Models, Stop> {
-    let of = vedit_speech::bundle::MODELS.len() as u32;
-    report(Step::Loading { which: 0, of });
-    // The graphs' own callback runs once per model, before it is read; the
-    // count is what the panel says while each one is being opened.
+    let models = vedit_speech::bundle::MODELS;
+    let of = models.len() as u32;
     let mut opened = 0u32;
     let mut loading = || {
         opened += 1;
         report(Step::Loading { which: opened, of });
+        let name = models
+            .get(opened.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or("the model");
+        log::info!("analysis: opening the {name} model ({opened} of {of})");
     };
     let models = vedit_speech::Models::open(bundle, &mut loading)
         .map_err(|fail| Stop::Failed(fail.to_string()))?;
