@@ -111,6 +111,20 @@ Recorded at: 2026-12-06T01:39:53.806Z
 先以一套讲解模板打样：~template.json~、~template.concat~、~assets/~（含中文字体与许可）、~poster.jpg~，并实现首次启动从随包目录播种到配置目录 ~templates/~。
 **** Acceptance Criteria
 干净用户目录启动后模板出现在列表中；实例化后槽位填入用户媒体、字体为模板自带；删除包内字体后实例化明确失败并指出字体名。
+*** Evidence
+**** [BLOCKED] 2026-12-06T07:24:34.485Z orch integrate migrate-vedit-features-to-concat: 2.3 blocked — cannot merge 'orch/migrate-vedit-features-to-concat/2.3' into 'vedit-zh': the integration worktree has uncommitted changes; commit or stash them before integrating (build skipped · typecheck skipped · verify skipped · tester disabled; drift: none)
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 73f3997d280d31fc2fe51c334f1a748dc668fa0a4783533b7f28907cbac07f16
+:RECORDED_AT: 2026-12-06T07:24:34.485Z
+:END:
+[orch:integrate:2df7028e-56a2-4769-9f1d-54ccae7e2d86:blocked]
+orch integrate migrate-vedit-features-to-concat · task 2.3 (id:2df7028e-56a2-4769-9f1d-54ccae7e2d86) · wave 0
+target: vedit-zh
+result: blocked — cannot merge 'orch/migrate-vedit-features-to-concat/2.3' into 'vedit-zh': the integration worktree has uncommitted changes; commit or stash them before integrating
+merge: orch/migrate-vedit-features-to-concat/2.3 -> vedit-zh refused (the integration worktree has uncommitted changes; commit or stash them before integrating)
+
+drift: none
 
 ** DONE 交付体检改吃 Concat 产物
 :PROPERTIES:
@@ -176,7 +190,7 @@ verify: bash scripts/orch-gate.sh verify exited 0 in 221708ms
 
 drift: none
 
-** TODO 模型镜像与清单条目
+** DOING 模型镜像与清单条目
 :PROPERTIES:
 :ID: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
 :DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
@@ -185,6 +199,59 @@ drift: none
 把选定模型镜像到 fork 的 release 标签，写入 ~models/manifest.toml~ 与引擎侧表（含 sha256），并把镜像基址改到我们自己的标签。
 **** Acceptance Criteria
 ~scripts/models.py --check~ 通过；清空模型缓存后首次下载成功并校验通过；篡改 sha256 后下载被拒。
+*** Evidence
+**** [BLOCKED] 2026-12-06T05:20:18.356Z orch blocked: Herdr outcome: needs-human; status: status blocked
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad
+:RECORDED_AT: 2026-12-06T05:20:18.356Z
+:END:
+[orch:13dfaf70-fb9e-4429-a379-d4d84ef0824c:blocked:t1nd]
+Outcome: needs-human
+Terminal: t1nd
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: status blocked
+› You are the Executor for OpenSpec task id:13dfaf70-fb9e-4429-a379-d4d84ef0824c (position 3.2) in change migrate-vedit-features-to-concat. Title: 模型镜像与清单条目 Workspace: /Volumes/LEGION_PSSD/…
+
+• Explored
+  └ Read models.py
+    + Show details
+
+• Ran git log --oneline --all -- models/manifest.toml scripts/models.py src/crates/concat-host/src/models.rs | head -40 && printf '\n-- branches containing --\n' && git branch -a --contains HEAD | he…
+  └ + vedit-zh
+
+    -- upstream vs head model files --
+    + 26 lines (⌃t to expand)
+
+• Explored
+  └ Read model-sha256.txt, README.md, results.md
+    + Show details
+
+• Ran sed -n '1,240p' experiments/model-ab/fetch-models.sh && printf '\n-- results json --\n' && jq '{models, sample, reference}' experiments/model-ab/results.json 2>/dev/null | head -220
+  └   },
+      "reference": null
+    }
+    + 144 lines (⌃t to expand)
+
+• Hook failed
+  └ hook timed out after 5s
+
+• Hook failed
+  └ hook timed out after 5s
+
+• Exited (status 1) gh auth status && printf '\n-- fork releases --\n' && gh release list -R gongshangzheng/Concat --limit 20 2>&1 | head -40 && printf '\n-- tags query --\n' && git ls-remote --tags …
+  └   - The token in default is invalid.
+      - To re-authenticate, run: gh auth login -h github.com
+      - To forget about this account, run: gh auth logout -h github.com -u gongshangzheng
+    + 3 lines (⌃t to expand)
+
+• Ran ls -la experiments/model-ab/work 2>/dev/null; find /Volumes/LEGION_PSSD/Developer/caches/tmp -maxdepth 3 -iname '*sensevoice*' -o -iname '*fa-zh*' 2>/dev/null | head
 
 ** TODO 中文转写后端接入 concat-speech
 :PROPERTIES:
@@ -288,13 +355,13 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 **** Acceptance Criteria
 记录素材、删减点与时长差异；字级时间戳偏差不超过一百毫秒；气口候选匹配率不低于九成；导出成片通过交付体检。
 
-* TODO M4 收尾与上游
+* DOING M4 收尾与上游
 :PROPERTIES:
 :ID: 95766c54-e422-4a4e-b726-62355af9f63c
 :END:
 补齐 ducking 与中文版式，整理证据，并把通用能力推回上游。
 
-** TODO ducking 可行性验证
+** DOING ducking 可行性验证
 :PROPERTIES:
 :ID: 3fc8636c-d08a-45d1-9f4e-fd2016da52a5
 :FILES: src/crates/vedit-audio/**
@@ -303,6 +370,67 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 用 ~vedit-audio~ 计算人声包络并生成 BGM 音量关键帧，与外部预渲染方案比较听感与工作量。
 **** Acceptance Criteria
 给出可撤销关键帧方案的原型与对比听感记录；若不及预期，把退化为外部预渲染的决定写入 design。
+*** Evidence
+**** [BLOCKED] 2026-12-06T05:32:48.545Z orch blocked: Herdr outcome: needs-human; status: status blocked
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 41bb3484eee98204d1ddef9b03a68667cf05438abcc57e58322ea75df7880212
+:RECORDED_AT: 2026-12-06T05:32:48.545Z
+:END:
+[orch:3fc8636c-d08a-45d1-9f4e-fd2016da52a5:blocked:t1nf]
+Outcome: needs-human
+Terminal: t1nf
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: status blocked
+› You are the Executor for OpenSpec task id:3fc8636c-d08a-45d1-9f4e-fd2016da52a5 (position 5.1) in change migrate-vedit-features-to-concat. Title: ducking 可行性验证 Workspace: /Volumes/LEGION_PSSD/…
+    src/crates/concat-api/src/wire.rs-250-
+    + 28 lines (⌃t to expand)
+
+• Explored
+  └ Read wire.rs
+    Read main.rs
+    Search fn export\( in lib.rs
+    + Show details
+
+• Exited (status 1) which jq; jq --version; which bc; which awk; which sox
+  └ /usr/bin/bc
+    /usr/bin/awk
+    sox not found
+    + 2 lines (⌃t to expand)
+
+• Explored
+  └ Search fn document_json|ProjectDocument in lib.rs
+    Search SetLaneFlag|setLaneFlag|muted in wire.rs
+    Search SetLaneFlag in mod.rs
+    + Show details
+
+• I’ve scoped the prototype: a new vedit-audio crate computes a voice envelope and emits one undoable batch of BGM volume keys; the demo will drive Concat’s real API, compare against the existing
+  FFmpeg sidechain pipeline, and measure the BGM gain trajectory. I’m writing the crate now.
+
+• Edited 7 files (+1394 -0)
+  └ src/crates/vedit-audio/Cargo.toml (+19 -0)
+     1 +[package]
+     2 +name = "vedit-audio"
+     3 +version.workspace = true
+
+  └ src/crates/vedit-audio/src/compare.rs (+329 -0)
+      1 +// SPDX-License-Identifier: AGPL-3.0-or-later
+      2 +// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+      3 +
+
+  └ src/crates/vedit-audio/src/ducking.rs (+406 -0)
+      1 +// SPDX-License-Identifier: AGPL-3.0-or-later
+      2 +// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+      3 +
+
+  └ src/crates/vedit-audio/src/envelope.rs (+185 -0)
+      1
 
 ** TODO 中文字体与版式进模板
 :PROPERTIES:
