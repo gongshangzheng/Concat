@@ -36,7 +36,7 @@ CRATES = ROOT / "src" / "crates"
 
 # The repository the mirror lives on, and the engine constant that must
 # agree with this file about which release holds it.
-REPO = "jub0t/Concat"
+REPO = "gongshangzheng/Concat"
 HOST_MODELS = CRATES / "concat-host" / "src" / "models.rs"
 
 # Where each family's table lives in the engine, for --check.
@@ -46,6 +46,7 @@ TABLES = {
     "whisper": CRATES / "concat-speech" / "src" / "transcribe.rs",
     "parakeet": CRATES / "concat-speech" / "src" / "parakeet.rs",
     "kokoro": CRATES / "concat-speech" / "src" / "kokoro" / "mod.rs",
+    "vedit": HOST_MODELS,
 }
 
 # The bundles a release publishes, as build-app.yml and mobile.yml name
@@ -257,7 +258,10 @@ def record(model: dict, sha: str) -> None:
         str(MANIFEST.relative_to(ROOT)),
     )
     path = TABLES[model["family"]]
-    item, key = ("ModelSpec", "file") if model["family"] == "cutout" else ("KnownModel", "id")
+    item, key = {
+        "cutout": ("ModelSpec", "file"),
+        "vedit": ("ChineseSpeechModel", "id"),
+    }.get(model["family"], ("KnownModel", "id"))
     fill(
         path,
         r"("
@@ -399,6 +403,10 @@ def main() -> int:
     emit.add_argument("--bundles", type=pathlib.Path)
     emit.add_argument("--out", type=pathlib.Path)
 
+    verify = sub.add_parser("verify", help="check a downloaded file against a digest")
+    verify.add_argument("--file", type=pathlib.Path, required=True)
+    verify.add_argument("--sha256", required=True)
+
     args = parser.parse_args()
     if args.command == "mirror":
         return mirror(args.out, args.only)
@@ -410,6 +418,13 @@ def main() -> int:
             print(f"{args.out}: {len(manifest['binaries'])} platforms, {len(manifest['models'])} models")
         else:
             print(text, end="")
+        return 0
+    if args.command == "verify":
+        actual = digest(args.file)
+        print(f"{args.file}: {actual}")
+        if actual != args.sha256:
+            print(f"    expected {args.sha256}", file=sys.stderr)
+            return 1
         return 0
     return check()
 
