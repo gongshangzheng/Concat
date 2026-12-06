@@ -172,3 +172,11 @@ lamaison 上 `orch run` 两个驱动都派不出去：
 - ONNX Runtime 是**装载期**依赖：~onnxruntime.dll~ 从 exe 同目录加载，是 ~copy-dylibs~ 造的符号链接，指向本地 NuGet 布局的 1.28.0；与 PATH 无关。因此清单要按 1.28.0 记，并注明来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载。
 - 但「窗口起来」不证明 ORT ABI 兼容：~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28.0 不一致，只有在真正推理时才会暴露。3.7 标 done 之前必须有一条载入 ort 的最小验证。
 - FFmpeg 的 7 个 DLL 只从 PATH 解析，而 ~build-env.ps1~ 的 PATH 拼接缺陷会让直接启动报 ~0xC0000135~（DLL not found）。这一条对复现比 build 通过更重要。
+
+** 2026-12-06 Windows 派发打通（原生垫片），第四个隐患：Trust 对话框
+
+根治办法不是退路 C：在 `C:\Users\xinyu\.pi\agent\bin\pi.exe` 放了一个原生垫片（`pi.CMD`/`pi.ps1` 原样保留，`PATHEXT` 里 `.EXE` 先于 `.CMD`），`hc` 于是能接收多行 argv，`orch run … --driver herdr` 正常起了 worker（managed worktree、分支、`:FILES:` 收窄都成立）。orch 仍会在十秒左右返回 `exit 27`，属已知的空屏抢答。
+
+新增隐患：worker 在 managed worktree **首次启动**时，pi 会弹交互式 `Trust project folder?`，orch 不会替它回答，worker 静默卡住。批量派发时必须由人应答（`hc keys <terminal> enter`），否则整批假死。
+
+3.7 的结论口径确定为「窗口可起 + ORT 运行时 ABI 可调用」，并注明真机没有有效 ONNX 模型，`Session/Run` 未走通，真正推理归 3.3 交付后验。ORT 探针证据：仓库外 `ort-probe` 里 `ort::init().commit() == true`、`Session::builder()` 成功、`commit_from_memory` 喂非模型时返回 ORT 自己的 protobuf 报错——证明 dll 被调用到 ABI 层，而不只是解析了 import 表。
