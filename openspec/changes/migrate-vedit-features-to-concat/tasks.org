@@ -357,7 +357,7 @@ Herdr outcome: success; status: status idle
 **** Acceptance Criteria
 面板可对素材跑完整分析与失败重试；取消后无残留产物；界面无硬编码文案。
 
-** DOING Windows 可移植性验证
+** DONE Windows 可移植性验证
 :PROPERTIES:
 :ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
 :FILES: .github/workflows/build-app.yml,docs/windows-build.md
@@ -419,6 +419,18 @@ Herdr outcome: needs-human; status: message
  ↑↓ navigate  enter select  escape/ctrl+c cancel
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+**** [PASS] 2026-12-06T12:55:08.017Z Windows 真机：build 1m12s、窗口 the window is up、ORT 1.28 符号链接装载 + ABI 探针通过；docs/windows-build.md 437 行已 push
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7d8dc401dca82f225851ea93c149ad5cb0e15e58f5066d15f10866ec50328bb6
+:RECORDED_AT: 2026-12-06T12:55:08.017Z
+:END:
+Windows 真机验证完成（结论：窗口可起 + ORT 运行时 ABI 可调用；真正推理待 3.3 的 ONNX 权重）。交付物：docs/windows-build.md 437 行，分支 orch/migrate-vedit-features-to-concat/3.7，提交 6f6411e4 + 536eb6e7，已 push（origin 同名分支）。相对 origin/vedit-zh 的 diff 只有 docs/windows-build.md 一个文件。
+构建（D:\code\concat，profile quick，CARGO_BUILD_JOBS=8，MSVC vcvars64 + D:\concat-deps）：cargo check --profile quick -p concat → Finished `quick` profile [optimized] target(s) in 4m 02s（0 error）；cargo build --profile quick -p concat → Finished in 1m 12s；产物 src\target\quick\concat.exe 237464064 B。
+启动冒烟（判据是日志行，不是进程存活）：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 内 `12:30:30.388 INFO  start      done in 1.49 s · the window is up  [concat, main]`；窗口标题 Concat，存活 16.9s，CloseMainWindow 正常退出，日志收尾 `run ended cleanly after 17.0 s`，无残留进程。对照实验：FFmpeg 的 7 个 DLL 不在 PATH 时进程立即退出，ExitCode -1073741515 = 0xC0000135（STATUS_DLL_NOT_FOUND）；FFmpeg 与 ORT 目录都在 PATH 时 2.24s 起窗。原因是 build-env.ps1 的 PATH 拼接 bug（@(...) -join ';' + ';' + $env:PATH 被解析成 -join (';'+';'+$env:PATH)，目录粘连）。
+ONNX Runtime：onnxruntime.dll 是 concat.exe 的装载期 import，实际从 exe 同目录 src\target\quick\onnxruntime.dll 加载，该文件是 ort-sys copy-dylibs 造的符号链接，指向 D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B）；ORT 目录在不在 PATH 都不影响。版本 1.28.0，provenance 是本地 ORT_LIB_LOCATION 布局，不是 ort-sys 自下载（本机从未生成 %LOCALAPPDATA%\ort.pyke.io\dfbin，ort-sys dist.tsv 亦记 1.28.0）。ABI 触达证据：cargo test --profile quick -p concat-infer → exit 0，2 passed（a_missing_model_is_an_error_not_a_panic 走 Session::builder()）；仓库外探针 D:\concat-deps\ort-probe 中 ort::init().commit() → true、Session::builder() → ok、commit_from_memory(非模型) → Err: Failed to load model because protobuf parsing failed（ORT 自己的错误文本）。风险已写入文档：1.49s 起窗只证明窗口与图形栈正常，不证明 ORT ABI 与 ort-sys 2.0.0-rc.13 完全兼容，真正推理要等 ONNX 权重导出后验。
+方式与闸门：worker 由 orch 派发（orch run migrate-vedit-features-to-concat --task id:7feb814f… --driver herdr --headless，cwd C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7），文档第 10 节记录了哪部分由 orch 派发、哪部分由早期 hc 起的 executor 采集。orch integrate --target vedit-zh --dry-run 的 :FILES: 审计：changed_files=docs/windows-build.md、in_scope=docs/windows-build.md、out_of_scope=0，wave 1，无 drift。合并留给 Linux 主线。
+未验证（已写入文档 Unverified 一节）：CI（ci.yml desktop 与 build-app.yml app）从未在本机触发；本机无任何有效 ONNX 模型，Session/Run 未走通；无中文素材，打开工程/转写/气口/导出四步未测；app profile、安装包与签名未构建；Vulkan 后端本地未装未测。
 
 * TODO M3 编辑语义
 :PROPERTIES:
