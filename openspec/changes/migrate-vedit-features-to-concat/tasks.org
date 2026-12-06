@@ -350,7 +350,7 @@ Herdr outcome: success; status: status idle
 :END:
 3.4 交付并已合并进 vedit-zh（合并提交 8e0ad3d1 风格：Merge 3.4: the Chinese graphs run - hear, align, fuse；分支 orch/migrate-vedit-features-to-concat/3.4 = 1f3038a9 + a43da1f5）。 | 范围：13 个文件 +3007/-65，全部在 :FILES: 内（vedit-speech/** 新增 frontend/ctc/session/aligner/sha256.rs、examples/zh-transcribe 与 front-compare、tests/session.rs，改 lib.rs/bundle.rs/README.md/Cargo.toml；src/Cargo.lock 一行）。experiments/**、models/**、concat-doc/**、concat-api/**、concat-host/**、src/crates/concat/** 零改动；concat-speech/src/lib.rs 未动（接缝在 vedit-speech 内部，Models::transcript 即公开入口）。 | Windows 实测（profile quick，MSVC 14.50.35717，CARGO_BUILD_JOBS=4，模型 D:\models\vedit\speech-bundle）：端到端 examples/zh-transcribe --verify（Planner 独立复跑 exit 0）：12 文件 sha256 全对 3.385 s；cold open (both graphs) 2.666 s；text 54 spoken chars / 9 punctuation / 呃x2 / 那个x1，与 A/B 记录 filler 3/3 与标点 9 一致；bare_vs_ab 54/54 逐字按位置比 worst 60.0 ms（第 14 字，线 100 ms）；fused_vs_reference 54 字全在 50 ms 内 worst 20.0 ms（线 50 ms）；timings: cold open 2.666 s / bare SenseVoice 1.275 s / whole chain 0.902 s / hot run 0.722 s（冷热两行齐全）。 | 唯一文本差异：第 37 字本实现为在、A/B 记录为再（docs/model-mirror.md 记的 dither 差异）；实现按位置比时间，该字仍参与两条时间验收。缺模型时 error 点名 the fa-zh model is not installed ... missing 6 of its files (model.onnx ...)；错字节时点名文件并给出两个 sha256。前处理与 FunASR 逐列对比：fbank 1.1e-3、LFR+CMVN 1.6e-4，1998 帧 / 333 行完全一致。 | 测试（Planner 在合并后的 vedit-zh 上复跑）：cargo test --profile quick -p vedit-speech = 20 passed / 3 passed + 1 ignored / 9 passed，0 failed；cargo check --profile quick -p concat-api -p concat = Finished in 1m 26s，exit 0。 | 偏差声明：本次 worker 由 hc 启动，orch 的 spawn 与 lease 层未参与（本机 orch worktree store 的 isRemoteAbsolutePath 把每个 Windows 盘符路径判成远端，无法登记本地 managed worktree；复现材料 D:\concat-deps\orch-windows-repro.md）；worktree 与分支仍用 orch 命名，:FILES: 审计由 Planner 手工完成。未验证：concat-speech/UI 接入、长音频切窗（整段前向，30 min 外推约 3 GB logits）、clippy、--profile app。
 
-** TODO 气口与静音分析命令
+** DONE 气口与静音分析命令
 :PROPERTIES:
 :ID: e04ce820-236e-4fc3-9500-52912d44584c
 :DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79
@@ -360,6 +360,14 @@ Herdr outcome: success; status: status idle
 新增文档与 API 命令产出气口、静音、呼吸候选（源时间起止与建议入出点），并确认 MCP 工具 schema 由类型自动生成。
 **** Acceptance Criteria
 命令可通过 ~concat-cli api~ 调用并返回候选；候选不跨句；~concat --mcp~ 的工具列表出现对应工具且参数与 API 一致；取消时不落半成品。
+*** Evidence
+**** [PASS] 2026-12-06T16:26:31.901Z 气口/静音候选以同步只读 API 交付（候选+生效 Limits+输入身份），冒烟 silence PASS 11 条候选、MCP 工具可见、测试 20/16/51/11 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 777dbc2841eebebc576216a50dadff9254bdfdf87b7fc72b71727d94a2b83a99
+:RECORDED_AT: 2026-12-06T16:26:31.901Z
+:END:
+3.5 交付并已合并进 vedit-zh（合并提交 4b11969d）。结论：气口/静音/呼吸候选以同步只读 API 交付，分析器在 vedit-speech，API 侧是纯函数（transcript + 可选包络进，候选 + 生效 Limits + 输入身份出），MCP 工具列表里可见。 | 范围：17 个文件 +2826/-88。:FILES: 内：vedit-speech/**（新增 candidates.rs 619 行、tests/candidates.rs 16 用例、examples/zh-transcribe 的 JSON 输出、lib.rs/transcript.rs/Cargo.toml/README）、concat-api/src/contract.rs、scripts/windows-zh-smoke.ps1、docs/windows-zh-smoke.md。越界（已记账，均属必要）：concat-api/src/{lib.rs,message.rs,speech_candidates_tests.rs} 与 concat-api/Cargo.toml（只改 contract.rs 无法加出一个方法：Request 在 message.rs、分发在 lib.rs）、src/Cargo.toml 与 Cargo.lock 各一行 workspace 依赖；另加 Planner 自己的一提交 425b06b7：concat-mcp/src/tools.rs 加一行工具目录 + 一个 sample（schema 由类型自动生成，但工具清单是手写表，不加则 MCP 里看不到该工具）。 | 设计裁断（Planner）：方法为同步只读、不做 job——候选是在请求已给的 transcript/包络上做毫秒级算术；因此「取消」的口径改为证明无可取消的半成品（无写盘、无 job、重跑一致）。包络由调用侧提供：decoding 与 RMS 计算不进 concat-api（其 Cargo.toml 不在 :FILES:），脚本用 ffmpeg astats 现场量。 | Windows 实测（Planner 独立复跑）：cargo test -p vedit-speech = 20/16/3(+1 ignored)/9 passed 0 failed；cargo test -p concat-api --features schema = 51 passed；cargo test -p concat-mcp = 11/3 passed；cargo check -p concat -p concat-cli = Finished 2m 55s exit 0。冒烟脚本（-Media experiments/model-ab/fixtures/sample.wav -TranscriptFile ...）：[STEP] open PASS（第二个进程被拒）、[STEP] silence PASS candidates=11 (pause=5 silence=6)，首条 silence 770-1130 ms 建议 830-1070，每条候选都不跨句且在素材内、[STEP] export PASS file=268293 B duration=10.000s、[RESULT] stated=PASS skipped=1 exit 2；未给 transcript 时 silence 如实 SKIP。MCP 探针：tools/list 里 speech_candidates PRESENT（exit 0，147695 字节响应）。 | 占位名已清零：windows-zh-smoke.ps1 与 docs/windows-zh-smoke.md 里 vedit.silenceCandidates 已换成 speech.candidates；第 1 步改成真判据（第二个进程必须被拒并点名持有者），不再是弱判据。未验证：无带真实呼吸的素材可标定绝对 dB 带（A/B 素材空洞 -66..-86 dBFS，故默认不出 Breath，属正确结果）；docs/windows-build.md 里两处旧说法不在 :FILES: 未改；--profile app、clippy、整树 --workspace 未跑。偏差声明：本次 worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
 ** TODO 分析面板接入窗口
 :PROPERTIES:
