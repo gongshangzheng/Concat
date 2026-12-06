@@ -10,11 +10,34 @@
 //! on it and where they are. Nothing here is a second copy of the document: it
 //! is the same ticks and the same ids, and the commands a plan makes name those
 //! ids.
+//!
+//! # The pace the snapshot does not carry, and refuses instead
+//!
+//! A [`Clip`] copies where a clip is on the timeline - its start, its length, the
+//! content tick its window begins at - and **not** the clip's time map. A plan
+//! turns the transcript's milliseconds into ticks by adding them to the anchor's
+//! start, which is arithmetic that only comes out right when the anchor plays its
+//! source at its own speed: at 1.5× a millisecond of the recording is a
+//! millisecond and a half of the timeline, and every cut after the first would
+//! land on the wrong frame without anything saying so.
+//!
+//! So [`Snapshot::of`] reads the anchor's `content.media.time` and refuses
+//! anything that is not a plain 1× ([`Fail::NotAPlainPace`]: a constant speed
+//! other than 1, a speed curve, or a map this build cannot read). It does not
+//! degrade to a rough cut, guess at the mapping, or cut anyway: a cut is only
+//! worth having if the frame it lands on is the one the person asked for.
+//!
+//! This is not hypothetical on this machine: `media.import` records a file's
+//! duration as 0.7056 of what it is (it is filed separately as 3.8), so a clip
+//! built from an ordinary import plays at about 1.4173× and would have every cut
+//! planned from a transcript land about 40 % short. That kind of project should
+//! fail at the import, where the duration is recorded and can be fixed; what
+//! must not happen is a cut on the wrong tick that nobody is told about.
 
-use concat_doc::model::{ItemId, LaneId, LinkKind, Model, SequenceId, Title};
+use concat_doc::model::{Content, ItemId, LaneId, LinkKind, Model, SequenceId, TimeMap, Title};
 use concat_doc::time::{Tick, TickLen};
 
-use crate::plan::Fail;
+use crate::plan::{Fail, Pace};
 
 /// What a lane is to a cut.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -157,18 +180,29 @@ impl Snapshot {
     ///
     /// The linkage is read from the sequence rather than guessed, because a cut
     /// refuses a linked timeline: see [`Fail::Linked`](crate::Fail::Linked).
+    ///
+    /// The anchor's pace is checked before anything is copied, because a
+    /// transcript's milliseconds are only the timeline's ticks when the clip the
+    /// transcript was made from plays at its own speed: see
+    /// [`Fail::NotAPlainPace`](crate::Fail::NotAPlainPace) and the module's own
+    /// documentation. A title or a shape has no file behind it and so no pace to
+    /// be off; a cut anchored on one is unaffected.
     pub fn of(
         model: &Model,
         sequence: SequenceId,
         anchor: ItemId,
         linked: &[LaneId],
     ) -> Result<Snapshot, Fail> {
-        if !model.items.contains(anchor) {
+        let Some(anchor_item) = model.items.get(anchor) else {
             return Err(Fail::NoAnchor { item: anchor });
-        }
+        };
         let Some(sequence_row) = model.sequences.get(sequence) else {
             return Err(Fail::NoSequence { sequence });
         };
+        let pace = pace_of(&anchor_item.content);
+        if !pace.is_own() {
+            return Err(Fail::NotAPlainPace { item: anchor, pace });
+        }
         let linkage = sequence_row.linkage;
         let order: Vec<LaneId> = model
             .lanes
@@ -247,5 +281,23 @@ impl Snapshot {
     /// The lanes a cut takes words out of.
     pub fn caption_lanes(&self) -> impl Iterator<Item = &Lane> {
         self.lanes.iter().filter(|lane| lane.role == Role::Caption)
+    }
+}
+
+/// How fast the content a clip shows plays.
+///
+/// A file's map is read; a title, a shape or a treatment has nothing behind it to
+/// play at a pace and is taken as plain, since the transcript of a cut anchored
+/// on one was never made from a file anyway.
+fn pace_of(content: &Content) -> Pace {
+    let time = match content {
+        Content::Media(media) => &media.time,
+        Content::Nest(nest) => &nest.time,
+        _ => return Pace::Constant(1.0),
+    };
+    match time {
+        TimeMap::Linear { speed, .. } => Pace::Constant(speed.display()),
+        TimeMap::Keyed { .. } => Pace::Curve,
+        TimeMap::Unknown(_) => Pace::Unreadable,
     }
 }
