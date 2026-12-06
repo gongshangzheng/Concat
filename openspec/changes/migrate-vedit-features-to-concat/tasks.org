@@ -73,7 +73,7 @@ fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spe
 :END:
 新增 scripts/check-upstream-drift.sh（可执行）。基线 upstream/main..HEAD 在五个注册点全部 untouched，退出码 0。失败路径实测：在 models/manifest.toml 追加 7 行并临时提交，LIMIT_PER_FILE=5 时脚本输出 FAIL 并列出 git diff --stat，退出码 1；随后 reset 恢复，工作区干净。默认阈值每文件 20 行（单处约三行的设计阈值留在 design.org 供评审）。已随 c8fd8532 提交。
 
-* DOING M1 通道 A 与 B
+* DONE M1 通道 A 与 B
 :PROPERTIES:
 :ID: f3c059e2-0765-432e-b1bb-01ca6e2cf249
 :END:
@@ -102,7 +102,7 @@ Recorded at: 2026-12-06T01:39:53.664Z
 Recorded at: 2026-12-06T01:39:53.806Z
 上游已覆盖：concat.loudness 即 loudnorm=I={target}:TP=-1.5:LRA=11，参数 target -30..-12 dB 已覆盖交付需求；再加包属重复实现。按 Non-Goal 取消，范围调整经用户确认。
 
-** DOING 模板包打样与首次启动播种
+** DONE 模板包打样与首次启动播种
 :PROPERTIES:
 :ID: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
 :FILES: src/crates/vedit-templates/**,assets/templates/**
@@ -123,6 +123,22 @@ orch integrate migrate-vedit-features-to-concat · task 2.3 (id:2df7028e-56a2-47
 target: vedit-zh
 result: blocked — cannot merge 'orch/migrate-vedit-features-to-concat/2.3' into 'vedit-zh': the integration worktree has uncommitted changes; commit or stash them before integrating
 merge: orch/migrate-vedit-features-to-concat/2.3 -> vedit-zh refused (the integration worktree has uncommitted changes; commit or stash them before integrating)
+
+drift: none
+**** [PASS] 2026-12-06T07:31:12.667Z orch integrate migrate-vedit-features-to-concat: 2.3 integrated on vedit-zh (build exit 0 · typecheck pass · verify exit 0 · tester disabled; drift: none)
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 73f3997d280d31fc2fe51c334f1a748dc668fa0a4783533b7f28907cbac07f16
+:RECORDED_AT: 2026-12-06T07:31:12.667Z
+:END:
+[orch:integrate:2df7028e-56a2-4769-9f1d-54ccae7e2d86:pass]
+orch integrate migrate-vedit-features-to-concat · task 2.3 (id:2df7028e-56a2-4769-9f1d-54ccae7e2d86) · wave 0
+target: vedit-zh
+result: pass
+merge: orch/migrate-vedit-features-to-concat/2.3 -> vedit-zh at 4fda494af537a0ab78786e78fe71ab03e3d479b2
+build: bash scripts/orch-gate.sh build exited 0
+typecheck: pass · bash scripts/orch-gate.sh typecheck; 0 blocking, 0 transitional diagnostic group(s)
+verify: bash scripts/orch-gate.sh verify exited 0 in 1887ms
 
 drift: none
 
