@@ -193,3 +193,9 @@ lamaison 上 `orch run` 两个驱动都派不出去：
 结论：ONNX 导出与 PyTorch 前向在该素材上等价，可以直接作为引擎侧权重。这条比"模型能跑"强得多——它排除了导出图中静默精度损失的可能。
 
 清单按 Windows 侧的实测补充：~onnxruntime.dll~ 是装载期依赖，Windows 上以 exe 同目录符号链接指向本地布局的 1.28.0，来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载；~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28 不一致，因此"窗口能起"不构成 ORT 可用的证明，必须有一条载入 ort 的最小验证（3.7 已做，见其 evidence）。
+
+** 2026-12-06 两个 Windows 会话共用一个 checkout
+
+lamaison 上 `D:\code\concat` 被两个会话同时使用，导致提交互相叠加：一份 286 行的 `docs/windows-build.md`（提交 ddd37bd0）被另一个会话提交进同一工作树，随后由 3.7 那条线在 push 时一并带上。表现是"同一个分支上出现两份不同来源的文档"，双方都以为只有一份。
+
+后果与对策：共用 checkout 时不能并发写同一分支；Windows 侧后续统一由一个 Planner 串行派发 worker。两份文档合并成一份定稿，文首必须写明来源（两处分支与提交号）与各段数据的归属，冲突处取更严格的表述。
