@@ -357,7 +357,7 @@ Herdr outcome: success; status: status idle
 **** Acceptance Criteria
 面板可对素材跑完整分析与失败重试；取消后无残留产物；界面无硬编码文案。
 
-** TODO Windows 可移植性验证
+** DOING Windows 可移植性验证
 :PROPERTIES:
 :ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
 :FILES: .github/workflows/build-app.yml,docs/windows-build.md
@@ -367,6 +367,58 @@ Herdr outcome: success; status: status idle
 执行方式（2026-12-06 起）：Windows 验证由 lamaison 机器上的独立 pi agent 承担，仓库在 D:\code\concat，任务书在仓库根 WINDOWS-VERIFY-BRIEF.md。它只允许新增 docs/windows-build.md 并提交到 windows-verify 分支，不改 src/**、不碰 openspec。因此本任务的写作用域应包含 docs/windows-build.md 与 .github/workflows/build-app.yml；CI 矩阵验证另行在 fork 上跑。
 **** Acceptance Criteria
 CI 两个目标绿；真机记录版本、素材与四步操作结果；发现的问题要么修复，要么写入未决清单。
+*** Evidence
+**** [BLOCKED] 2026-12-06T12:41:51.697Z orch blocked: Herdr outcome: needs-human; status: message
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 7d8dc401dca82f225851ea93c149ad5cb0e15e58f5066d15f10866ec50328bb6
+:RECORDED_AT: 2026-12-06T12:41:51.697Z
+:END:
+[orch:7feb814f-b136-49d5-8b8b-925d0e5bd415:blocked:t5t]
+Outcome: needs-human
+Terminal: t5t
+Permission block (host-blocked): Herdr outcome: needs-human; status: message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Trust project folder?
+ C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
+
+ → Trust
+   Trust parent folder (C:\Users\xinyu\.worktrees\concat)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── --allow-busy: starting although peer observation is unknown. 无法观测不等于没有其他助手 (not being able to observe is not proof that no other assistant is there). Herdr worker orch-3-7-migrate-vedit-features finished with outcome needs-human. Role 'executor' defaults to a pane-less background helper (no terminal.keep or pane.rename).
+Permission request: task=id:7feb814f-b136-49d5-8b8b-925d0e5bd415 attempt="migrate-vedit-features-to-concat-3.7-d8c65460-e99a-437e-a285-ff3a919bd5f1" terminal="t5t" action=unknown scope=unknown approval=unknown; no approval was given by orch.
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Trust project folder?
+ C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
+
+ → Trust
+   Trust parent folder (C:\Users\xinyu\.worktrees\concat)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 * TODO M3 编辑语义
 :PROPERTIES:
