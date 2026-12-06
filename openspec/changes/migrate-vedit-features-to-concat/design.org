@@ -199,3 +199,17 @@ lamaison 上 `orch run` 两个驱动都派不出去：
 lamaison 上 `D:\code\concat` 被两个会话同时使用，导致提交互相叠加：一份 286 行的 `docs/windows-build.md`（提交 ddd37bd0）被另一个会话提交进同一工作树，随后由 3.7 那条线在 push 时一并带上。表现是"同一个分支上出现两份不同来源的文档"，双方都以为只有一份。
 
 后果与对策：共用 checkout 时不能并发写同一分支；Windows 侧后续统一由一个 Planner 串行派发 worker。两份文档合并成一份定稿，文首必须写明来源（两处分支与提交号）与各段数据的归属，冲突处取更严格的表述。
+
+** 2026-12-06 第五个 Windows 缺陷：worktree store 拒绝任何 Windows 绝对路径
+
+lamaison 上 `orch run` 与 `orch workspace add` 在新登记 worktree 时都返回 `exit 27 / needs_human`，原因固定为：
+
+```
+Worktree metadata is inconsistent: remote path 'D:\code\worktrees\concat\orch-…-3.4'
+requires hostScope mode 'remote-hosts'; a local-only record cannot own a directory
+on another machine.
+```
+
+已排除的解释：不是跨盘（`C:\Users\xinyu\.worktrees` 同样报）、不是缺 `--root`（显式给也报、`ORCH_WORKTREE_ROOT` 也报）、不是残留记录（删掉 3.7 的 local-only 记录后 `workspace list` 恢复，新记录仍写不进）、也不是把根放进仓库（会被另一条规则挡）。结论：这个 build 把非 POSIX 形状的绝对路径判成远端，于是只允许 local-only 记录的 store 装不下任何 Windows 路径。3.7 能成功是因为记录写在更早的状态下。
+
+后果与处置：Windows 侧放弃 `orch run` 的 spawn 层，改用先获准的退路 C——worktree 与分支仍用 orch 的命名（`orch/<change>/<task>`），worker 由 `hc run` 启动，`:FILES:` 审计与 merge/integrate 由 Planner 承担并必须在文档与汇报里写明「orch 的 spawn 层未验证」。合并前由 Linux 主线再独立审计一次 diff 是否只落在声明范围内。
