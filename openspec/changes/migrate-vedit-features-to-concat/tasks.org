@@ -276,10 +276,19 @@ Herdr outcome: needs-human; status: status blocked
 :END:
 3.2 交付（分支 2 提交 024dd9a1 + f2bd0c54，合并 7c2bb38a）。模型镜像：fork 上创建 release models-v1，12 个资产含 SenseVoiceSmall(model.pt 936291369 B, sha 833ca2dc…) 与 Fa-zh(model.pt 158469618 B, sha f34ede55…)，来源均为 ModelScope 钉版 URL，逐个资产 sha256 与本地校验结果写入 models/mirror-report.md。清单与引擎侧表：models/manifest.toml +116、src/crates/concat-host/src/models.rs +139（镜像基址切到 models-v1）、scripts/models.py +19。集成 gate：typecheck Finished in 5m07s（cargo check，无 codegen）、verify 2.11s exit 0。合并冲突仅出现在 openspec 的 tasks.org/task-graph.json（每次运行都会重写），按 --ours 取主线，代码改动无冲突。越界文件 scripts/models.py 与 concat-host/src/models.rs 属镜像基址必要改动，已在 drift 账本记录。
 
+** TODO 导出并镜像 ONNX 权重（SenseVoice + Fa-zh）
+:PROPERTIES:
+:ID: a55fab4c-6178-4644-90be-df16f1b20c07
+:DEPENDS_ON: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
+:FILES: models/**,docs/model-mirror.md
+:END:
+把中文转写链路真正需要的 ONNX 权重放进 models-v1 并写进清单：sherpa-onnx 已有 SenseVoice 的 ONNX 导出（优先采用），Fa-zh 若无现成导出则用 torch.onnx.export 导出并做数值核对（同一段音频，PyTorch 输出与 ONNX 输出的字符序列与时间戳一致）。产物放外置盘 /Volumes/LEGION_PSSD/toolchain/models/concat-vedit/，sha256 与来源写进 models/mirror-report.md 与 models/manifest.toml；不要用 /private/tmp。结束时提交到自己的 orch 分支（-s），按 Conclusion/Evidence/Uncovered 汇报并 openspec task evidence 记录；不要自己 task done。
+*** Acceptance Criteria
+models/manifest.toml 里 SenseVoice 与 Fa-zh 条目都指向 ONNX 权重且带 sha256；镜像可从 models-v1 干净下载并通过校验；ONNX 与 PyTorch 在同一段中文音频上的字符序列一致、字级时间戳偏差在 50 ms 内；models/mirror-report.md 记录导出方式与核对数据。
 ** DOING 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
-:DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c
+:DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c, a55fab4c-6178-4644-90be-df16f1b20c07
 :FILES: src/crates/vedit-speech/**,src/crates/concat-speech/src/lib.rs
 :RESOURCES: cargo-manifest
 :END:
