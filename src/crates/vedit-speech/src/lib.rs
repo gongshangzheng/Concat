@@ -25,6 +25,9 @@
 //! - [`transcript`] - that text fused with the aligner's per-character times,
 //!   split into sentences, with the measurement that says how far the times
 //!   are from a reference.
+//! - [`candidates`] - the gaps the review tools cut on: the silence between two
+//!   sentences, the pause between two characters, and the breath an energy
+//!   envelope hears in a hole.
 //!
 //! [`Models::transcript`] is the whole chain in one call. Its input is
 //! 16 kHz mono samples in `f32` between -1 and 1 - the shape `concat-media`
@@ -32,22 +35,35 @@
 //! has to be resampled before it gets here, and nothing in this crate guesses
 //! at that.
 //!
+//! Everything from [`transcript`] down is arithmetic over times and needs no
+//! model, which is what the `graphs` feature is for: a consumer that only reads
+//! a finished transcript - `concat-api`, serving `speech.candidates` - builds
+//! this crate with `default-features = false` and does not link an inference
+//! runtime for a question about where the pauses are.
+//!
 //! The models are Apache-2.0; nothing here ships a weight.
 
 pub mod aligner;
 pub mod bundle;
+pub mod candidates;
 pub mod ctc;
 pub mod frontend;
 pub mod sensevoice;
+#[cfg(feature = "graphs")]
 pub mod session;
 pub mod transcript;
 
-#[doc(hidden)]
+/// SHA-256, the one hash this fork spells an identity with: the twelve model
+/// files are checked against the table in `models/manifest.toml` with it, and
+/// `concat-api` hashes a clip's source into `speech.candidates`'s identity
+/// with it, so a reply can be compared against a file that has not moved.
 pub mod sha256;
 
 pub use bundle::Bundle;
+pub use candidates::{Candidate, EnvelopePoint, Kind, Limits, Span};
 pub use frontend::{FrontEnd, Mvn};
 pub use sensevoice::{Emotion, Event, Heard, Itn, Raw};
+#[cfg(feature = "graphs")]
 pub use session::Models;
 pub use transcript::{Aligned, Char, Deviation, Sentence, Transcript};
 
@@ -174,6 +190,27 @@ pub enum Fail {
         /// The file that would not read.
         path: std::path::PathBuf,
         /// What went wrong.
+        why: String,
+    },
+    /// The transcript handed over cannot be analysed: a character with no
+    /// time, times that go backwards, or a character that is not one.
+    #[error("the transcript cannot be analysed: {why}")]
+    Transcript {
+        /// What is wrong with it, and where.
+        why: String,
+    },
+    /// The energy envelope handed over cannot be used: a point with no
+    /// measurement, points out of order, or an empty list where `None` was
+    /// meant.
+    #[error("the energy envelope cannot be used: {why}")]
+    Envelope {
+        /// What is wrong with it, and where.
+        why: String,
+    },
+    /// The analysis limits cannot be used.
+    #[error("the analysis limits cannot be used: {why}")]
+    Limits {
+        /// What is wrong with them, and which field.
         why: String,
     },
 }

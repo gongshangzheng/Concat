@@ -440,6 +440,46 @@ pub enum Request {
         /// The job [`Started`] named.
         job: String,
     },
+    /// Where a Chinese read-aloud can be cut: the silences between two
+    /// sentences, the pauses inside one, and - when `envelope` measured the
+    /// sound - the breaths taken in the holes between two characters. Each
+    /// candidate carries the source times it covers and the in and out points
+    /// to cut for it, and no candidate crosses a sentence boundary.
+    ///
+    /// A read-only question, not a document command. The candidates are
+    /// derived from `transcript` and `envelope` and from nothing else, so the
+    /// call writes nothing, has no undo step to make, and cannot be left half
+    /// done; running it twice on the same two inputs gives the same answer,
+    /// field for field. The reply carries the limits that actually applied and
+    /// the identity of every input for exactly that comparison.
+    ///
+    /// Nothing here opens a model: the transcript arrives timed, and the
+    /// envelope - where there is one - arrives measured. Neither is computed
+    /// by this call, which is why the answer is `Fail`-shaped and immediate
+    /// rather than a job with progress.
+    #[serde(rename = "speech.candidates")]
+    SpeechCandidates {
+        /// The project folder, whose clip `clip_id` names: its file is the
+        /// source the reply's identity is read from.
+        path: String,
+        /// The clip whose sound the transcript covers.
+        clip_id: String,
+        /// What was heard, with the time of every character.
+        transcript: TranscriptInput,
+        /// What measured the sound, if anything did. Absent means no breath is
+        /// reported: nothing measured a hole, and a guess is not a
+        /// measurement.
+        #[serde(default)]
+        envelope: Option<EnvelopeInput>,
+        /// The thresholds to use, over the defaults field by field.
+        #[serde(default)]
+        limits: Option<LimitsChange>,
+        /// Whether to hash the source file into the reply's identity. Off by
+        /// default: a four-gigabyte source would be read end to end for a
+        /// digest most callers do not need.
+        #[serde(default)]
+        digest: bool,
+    },
 
     /// Holds the picture a video or image clip shows at `time`: the clip
     /// is split there and the still laid between its halves, the rest of
@@ -803,6 +843,8 @@ pub enum Reply {
     Captions(Vec<CaptionInfo>),
     /// [`Request::CaptionsEdit`].
     CaptionsEdited(Box<CaptionsEdited>),
+    /// [`Request::SpeechCandidates`].
+    Candidates(Box<CandidatesReport>),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -1586,4 +1628,300 @@ impl Event {
             | Event::ReverseFailed { job, .. } => job,
         }
     }
+}
+
+/// What a caller heard in a clip, for [`Request::SpeechCandidates`]: every
+/// character with the time it was said at, and the word for how those times
+/// were measured.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptInput {
+    /// How the times were measured: "fuse" for Fa-zh's per-character times,
+    /// "coarse" for the decoder's own token spans. Echoed in the reply's
+    /// identity; the analysis reads the times and not this word, so a caller
+    /// that says "fuse" and sends coarse times gets an answer as good as the
+    /// times it sent.
+    pub timing: String,
+    /// Where the transcript came from - the command, the clip, the model -
+    /// for the reply's identity. Free text, echoed.
+    #[serde(default)]
+    pub source: String,
+    /// Every character in order, spaces left out, each with its start and end.
+    pub chars: Vec<TranscriptChar>,
+}
+
+/// One character of [`TranscriptInput`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptChar {
+    /// The character itself: one character, not a word.
+    pub ch: String,
+    /// Milliseconds from the start of the clip's sound.
+    pub start_ms: f64,
+    /// Milliseconds from the start of the clip's sound. Equal to `start_ms` for
+    /// punctuation, which takes no time of its own.
+    pub end_ms: f64,
+}
+
+/// What measured a clip's sound, for [`Request::SpeechCandidates`]: a level
+/// over time, in dBFS.
+///
+/// The shape `vedit-audio`'s envelope has - 16 kHz or 48 kHz sound, a 20 ms
+/// window and a 10 ms hop - and nothing this call assumes: the rate, the window
+/// and the hop are declared here and echoed back, and the analysis measures a
+/// breath with the spacing the points actually have.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvelopeInput {
+    /// What measured it - the program, the filter chain, the file - for the
+    /// reply's identity. Free text, echoed.
+    #[serde(default)]
+    pub source: String,
+    /// The rate the sound was measured at.
+    pub rate_hz: u32,
+    /// How much sound one point covers, in milliseconds.
+    pub window_ms: f64,
+    /// How far the window moves for each point, in milliseconds.
+    pub hop_ms: f64,
+    /// One level per window, in time order, each at the instant it begins.
+    pub points: Vec<EnvelopePoint>,
+}
+
+/// One window of [`EnvelopeInput`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvelopePoint {
+    /// Milliseconds from the start of the clip's sound: where this window
+    /// begins. The clock the transcript's times are on.
+    pub at_ms: f64,
+    /// The window's level in dBFS: 0 is full scale, and a silent window is a
+    /// large negative number rather than a missing one.
+    pub db: f64,
+}
+
+/// The thresholds [`Request::SpeechCandidates`] runs with, over the defaults
+/// where a field is given. A field left out keeps the default, and the reply
+/// reports the value that was actually used rather than the one asked for.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsChange {
+    /// The shortest hole between two sentences reported as a silence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_silence_ms: Option<f64>,
+    /// The shortest hole between two characters reported as a pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_pause_ms: Option<f64>,
+    /// The shortest run of quiet frames reported as a breath.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_breath_ms: Option<f64>,
+    /// The longest one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_breath_ms: Option<f64>,
+    /// The quiet end of the breath band, in dBFS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breath_db_low: Option<f64>,
+    /// The loud end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breath_db_high: Option<f64>,
+    /// How far into a candidate its suggested in-point is put.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_ms: Option<f64>,
+    /// How far back from its end the suggested out-point is put.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_ms: Option<f64>,
+}
+
+/// The thresholds that applied, and, when any of them were changed, which.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsInfo {
+    /// The shortest hole between two sentences reported as a silence.
+    pub min_silence_ms: f64,
+    /// The shortest hole between two characters reported as a pause.
+    pub min_pause_ms: f64,
+    /// The shortest run reported as a breath.
+    pub min_breath_ms: f64,
+    /// The longest one.
+    pub max_breath_ms: f64,
+    /// The quiet end of the breath band, in dBFS.
+    pub breath_db_low: f64,
+    /// The loud end.
+    pub breath_db_high: f64,
+    /// How far into a candidate its suggested in-point is put.
+    pub lead_ms: f64,
+    /// How far back from its end the suggested out-point is put.
+    pub tail_ms: f64,
+}
+
+/// [`Request::SpeechCandidates`]'s reply: what can be cut, where, and the
+/// identity of everything that decided it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidatesReport {
+    /// The clip the transcript covers.
+    pub clip_id: String,
+    /// Every candidate, in clip order.
+    pub candidates: Vec<CandidateInfo>,
+    /// The thresholds that actually applied: the defaults with the request's
+    /// overrides folded in, not the defaults restated.
+    pub limits: LimitsInfo,
+    /// What decided the answer, named field by field: the file analysed, how
+    /// the transcript was timed, what measured the envelope. Two runs whose
+    /// identities agree can be compared candidate for candidate.
+    pub identity: AnalysisIdentity,
+}
+
+/// One place a Chinese read-aloud can be cut.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateInfo {
+    /// Which of the three this is.
+    pub kind: CandidateKind,
+    /// The stretch of the clip it covers, in milliseconds from the start of
+    /// the clip's sound - the clock the transcript is on.
+    pub source: SpanInfo,
+    /// The points to cut for it: inside `source`, inside the sentence it
+    /// belongs to, rounded to the millisecond.
+    pub suggested: SpanInfo,
+    /// Which sentence it belongs to, 0-based, counted the way `sentences` in
+    /// the identity counts them. A silence between two sentences belongs to the
+    /// one it follows.
+    pub sentence: usize,
+    /// The mean level of a breath, in dBFS; absent for the two kinds the times
+    /// alone decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_db: Option<f64>,
+}
+
+/// What a candidate is for.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CandidateKind {
+    /// A hole between two characters of one sentence, long enough to hear and
+    /// too short to end a thought.
+    Pause,
+    /// A stretch with no character in it: the gap between two sentences, or a
+    /// long hole inside one.
+    Silence,
+    /// A breath, heard in the envelope: in a hole between two characters, at a
+    /// level between the words and the room.
+    Breath,
+}
+
+/// From one instant to another, in milliseconds from the start of the clip's
+/// sound.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpanInfo {
+    /// The earlier instant.
+    pub start_ms: f64,
+    /// The later one.
+    pub end_ms: f64,
+}
+
+/// What decided a [`CandidatesReport`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisIdentity {
+    /// The file analysed, and which of its sound.
+    pub source: SourceIdentity,
+    /// How the transcript was timed, and how much of it there was.
+    pub transcript: TranscriptIdentity,
+    /// What measured the sound, when something did. Absent is the reason the
+    /// report holds no breath.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<EnvelopeIdentity>,
+    /// The `LimitsChange` fields the request set, in the order the reply's
+    /// `limits` spells them. Empty when every value is a default.
+    pub limits_overridden: Vec<String>,
+    /// The sentences the characters and their punctuation make, which is what
+    /// `sentence` on a candidate counts and what `source` is checked against:
+    /// no candidate covers a stretch of two of them.
+    pub sentences: Vec<SentenceInfo>,
+}
+
+/// The file a [`CandidatesReport`] is about.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceIdentity {
+    /// The clip the sound was taken from.
+    pub clip_id: String,
+    /// The file itself.
+    pub path: String,
+    /// Its size in bytes.
+    pub size_bytes: u64,
+    /// Its SHA-256, when the request asked for one (`digest`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Which sound stream of it the clip shows, when the clip names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_stream: Option<u32>,
+    /// Where in the file the clip starts, in seconds: the transcript's zero is
+    /// this instant of the sound.
+    pub source_start: f64,
+}
+
+/// How the times handed to a [`CandidatesReport`] were measured.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptIdentity {
+    /// "fuse" or "coarse", as the request declared it.
+    pub timing: String,
+    /// Where the request said the transcript came from.
+    pub source: String,
+    /// How many characters were analysed.
+    pub chars: usize,
+    /// How many sentences they and their punctuation make.
+    pub sentences: usize,
+    /// The first character's start, and the last one's end, in milliseconds.
+    pub first_ms: f64,
+    /// The last character's end.
+    pub last_ms: f64,
+}
+
+/// What measured the sound a [`CandidatesReport`] was made from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvelopeIdentity {
+    /// Where the request said the envelope came from.
+    pub source: String,
+    /// The rate the request declared it was measured at.
+    pub rate_hz: u32,
+    /// How much sound one point covers.
+    pub window_ms: f64,
+    /// How far apart the points are.
+    pub hop_ms: f64,
+    /// How many points were analysed, and how far they reach, in milliseconds.
+    pub points: usize,
+    /// The first point's instant.
+    pub first_ms: f64,
+    /// The last one's.
+    pub last_ms: f64,
+}
+
+/// One sentence of the transcript, as the reply's identity lists it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentenceInfo {
+    /// Which sentence, from zero.
+    pub index: usize,
+    /// Its first character's start.
+    pub start_ms: f64,
+    /// Its last character's end.
+    pub end_ms: f64,
 }

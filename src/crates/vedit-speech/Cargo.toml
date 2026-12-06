@@ -12,11 +12,30 @@ description = "Chinese speech transcription for the vedit workflow: the model bu
 # a model with: it keeps an opened session (a 940 MB graph takes seconds to
 # read), puts the platform's accelerator ahead of the CPU, and hands back the
 # session `ort` itself takes. `vedit-speech` never names `ort` directly; the
-# tensor API comes from `concat_infer::ort::value`.
-concat-infer.workspace = true
+# tensor API comes from `concat_infer::ort::value`. Optional, because the
+# transcript analysis needs no model at all: see the `graphs` feature.
+concat-infer = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
+
+[features]
+# The two models: SenseVoiceSmall hearing the speech and Fa-zh aligning its
+# text to the sound. Off for a consumer that reads a finished transcript - the
+# gap analysis is arithmetic over times somebody else measured - so the API
+# server does not link an inference runtime to answer where the pauses are.
+# `cargo test -p vedit-speech` uses the defaults, and so does every example.
+default = ["graphs"]
+graphs = ["dep:concat-infer"]
+
+[[example]]
+# It opens both graphs, so it is built only where they are.
+name = "zh-transcribe"
+required-features = ["graphs"]
+
+[[example]]
+name = "front-compare"
+required-features = ["graphs"]
 
 [dev-dependencies]
 # The drift guard reads models/manifest.toml, the same table the mirror is

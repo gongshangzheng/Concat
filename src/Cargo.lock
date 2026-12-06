@@ -1203,6 +1203,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vedit-speech",
 ]
 
 [[package]]

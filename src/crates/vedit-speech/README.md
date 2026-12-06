@@ -30,6 +30,12 @@ that text to the sound so every character has a start and an end.
 - `transcript` — that text fused with the aligner's per-character times, split
   into sentences, with the measurement of how far the times are from a
   reference.
+- `candidates` — the gaps the review tools cut on: the silence between two
+  sentences, the pause between two characters, and the breath an energy envelope
+  hears in a hole. A derived quantity from the transcript and the envelope the
+  caller measured, so it needs no model: the crate's `graphs` feature turns the
+  two ONNX graphs off and `concat-api` takes it that way, which is why the API
+  server answers `speech.candidates` without linking an inference runtime.
 
 Times are milliseconds from the start of the clip, as both models report
 them. Concat's document time is applied at the command that builds the edit,

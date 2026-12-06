@@ -9,6 +9,11 @@
 //! bytes has to name the file, and a graph that will not open has to name the
 //! model rather than panic. The real run is `#[ignore]`d and reads the bundle
 //! it is pointed at, because it needs SenseVoice's 940 MB graph.
+//!
+//! All of it opens a graph, so it is built only with the `graphs` feature;
+//! `--no-default-features` is what the API server uses and what the gap
+//! analysis has to keep working without.
+#![cfg(feature = "graphs")]
 
 use std::path::{Path, PathBuf};
 
