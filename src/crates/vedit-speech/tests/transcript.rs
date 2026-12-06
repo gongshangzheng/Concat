@@ -248,7 +248,7 @@ fn a_bundle_with_no_models_names_the_one_that_is_missing() {
     let err = Bundle::open(&root).expect_err("no models are installed");
     let message = err.to_string();
     assert!(message.contains(SENSEVOICE), "{message}");
-    assert!(message.contains("model.pt"), "{message}");
+    assert!(message.contains("model.onnx"), "{message}");
     assert!(message.contains(&root.display().to_string()), "{message}");
 
     install(&root, SENSEVOICE);
@@ -269,10 +269,10 @@ fn a_complete_install_opens() {
     assert_eq!(bundle.dir(SENSEVOICE), root.join(SENSEVOICE));
     let weights = FILES
         .iter()
-        .find(|file| file.model == ALIGNER && file.local == "model.pt")
+        .find(|file| file.model == ALIGNER && file.local == "model.onnx")
         .expect("the aligner's weights");
-    assert_eq!(bundle.path(weights), root.join(ALIGNER).join("model.pt"));
-    assert_eq!(weights.bytes, 158_469_618);
+    assert_eq!(bundle.path(weights), root.join(ALIGNER).join("model.onnx"));
+    assert_eq!(weights.bytes, 157_819_387);
 }
 
 #[test]
