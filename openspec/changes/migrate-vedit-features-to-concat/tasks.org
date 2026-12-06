@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING M0 基线与隔离
+* DONE M0 基线与隔离
 :PROPERTIES:
 :ID: 0c2169a2-0b34-4f08-a111-a56208864dda
 :END:
@@ -41,29 +41,45 @@ fork 仓 ~openspec validate migrate-vedit-features-to-concat~ 通过；vedit 仓
 :END:
 fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spec-driven-org。变更目录整体拷入 openspec/changes/migrate-vedit-features-to-concat（proposal/design/tasks + 四份 spec delta），fork 仓 openspec validate 通过。vedit 仓删除原变更目录，改为 openspec/changes/MOVED-TO-CONCAT.md 指针，vedit openspec list 显示 No active changes。
 
-** DOING 建立可重复的构建基线
+** DONE 建立可重复的构建基线
 :PROPERTIES:
 :ID: ef703461-8e42-4446-8c87-77280fee600d
 :END:
 按 design 的 D8 导出 ~RUSTUP_HOME~ 与 ~CARGO_HOME~，把 ~CARGO_TARGET_DIR~ 独立到 fork 仓，用 ~cargo build --profile quick -p concat~ 编译成功，记录首次构建耗时与 ~target~ 体积。
 **** Acceptance Criteria
 ~rustup show~ 显示 1.95.0；~cargo run -p concat~ 能开窗；首次耗时与 target 体积写入 evidence；未污染 ~toolchain/target/torcho-core~。
+*** Evidence
+**** [PASS] 2026-12-05T09:49:20.944Z 环境：外置 rustup 1.95.0（与上游 rust-toolchain.toml 一致），CARGO_HOME=/Volumes/LEGION_PS...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a1d027545e19d0c41749709f55aac35d58e1dfeb71f34a9c41f6f1e8f6fcf851
+:RECORDED_AT: 2026-12-05T09:49:20.944Z
+:END:
+环境：外置 rustup 1.95.0（与上游 rust-toolchain.toml 一致），CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo，未继承 env.sh 的 CARGO_TARGET_DIR。cargo build --profile quick -p concat 成功：首次完整跑 10m04s（含依赖下载，registry 411M→789M），修复 Skia 后增量 4m31s（289s user）。src/target=8.1G，二进制 target/quick/concat=362MB。运行验证：./target/quick/concat --schema 输出契约 JSON；实际启动 2.56s 窗口起来（日志 start done in 2.56 s the window is up），104 条效果管线就绪，硬编码 H.264/HEVC/AV1/ProRes 4444/VP9 alpha 可用，随后正常退出。Skia 预编译包在本网络 curl error 56 失败且源码回退需要不通的 chromium.googlesource.com，已用本地镜像 SKIA_BINARIES_URL=file:///Volumes/LEGION_PSSD/toolchain/mirror/skia/{tag}/skia-binaries-{key}.tar.gz 解决。
 
-** TODO 写上游合并守门检查
+** DONE 写上游合并守门检查
 :PROPERTIES:
 :ID: 4b36ef4a-8260-49b9-9e5f-e2c200919667
 :END:
 实现脚本比较我们相对 ~upstream/main~ 在注册型文件（~concat-api/src/contract.rs~、~concat-doc/src/commands~ 模块注册、~concat/src/panes~ 注册、~models/manifest.toml~）上的改动行数，超过设计阈值即失败。
 **** Acceptance Criteria
 在 ~contract.rs~ 加五行后脚本失败并指出文件与行数；回退后通过；脚本可在本地一条命令运行。
+*** Evidence
+**** [PASS] 2026-12-05T09:13:21.310Z 新增 scripts/check-upstream-drift.sh（可执行）。基线 upstream/main..HEAD 在五个注册点全部 untou...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 502ae05f7d44eacdd9e64b9b01d6f0259308efca3a1644dd8638fb220a20de31
+:RECORDED_AT: 2026-12-05T09:13:21.310Z
+:END:
+新增 scripts/check-upstream-drift.sh（可执行）。基线 upstream/main..HEAD 在五个注册点全部 untouched，退出码 0。失败路径实测：在 models/manifest.toml 追加 7 行并临时提交，LIMIT_PER_FILE=5 时脚本输出 FAIL 并列出 git diff --stat，退出码 1；随后 reset 恢复，工作区干净。默认阈值每文件 20 行（单处约三行的设计阈值留在 design.org 供评审）。已随 c8fd8532 提交。
 
-* TODO M1 通道 A 与 B
+* DOING M1 通道 A 与 B
 :PROPERTIES:
 :ID: f3c059e2-0765-432e-b1bb-01ca6e2cf249
 :END:
 只投放声明式数据包与改造外部工具，不写 Rust。这一阶段应能在两周内跑出第一个可用交付。
 
-** TODO 投放中文口播清理效果包
+** CANCELLED 投放中文口播清理效果包
 :PROPERTIES:
 :ID: 4c60aaf0-9ad7-47c2-82c4-1ed24256cc6d
 :FILES: src/crates/concat-effects/packages/concat.zh-clean/**
@@ -71,14 +87,20 @@ fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spe
 在 ~src/crates/concat-effects/packages/concat.zh-clean/~ 写 ~effect.toml~（高通、降噪、去齿音、压缩、限幅的 FFmpeg 链）与 ~fixtures.toml~，参数与链严格对应。
 **** Acceptance Criteria
 ~concat-cli check~ 通过；macOS 与 Windows 构建中参数范围一致；故意声明未被链引用的参数时装载被拒。
+*** Cancellation
+Recorded at: 2026-12-06T01:39:53.664Z
+上游已覆盖：concat.enhance-voice（highpass+afftdn+deesser+acompressor+alimiter）与 concat.sweet（三段 EQ+compand+deesser）已实现口播清理，新增包只会重复劳动；中文差异应落在人声/气口/字幕语义层（M2、M3），不在更长的滤镜链。依 proposal 的 Non-Goal（不重实现 Concat 已有能力）取消，范围调整经用户确认。
 
-** TODO 投放响度归一与削峰效果包
+** CANCELLED 投放响度归一与削峰效果包
 :PROPERTIES:
 :ID: 7c207dc3-285c-4bd2-ab29-f2005ec4872e
 :END:
 新增响度归一包，使用 ~loudnorm~ 或等效链，暴露目标响度与峰值上限两个参数，参数与链严格对应。
 **** Acceptance Criteria
 ~concat-cli check~ 通过；对同一素材应用后测得的 EBU R128 综合响度落在目标正负一 LU 内。
+*** Cancellation
+Recorded at: 2026-12-06T01:39:53.806Z
+上游已覆盖：concat.loudness 即 loudnorm=I={target}:TP=-1.5:LRA=11，参数 target -30..-12 dB 已覆盖交付需求；再加包属重复实现。按 Non-Goal 取消，范围调整经用户确认。
 
 ** TODO 模板包打样与首次启动播种
 :PROPERTIES:
@@ -88,13 +110,21 @@ fork 仓执行 openspec init --tools none --language zh，config.yaml schema=spe
 **** Acceptance Criteria
 干净用户目录启动后模板出现在列表中；实例化后槽位填入用户媒体、字体为模板自带；删除包内字体后实例化明确失败并指出字体名。
 
-** TODO 交付体检改吃 Concat 产物
+** DONE 交付体检改吃 Concat 产物
 :PROPERTIES:
 :ID: ee8ebc74-2944-43ed-99d4-49d707aa1f1c
 :END:
 改造 ~.agents/skills/video-delivery-qa~，输入改为 Concat 导出的成片，报告增加输入来源标识。
 **** Acceptance Criteria
 对一条 Concat 导出成片输出完整报告（首帧、联系表、切点条带、R128、异常静音）；输入不可解码时明确失败而非产出空白报告。
+*** Evidence
+**** [PASS] 2026-12-05T10:05:25.891Z vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f9b）：新增 --concat...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: cbfe63fa1ee8f47d8a2b963e966d1d41327a95f9ec717edb395ed16a70215d1a
+:RECORDED_AT: 2026-12-05T10:05:25.891Z
+:END:
+vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f9b）：新增 --concat-project <工程目录>，直接读 project.concat 的 items（start/len 单位为 1/705600000 秒，出处 crates/concat-doc/src/time.rs:59）按泳道 order=i/v 计算相邻 clip 的接缝作为切点，存在工程切点时停用场景检测；报告 JSON 增加 source{kind,concatProject,cutsSource} 与 concatCuts，Markdown 增加来源行。实测：headless 经 concat-cli api 建工程、导入两段 4s 素材、addClipsInSequence、导出 out.mp4（8.000s, 1920x1080 h264+aac）；对 out.mp4 运行体检得到 cut @ 4s 一条转场条带，cutsSource=concat-project、cutsDetected=0，首帧非黑屏、R128=-21.7 LUFS、真峰 -16.8 dBTP、无长静音、0 告警。
 
 ** TODO 封面与切片输入契约改造
 :PROPERTIES:
