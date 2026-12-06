@@ -432,7 +432,7 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 :END:
 3.8 结论：立项前提不成立——0.7056 是把 concat-doc 的 tick 当纳秒读造成的幻影，文档时钟一直是真实 20.000 s（14 112 000 000 tick / TICKS_PER_SECOND 705 600 000），渲染侧 flatten.rs 用同一个 TICKS_PER_SECOND，全树没有第二套时钟。交付：concat-host/src/media_duration_tests.rs（256 行 3 用例，跨 wav/mp4/mov）+ lib.rs 两行注册，生产代码零改动；反向自检（期望改成纳秒口径会红在 left: 14112000000 / right: 20000000000）。第二个提交只改 vedit-editorial/src/snapshot.rs 模块文档（+14/-6，全为 //! 注释行），把 4.2 写死的 0.7056 假事实换成 tick 的故事，Pace::is_own() 的 fail-closed 保留。Architect 复核：media_duration_tests 3 passed / vedit-editorial 81 passed，均 exit 0。未验：4.1 与 3.5 的时间覆盖 e2e 未重跑（只证明同一把尺）；concat-host --lib 的 logs::tests 竞态失败为既有（A/B 208/1/4 同一条）。合并提交 059c293d。
 
-* DOING M3 编辑语义
+* DONE M3 编辑语义
 :PROPERTIES:
 :ID: 0bcd7add-b327-4096-926d-c58f6faba5ac
 :END:
@@ -509,7 +509,7 @@ Architect 复核后结论：4.1 的交付本身成立并通过复核（vedit-edi
 :END:
 4.3 交付并合并进 vedit-zh（单提交 e4eb43e1，合并 f1b184d6；分支点 6415b616，无待跨提交）。结论：词表校对把术语表落成「建议」而不是「自动改」——suggest 只读，apply 只改用户选中的那条字幕文字（UpdateClip 打成一条 Batch、一次撤销），不新增 API 方法、不加依赖、不改 undo 语义。范围：7 文件 +2387/-0，全部在 :FILES: 内（vedit-editorial/**：vocab/mod.rs 1020 行、vocab/cue.rs、vocab/place.rs、tests/vocab.rs 1054 行、tests/fixtures/planner-4.1-transcript.json 3049 B、README、lib.rs +3），越界零。Architect 复核：cargo test -p vedit-editorial = 41+3+27+7+34+4 = 116 passed，cargo test -p concat-api --features schema = 63 passed，均 exit 0。真实产物端到端（Planner 自己写 example 跑完删除，worktree 干净）：真工程里 suggest 只给 1 条——在→再、字符 42-43、11.33-11.57 s、c9 第 4-5 字符、置信度 0.35、conflict None、preselected false，即低置信度假阳性留给人工拒绝；apply 空选择按名拒绝；选中后 plan 只有 1 条命令，只有第二条 cue 文字变、第一条逐字相同，被改 cue 的 start/len/offset 未动；undo 后文档**连 mint 一起**逐字节相同（a0ba3906 两侧相同，因 UpdateClip 不铸造 id——比 4.1/4.2 的口径更严）。三处契约偏差已追认：suggest 多一个 Option<&Snapshot>（cue 只能从快照 caption lane 得出）、vocab::Fail 自成枚举（合并不值得一轮）、suggest 的 Result 今天不会 Err（文档直说，将来快照不匹配是第一个 Err）。fixtures 进仓已点头：其价值是别的机器也能跑真素材，且 tests/vocab.rs 模块文档写了 provenance 并做「仓库副本 == Planner 目录那份」的字节校验。Uncovered：concat-api 那次失败属环境（未 dot-source build-env），Planner 重跑即绿；4.4/4.5 未动。
 
-** TODO 审片反馈 sidecar
+** DONE 审片反馈 sidecar
 :PROPERTIES:
 :ID: 3ad64844-d537-470e-b98e-605073746f91
 :DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
@@ -521,6 +521,14 @@ Architect 复核后结论：4.1 的交付本身成立并通过复核（vedit-edi
 范围裁定（Architect，2026-12-06）：原验收里的「面板双向读写」不在本任务——面板属 `src/crates/concat/**`，本轮不含，写进 Uncovered 并单独安排；「路径给 AppDirs」由调用方保证（API 只接受工程目录）。
 **** Acceptance Criteria
 API 可新增/读取/修改/标记完成三类批注（时间点、问题、可选截图引用、状态），重开工程后三条批注可定位与编辑；素材移走后能报出哪条批注指向的素材不见了；Windows 路径（含空格与中文目录）下同样可用；`concat --mcp` 的 tools/list 里出现对应工具且参数与 API 一致（一行目录项 + sample）。面板未接入，留 Uncovered。
+*** Evidence
+**** [PASS] 2026-12-06T21:18:41.666Z 审片反馈 sidecar：工程目录单个 review.json，API 与 MCP 双向读写，三条批注跨进程可定位可编辑、素材移走点名；133/69/12 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 2749446d80f72a4dc8a97ab14c2c32b4a62e9ef7e1145aaa9739deb943b279c5
+:RECORDED_AT: 2026-12-06T21:18:41.666Z
+:END:
+4.4 交付并合并进 vedit-zh（分支 orch/migrate-vedit-features-to-concat/4.4 = 08278ccd + d742485c，基线 e2f979b5，9 文件 +2890/-14）。结论：审片反馈以工程目录下一个 sidecar（review.json）承载，API 与 MCP 双向读写，不进 project.concat、不动文档与 undo。范围：全部落在三个 :FILES: 前缀内（vedit-editorial/src/review.rs 1590 行 + lib.rs + Cargo.toml；concat-api 的 contract/message/lib + review_tests.rs 629 行；concat-mcp/src/tools.rs 138 行），src/crates/concat/** 零文件、openspec 零文件、src/Cargo.{toml,lock} 未动。Architect 复核（自己跑）：cargo test -p vedit-editorial = 57+3+27+7+34+5 = 133 passed，concat-api --features schema = 69 passed，concat-mcp = 12 + 3 passed，三者 exit 0。Planner 自己走了一遍 API（不是跑测试）：目录名带空格与中文，加三条批注、按 at 排序、project.concat 里无批注文字也无 concat-review、sidecar 是工程目录下单个 review.json、edit_apply+edit_undo 后 review.json 的 sha256 不变、第二个进程读到同样三条、改文字标 done 后第三个进程读到、删素材后 missing 点名 n1->m6 (fileGone)，38 项断言全过。MCP：headless spawn concat-mcp.exe，tools/list 里 review_notes 在、无 readOnly 标注、参数 path 与 op 齐（原始 152 KB 回复留档）。本轮另修掉 4.3 的一个缺陷：4.3 那条「仓库副本 == Planner 那份逐字节相同」在任何干净检出上都会红（根 .gitattributes 是 * text=auto、core.autocrlf=true，fixture 检出后多一个 CR，3049→3050 B），因 4.3 当时先建后提交所以是绿的；修法是在 tests/vocab.rs 比较前两侧行尾归一（仍是字节比较，没退化成比较解析后的 JSON），并打印两侧长度与第一处偏移，反向证明（改一个数字的副本仍红）。Architect 裁定不为此改根 .gitattributes：归一化是稳健解，全仓 -text 会扩大与上游的差异面。三处契约偏差追认：多 reopen op（done 才有回头路）、patch.screenshot 三态（null 不动/字符串换/空串清）、时间戳只到秒（审片批注按人读粒度，若将来面板要帧级再收窄）、serde_json 从 dev-dependencies 提到 dependencies（sidecar 解析在库里）。Uncovered：面板未接入（Architect 范围裁定，面板属 src/crates/concat/**）、Missing.now 语义无端到端证据、工程外素材路径仍是绝对路径（换机器失效，刻意取舍）、review.json 并发写不在保护范围、--profile app 与整树 workspace 未跑。偏差声明：worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
 ** DONE 端到端口播验收
 :PROPERTIES:
