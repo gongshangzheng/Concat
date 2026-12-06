@@ -283,7 +283,9 @@ Herdr outcome: needs-human; status: status blocked
 :FILES: src/crates/vedit-speech/**,src/crates/concat-speech/src/lib.rs
 :RESOURCES: cargo-manifest
 :END:
-新增 ~src/crates/vedit-speech~ 并在 ~concat-speech~ 单行注册；实现 SenseVoice 推理、词级时间戳解码与标点，复用内置 silero 做切分。
+
+
+交付要求（orch 派发，务必照做）：改动结束前必须 git commit 到你自己的 orch 分支（带 -s），未提交的改动 integrate 会判成 0 文件；随后按 Conclusion / Evidence / Uncovered 三段汇报，并用 openspec task evidence 记录 pass 证据（含实际命令与输出摘要）。不要自己运行 task done。
 **** Acceptance Criteria
 ~cargo test -p vedit-speech~ 通过；样例素材转写含口语词与标点，字级时间戳与人工标注偏差不超过一百毫秒；缺模型时失败并点名模型。
 
@@ -468,7 +470,9 @@ Herdr outcome: needs-human; status: status blocked
 :DEPENDS_ON: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
 :FILES: assets/templates/**,src/crates/vedit-templates/**
 :END:
-把其余讲解模板改为模板包形态，字体随包分发并在包内声明许可。
+
+
+交付要求（orch 派发，务必照做）：改动结束前必须 git commit 到你自己的 orch 分支（带 -s），未提交的改动 integrate 会判成 0 文件；随后按 Conclusion / Evidence / Uncovered 三段汇报，并用 openspec task evidence 记录 pass 证据（含实际命令与输出摘要）。不要自己运行 task done。
 **** Acceptance Criteria
 每套模板实例化后中文字体正确、乱序取帧一致；缺字体时报错；许可文件随包存在。
 
