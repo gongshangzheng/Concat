@@ -408,7 +408,7 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 :PROPERTIES:
 :ID: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
 :DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
-:FILES: src/crates/vedit-editorial/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/src/contract.rs
+:FILES: src/crates/vedit-editorial/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/**
 :RESOURCES: api-contract
 :END:
 新增 ~src/crates/vedit-editorial~ 与对应文档命令：由词级锚点生成批量裁剪，同步画面、人声轨与字幕，一次撤销。
