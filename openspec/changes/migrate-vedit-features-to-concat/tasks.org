@@ -373,7 +373,7 @@ Herdr outcome: success; status: status idle
 :PROPERTIES:
 :ID: 830f2940-ab2e-4280-b5df-2bf66935271a
 :DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
-:FILES: src/crates/concat/src/panes/**
+:FILES: src/crates/concat/src/panes/**,src/crates/concat/ui/**,src/crates/concat/locales/**
 :END:
 在 ~src/crates/concat/src/panes/~ 新增口播分析面板：选择素材、显示阶段进度、取消与失败重试，界面文案走本地化文件。
 **** Acceptance Criteria
