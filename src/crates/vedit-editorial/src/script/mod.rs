@@ -1199,7 +1199,45 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_too_long_to_align_is_refused_by_name() {
+    fn a_pair_too_long_to_compare_is_refused_by_name_and_not_panicked() {
+        // The boundary the documentation states, at a size the test can hold in
+        // its head: ten characters against twelve with nothing in common is
+        // eleven rows by thirteen columns, and this comparison builds sixteen
+        // cells at most. It refuses by name, with both lengths in the message -
+        // it does not panic, and it does not quietly compare part of them.
+        let script = "甲".repeat(10);
+        let heard = transcript(&"乙".repeat(12));
+        let refused = compare(
+            &script,
+            &heard,
+            Limits {
+                max_cells: 16,
+                ..Limits::default()
+            },
+        )
+        .expect_err("too big for sixteen cells");
+        let said = refused.to_string();
+        let Fail::TooLongToCompare {
+            script: ours,
+            heard: theirs,
+            cells,
+            max,
+        } = refused
+        else {
+            panic!("not the refusal it should be: {said}");
+        };
+        assert_eq!((ours, theirs), (10, 12), "the two lengths it measured");
+        assert_eq!((cells, max), (11 * 13, 16), "the table, and the ceiling");
+        assert!(said.contains("a script of 10 said characters"), "{said}");
+        assert!(said.contains("a transcript of 12"), "{said}");
+        assert!(said.contains("143 cells"), "{said}");
+        assert!(said.contains("at most 16"), "{said}");
+    }
+
+    #[test]
+    fn three_hundred_characters_each_are_refused_rather_than_run() {
+        // The same refusal at the size that would have cost a hundred
+        // megabytes: answered at once, with the table it would have needed.
         let limits = Limits {
             max_cells: 1_000,
             ..Limits::default()
