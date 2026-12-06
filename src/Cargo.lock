@@ -7068,6 +7068,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vedit-speech"
+version = "0.2.13"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "toml",
+]
+
+[[package]]
 name = "vedit-templates"
 version = "0.2.13"
 dependencies = [

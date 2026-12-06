@@ -1,0 +1,21 @@
+[package]
+name = "vedit-speech"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Chinese speech transcription for the vedit workflow: the model bundle, SenseVoice's decoder output, and the character-timed transcript the review tools edit on."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The drift guard reads models/manifest.toml, the same table the mirror is
+# filled from, so this crate's copy of the model rows cannot go stale.
+toml = "1.1"
+
+[lints]
+workspace = true
