@@ -52,10 +52,10 @@ pub struct File {
 pub const FILES: [File; 12] = [
     File {
         model: "sensevoice-small",
-        mirror_id: "sensevoice-small-model.pt",
-        local: "model.pt",
-        bytes: 936_291_369,
-        sha256: "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea",
+        mirror_id: "sensevoice-small-model.onnx",
+        local: "model.onnx",
+        bytes: 937_617_178,
+        sha256: "977016bd9c79f9eb343430b5cc305e07ab64d5212dff41b0dcfa1694bee9a8cb",
     },
     File {
         model: "sensevoice-small",
@@ -94,10 +94,10 @@ pub const FILES: [File; 12] = [
     },
     File {
         model: "fa-zh",
-        mirror_id: "fa-zh-model.pt",
-        local: "model.pt",
-        bytes: 158_469_618,
-        sha256: "f34ede558af831fb504206b25f1c2f27ca2f77753c26c4dd38d03323153b6f73",
+        mirror_id: "fa-zh-model.onnx",
+        local: "model.onnx",
+        bytes: 157_819_387,
+        sha256: "78b0a8c74092d71410d25b5a9589a15d68104730b2015174a0435a3d055bf784",
     },
     File {
         model: "fa-zh",

@@ -75,12 +75,12 @@ pub struct ChineseSpeechModel {
 /// `models/manifest.toml`.
 pub const CHINESE_SPEECH_MODELS: [ChineseSpeechModel; 12] = [
     ChineseSpeechModel {
-        id: "sensevoice-small-model.pt",
+        id: "sensevoice-small-model.onnx",
         model: "sensevoice-small",
-        local: "model.pt",
-        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/model.pt",
-        bytes: 936_291_369,
-        sha256: "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea",
+        local: "model.onnx",
+        upstream: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.onnx",
+        bytes: 937_617_178,
+        sha256: "977016bd9c79f9eb343430b5cc305e07ab64d5212dff41b0dcfa1694bee9a8cb",
         licence: "Apache-2.0",
     },
     ChineseSpeechModel {
@@ -129,12 +129,12 @@ pub const CHINESE_SPEECH_MODELS: [ChineseSpeechModel; 12] = [
         licence: "Apache-2.0",
     },
     ChineseSpeechModel {
-        id: "fa-zh-model.pt",
+        id: "fa-zh-model.onnx",
         model: "fa-zh",
-        local: "model.pt",
-        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/model.pt",
-        bytes: 158_469_618,
-        sha256: "f34ede558af831fb504206b25f1c2f27ca2f77753c26c4dd38d03323153b6f73",
+        local: "model.onnx",
+        upstream: "https://github.com/gongshangzheng/Concat/releases/download/models-v1/fa-zh-model.onnx",
+        bytes: 157_819_387,
+        sha256: "78b0a8c74092d71410d25b5a9589a15d68104730b2015174a0435a3d055bf784",
         licence: "Apache-2.0",
     },
     ChineseSpeechModel {

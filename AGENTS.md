@@ -91,6 +91,9 @@ When a merge still has to be finished by hand, run the gates yourself, then
 - **Workers do not commit unless the task says so**, and they must not run
   `task done` (the planner owns OpenSpec state). Both belong in the task body, not
   in chat: `3.2` left its report and evidence uncommitted even after being told.
+- **A managed worktree's first launch stalls on pi's `Trust project folder?`**
+  prompt; orch does not answer it. Unblock with `hc keys <terminal> enter`, or a
+  batch of new worktrees hangs silently.
 - Wave 3 was dispatched with `pi` workers rather than `codex` and needed no
   approvals at all; prefer them when the driver offers a choice.
 - Codex asks for approval on every new command prefix. `~/.codex/config.toml`

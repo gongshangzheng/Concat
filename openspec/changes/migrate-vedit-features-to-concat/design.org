@@ -155,3 +155,47 @@ Windows 的构建与启动验证检的是「这套代码在 Windows 上能不能
 - 同理，PATH 里只有 ~orch.cmd~ 时会话启动会报 ~spawnSync orch ENOENT~。
 
 这两条该报给上游或记进我们的未决清单；在修好之前，Windows 侧的 orch 派发必须带上面两个环境变量。
+
+** 2026-12-06 Windows 侧 orch 派发的第三个缺陷
+
+lamaison 上 `orch run` 两个驱动都派不出去：
+
+- ~herdr~：~hc~ 启动 ~pi~ 失败，因为 Windows 上 ~pi~ 只有 ~.CMD~ 垫片，而 orch 把整份任务书当成**一个带换行的 argv** 传入，批处理接不了。
+- ~plain~：~dist/drivers/plain.js~ 里 ~LEGACY_WORKER_COMMAND~ 硬编码成 ~codex~，本机没有 codex。
+
+根治方向是原生 ~pi.exe~ 垫片（只把垫片目录临时前置到 PATH，不动全局）。若垫片不成，退路是保留 orch 的全部闸门（managed worktree、`:FILES:` 审计、分支、integrate），只把 worker 启动换成 ~hc~；这种情况必须在文档里写明「orch 的 spawn 层未验证」，避免后人误以为是 ~orch run~ 跑通的。
+
+** 2026-12-06 Windows 构建的实测口径
+
+- ~cargo build --profile quick -p concat~ 在真机 ~Finished in 1m12s~，exe 237 MB。
+- 起窗判据用日志行 ~start done in 1.49 s · the window is up~（~%LOCALAPPDATA%\app.concat.editor\logs~），不是看进程存活。
+- ONNX Runtime 是**装载期**依赖：~onnxruntime.dll~ 从 exe 同目录加载，是 ~copy-dylibs~ 造的符号链接，指向本地 NuGet 布局的 1.28.0；与 PATH 无关。因此清单要按 1.28.0 记，并注明来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载。
+- 但「窗口起来」不证明 ORT ABI 兼容：~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28.0 不一致，只有在真正推理时才会暴露。3.7 标 done 之前必须有一条载入 ort 的最小验证。
+- FFmpeg 的 7 个 DLL 只从 PATH 解析，而 ~build-env.ps1~ 的 PATH 拼接缺陷会让直接启动报 ~0xC0000135~（DLL not found）。这一条对复现比 build 通过更重要。
+
+** 2026-12-06 Windows 派发打通（原生垫片），第四个隐患：Trust 对话框
+
+根治办法不是退路 C：在 `C:\Users\xinyu\.pi\agent\bin\pi.exe` 放了一个原生垫片（`pi.CMD`/`pi.ps1` 原样保留，`PATHEXT` 里 `.EXE` 先于 `.CMD`），`hc` 于是能接收多行 argv，`orch run … --driver herdr` 正常起了 worker（managed worktree、分支、`:FILES:` 收窄都成立）。orch 仍会在十秒左右返回 `exit 27`，属已知的空屏抢答。
+
+新增隐患：worker 在 managed worktree **首次启动**时，pi 会弹交互式 `Trust project folder?`，orch 不会替它回答，worker 静默卡住。批量派发时必须由人应答（`hc keys <terminal> enter`），否则整批假死。
+
+3.7 的结论口径确定为「窗口可起 + ORT 运行时 ABI 可调用」，并注明真机没有有效 ONNX 模型，`Session/Run` 未走通，真正推理归 3.3 交付后验。ORT 探针证据：仓库外 `ort-probe` 里 `ort::init().commit() == true`、`Session::builder()` 成功、`commit_from_memory` 喂非模型时返回 ORT 自己的 protobuf 报错——证明 dll 被调用到 ABI 层，而不只是解析了 import 表。
+
+** 2026-12-06 ONNX 导出与数值等价（3.3 的实测）
+
+权重格式是这条链路真正的前置条件：~models-v1~ 原先镜像的是 ModelScope 的 PyTorch ~model.pt~，而引擎经 ~ort~ 只吃 ONNX。导出后做了逐帧逐字的等价核对（同一段 20 秒中文 TTS 口播，sha256 ~8525e2b9…f90db9~）：
+
+- 文本：PyTorch 与 ONNX 逐字相同，54 字，agree=true
+- SenseVoice logits：337 帧，最大绝对差 ~1.37e-4~，argmax 不一致 0 处
+- 字级时间戳：54 字逐字对比，最坏差 **0.0 ms**，阈值 50 ms
+- 对齐器张量：~us_alphas~ 最大差 1.41e-6，~us_peaks~ 8.52e-6，fire 位置完全一致
+
+结论：ONNX 导出与 PyTorch 前向在该素材上等价，可以直接作为引擎侧权重。这条比"模型能跑"强得多——它排除了导出图中静默精度损失的可能。
+
+清单按 Windows 侧的实测补充：~onnxruntime.dll~ 是装载期依赖，Windows 上以 exe 同目录符号链接指向本地布局的 1.28.0，来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载；~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28 不一致，因此"窗口能起"不构成 ORT 可用的证明，必须有一条载入 ort 的最小验证（3.7 已做，见其 evidence）。
+
+** 2026-12-06 两个 Windows 会话共用一个 checkout
+
+lamaison 上 `D:\code\concat` 被两个会话同时使用，导致提交互相叠加：一份 286 行的 `docs/windows-build.md`（提交 ddd37bd0）被另一个会话提交进同一工作树，随后由 3.7 那条线在 push 时一并带上。表现是"同一个分支上出现两份不同来源的文档"，双方都以为只有一份。
+
+后果与对策：共用 checkout 时不能并发写同一分支；Windows 侧后续统一由一个 Planner 串行派发 worker。两份文档合并成一份定稿，文首必须写明来源（两处分支与提交号）与各段数据的归属，冲突处取更严格的表述。

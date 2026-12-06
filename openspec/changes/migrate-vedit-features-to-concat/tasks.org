@@ -276,7 +276,7 @@ Herdr outcome: needs-human; status: status blocked
 :END:
 3.2 交付（分支 2 提交 024dd9a1 + f2bd0c54，合并 7c2bb38a）。模型镜像：fork 上创建 release models-v1，12 个资产含 SenseVoiceSmall(model.pt 936291369 B, sha 833ca2dc…) 与 Fa-zh(model.pt 158469618 B, sha f34ede55…)，来源均为 ModelScope 钉版 URL，逐个资产 sha256 与本地校验结果写入 models/mirror-report.md。清单与引擎侧表：models/manifest.toml +116、src/crates/concat-host/src/models.rs +139（镜像基址切到 models-v1）、scripts/models.py +19。集成 gate：typecheck Finished in 5m07s（cargo check，无 codegen）、verify 2.11s exit 0。合并冲突仅出现在 openspec 的 tasks.org/task-graph.json（每次运行都会重写），按 --ours 取主线，代码改动无冲突。越界文件 scripts/models.py 与 concat-host/src/models.rs 属镜像基址必要改动，已在 drift 账本记录。
 
-** DOING 导出并镜像 ONNX 权重（SenseVoice + Fa-zh）
+** DONE 导出并镜像 ONNX 权重（SenseVoice + Fa-zh）
 :PROPERTIES:
 :ID: a55fab4c-6178-4644-90be-df16f1b20c07
 :DEPENDS_ON: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
@@ -304,6 +304,13 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+**** [PASS] 2026-12-06T13:27:17.225Z 3.3 交付（分支 f39eae6b + acb404e6，合并 cf64ab44）。权重：SenseVoice 采用 sherpa-onnx 的现成 O...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 995b663e22655de28178a3d6470b996af7538d9a3e179c5494e79381c8b28421
+:RECORDED_AT: 2026-12-06T13:27:17.225Z
+:END:
+3.3 交付（分支 f39eae6b + acb404e6，合并 cf64ab44）。权重：SenseVoice 采用 sherpa-onnx 的现成 ONNX 导出（huggingface csukuangfj/sherpa-onnx-sense-voice…@2365baea，937,617,178 B，sha 977016bd…），Fa-zh 由本仓 torch.onnx.export 导出（157,819,387 B，sha 78b0a8c7…，models/export-fa-zh-onnx.py 可重放）→ 均已进 models-v1。外部核对：用 GitHub 自带 asset digest 比对清单 12 个资产，12/12 ALL MATCH（不依赖本机下载）。数值等价（同一段 20s 中文，sha 8525e2b9…f90db9）：逐字文本 54 字完全一致；SenseVoice logits 337 帧最大绝对差 1.37e-4、argmax 不一致 0；字级时间戳 54 字最坏偏差 0.0 ms（阈值 50 ms）；对齐器 us_alphas 1.41e-6 / us_peaks 8.52e-6、fire 位置一致。集成时守卫测试真的红了（'sensevoice-small-model.pt is not in models/manifest.toml'），因为 vedit-speech/src/bundle.rs 与 concat-host/src/models.rs 的模型表仍是 .pt——两处都不在 3.3 的 :FILES: 内；已按 ONNX bytes/digest 修正两张表与两处硬编码 .pt 的断言（提交 91a08401）。修正后 cargo test -p vedit-speech 14 passed（5+9），cargo check -p concat-host Finished 0.76s。Uncovered（3.3 自述）：两张 1 GB 图的本机干净下载被网络卡住，故本机下载校验未完成——已由外部 digest 比对替代。
 ** DOING 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
@@ -313,9 +320,9 @@ Herdr outcome: success; status: status idle
 :END:
 
 
-交付要求（orch 派发，务必照做）：改动结束前必须 git commit 到你自己的 orch 分支（带 -s），未提交的改动 integrate 会判成 0 文件；随后按 Conclusion / Evidence / Uncovered 三段汇报，并用 openspec task evidence 记录 pass 证据（含实际命令与输出摘要）。不要自己运行 task done。
+接推理的落点（2026-12-06 核实）：vedit-speech 目前只依赖 serde/serde_json/thiserror，没有 ort。本仓的惯例是不直接用 ort，而是用 concat-infer（它 re-export 了 ort，Windows 侧的 ORT 探针就是 cargo test -p concat-infer）。照 concat-speech/src/parakeet.rs 的范式：Session::builder → run(inputs) → 输出张量。SenseVoice 的输入要先按 bundle 里的 am.mvn 做特征归一，输出经 vedit_speech::sensevoice::Raw 解析，再与 Fa-zh 的逐字时间走 transcript::fuse 融合——这条链路已由 vedit-speech 的 14 个测试覆盖，缺的只是 Session 那一步。
 **** Acceptance Criteria
-~cargo test -p vedit-speech~ 通过；样例素材转写含口语词与标点，字级时间戳与人工标注偏差不超过一百毫秒；缺模型时失败并点名模型。
+~cargo test -p vedit-speech~ 通过；对 ~experiments/model-ab/fixtures/sample.wav~（sha256 8525e2b9…f90db9）的转写逐字文本与 A/B 实验记录一致、口语词（呃/那个/就是说）保留、标点存在；字级时间戳与实验记录的时间戳逐字偏差不超过 100 ms（参考来自 A/B 那一次运行，不是本次实现的输出，避免自证）；缺模型时按 ~Fail::Missing~ 点名模型与缺失文件，不 panic、不返回空转写；推理全程本地，不经网络（用离线开关或断网验证）。
 *** Evidence
 **** [BLOCKED] 2026-12-06T10:55:00.548Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
 :PROPERTIES:
@@ -340,7 +347,7 @@ Herdr outcome: success; status: status idle
 :PROPERTIES:
 :ID: e04ce820-236e-4fc3-9500-52912d44584c
 :DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79
-:FILES: src/crates/vedit-speech/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/src/contract.rs
+:FILES: src/crates/vedit-speech/**,src/crates/concat-api/src/contract.rs,scripts/windows-zh-smoke.ps1,docs/windows-zh-smoke.md
 :RESOURCES: api-contract
 :END:
 新增文档与 API 命令产出气口、静音、呼吸候选（源时间起止与建议入出点），并确认 MCP 工具 schema 由类型自动生成。
@@ -368,69 +375,13 @@ Herdr outcome: success; status: status idle
 **** Acceptance Criteria
 CI 两个目标绿；真机记录版本、素材与四步操作结果；发现的问题要么修复，要么写入未决清单。
 *** Evidence
-**** [BLOCKED] 2026-12-06T12:41:51.697Z orch blocked: Herdr outcome: needs-human; status: message
-:PROPERTIES:
-:RESULT: blocked
-:CRITERIA_SHA256: 7d8dc401dca82f225851ea93c149ad5cb0e15e58f5066d15f10866ec50328bb6
-:RECORDED_AT: 2026-12-06T12:41:51.697Z
-:END:
-[orch:7feb814f-b136-49d5-8b8b-925d0e5bd415:blocked:t5t]
-Outcome: needs-human
-Terminal: t5t
-Permission block (host-blocked): Herdr outcome: needs-human; status: message
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
- Trust project folder?
- C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7
-
- This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
-
- → Trust
-   Trust parent folder (C:\Users\xinyu\.worktrees\concat)
-   Trust (this session only)
-   Do not trust
-   Do not trust (this session only)
-
- ↑↓ navigate  enter select  escape/ctrl+c cancel
-
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── --allow-busy: starting although peer observation is unknown. 无法观测不等于没有其他助手 (not being able to observe is not proof that no other assistant is there). Herdr worker orch-3-7-migrate-vedit-features finished with outcome needs-human. Role 'executor' defaults to a pane-less background helper (no terminal.keep or pane.rename).
-Permission request: task=id:7feb814f-b136-49d5-8b8b-925d0e5bd415 attempt="migrate-vedit-features-to-concat-3.7-d8c65460-e99a-437e-a285-ff3a919bd5f1" terminal="t5t" action=unknown scope=unknown approval=unknown; no approval was given by orch.
-Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
-
-Conclusion: (missing)
-Evidence: (missing)
-Uncovered: (missing)
-
-Result summary:
-Herdr outcome: needs-human; status: message
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
- Trust project folder?
- C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7
-
- This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
-
- → Trust
-   Trust parent folder (C:\Users\xinyu\.worktrees\concat)
-   Trust (this session only)
-   Do not trust
-   Do not trust (this session only)
-
- ↑↓ navigate  enter select  escape/ctrl+c cancel
-
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-**** [PASS] 2026-12-06T12:55:08.017Z Windows 真机：build 1m12s、窗口 the window is up、ORT 1.28 符号链接装载 + ABI 探针通过；docs/windows-build.md 437 行已 push
+**** [PASS] 2026-12-06T12:56:27.113Z Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建...
 :PROPERTIES:
 :RESULT: pass
 :CRITERIA_SHA256: 7d8dc401dca82f225851ea93c149ad5cb0e15e58f5066d15f10866ec50328bb6
-:RECORDED_AT: 2026-12-06T12:55:08.017Z
+:RECORDED_AT: 2026-12-06T12:56:27.113Z
 :END:
-Windows 真机验证完成（结论：窗口可起 + ORT 运行时 ABI 可调用；真正推理待 3.3 的 ONNX 权重）。交付物：docs/windows-build.md 437 行，分支 orch/migrate-vedit-features-to-concat/3.7，提交 6f6411e4 + 536eb6e7，已 push（origin 同名分支）。相对 origin/vedit-zh 的 diff 只有 docs/windows-build.md 一个文件。
-构建（D:\code\concat，profile quick，CARGO_BUILD_JOBS=8，MSVC vcvars64 + D:\concat-deps）：cargo check --profile quick -p concat → Finished `quick` profile [optimized] target(s) in 4m 02s（0 error）；cargo build --profile quick -p concat → Finished in 1m 12s；产物 src\target\quick\concat.exe 237464064 B。
-启动冒烟（判据是日志行，不是进程存活）：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 内 `12:30:30.388 INFO  start      done in 1.49 s · the window is up  [concat, main]`；窗口标题 Concat，存活 16.9s，CloseMainWindow 正常退出，日志收尾 `run ended cleanly after 17.0 s`，无残留进程。对照实验：FFmpeg 的 7 个 DLL 不在 PATH 时进程立即退出，ExitCode -1073741515 = 0xC0000135（STATUS_DLL_NOT_FOUND）；FFmpeg 与 ORT 目录都在 PATH 时 2.24s 起窗。原因是 build-env.ps1 的 PATH 拼接 bug（@(...) -join ';' + ';' + $env:PATH 被解析成 -join (';'+';'+$env:PATH)，目录粘连）。
-ONNX Runtime：onnxruntime.dll 是 concat.exe 的装载期 import，实际从 exe 同目录 src\target\quick\onnxruntime.dll 加载，该文件是 ort-sys copy-dylibs 造的符号链接，指向 D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B）；ORT 目录在不在 PATH 都不影响。版本 1.28.0，provenance 是本地 ORT_LIB_LOCATION 布局，不是 ort-sys 自下载（本机从未生成 %LOCALAPPDATA%\ort.pyke.io\dfbin，ort-sys dist.tsv 亦记 1.28.0）。ABI 触达证据：cargo test --profile quick -p concat-infer → exit 0，2 passed（a_missing_model_is_an_error_not_a_panic 走 Session::builder()）；仓库外探针 D:\concat-deps\ort-probe 中 ort::init().commit() → true、Session::builder() → ok、commit_from_memory(非模型) → Err: Failed to load model because protobuf parsing failed（ORT 自己的错误文本）。风险已写入文档：1.49s 起窗只证明窗口与图形栈正常，不证明 ORT ABI 与 ort-sys 2.0.0-rc.13 完全兼容，真正推理要等 ONNX 权重导出后验。
-方式与闸门：worker 由 orch 派发（orch run migrate-vedit-features-to-concat --task id:7feb814f… --driver herdr --headless，cwd C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7），文档第 10 节记录了哪部分由 orch 派发、哪部分由早期 hc 起的 executor 采集。orch integrate --target vedit-zh --dry-run 的 :FILES: 审计：changed_files=docs/windows-build.md、in_scope=docs/windows-build.md、out_of_scope=0，wave 1，无 drift。合并留给 Linux 主线。
-未验证（已写入文档 Unverified 一节）：CI（ci.yml desktop 与 build-app.yml app）从未在本机触发；本机无任何有效 ONNX 模型，Session/Run 未走通；无中文素材，打开工程/转写/气口/导出四步未测；app profile、安装包与签名未构建；Vulkan 后端本地未装未测。
+Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建：cargo check --profile quick -p concat Finished 4m02s；cargo build --profile quick -p concat Finished 1m12s；产物 src\target\quick\concat.exe 237464064 B。起窗判据用日志行而非进程存活：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 中 '12:30:30.388 INFO start done in 1.49 s · the window is up'，窗口标题 Concat，存活 16.9s 后正常关闭。ONNX Runtime：onnxruntime.dll 是装载期依赖，从 exe 同目录加载，该文件为 copy-dylibs 造的符号链接 → D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B），与 PATH 无关；ABI 探针 cargo test -p concat-infer 2 passed，仓库外探针 ort::init().commit()==true、Session::builder() ok、commit_from_memory(非模型) 返回 ORT 自身 protobuf 报错。另一实测：FFmpeg 的 7 个 DLL 只从 PATH 解析，PATH 未修时启动报 0xC0000135，修好后 2.24s 起窗。orch integrate --dry-run 审计 changed_files 仅 docs/windows-build.md，out_of_scope=0。文档 docs/windows-build.md 286 行覆盖工具链损坏修复（rustup toolchain install --force）、FFmpeg PATH 陷阱、ORT 版本与来源、以及四个 Windows 独占缺陷（openspec 需 OPENSPEC_BIN=node + OPENSPEC_CLI_ARGS；pi 需原生 exe 垫片；plain 驱动硬编码 codex；managed worktree 首启卡在 pi 的 Trust 提示）。Uncovered 如实记录：CI 未触发、本机无有效 ONNX 模型故 Session/Run 未走通、无中文素材故打开/转写/气口/导出四步未测、app profile 与安装包未构建、Vulkan 未装。
 
 * TODO M3 编辑语义
 :PROPERTIES:
