@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::message::{
     API_VERSION, ApiError, CandidatesReport, CaptionInfo, CaptionStyleInfo, CaptionsEdited,
     ClipBounds, Done, EditorialPlan, ErrorCode, Event, JobStatus, ModelsInfo, PackageInfo,
-    PeaksInfo, Picture, Request, ShapeCard, Started, VersionInfo, Written,
+    PeaksInfo, Picture, Request, ReviewReport, ShapeCard, Started, VersionInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)
@@ -107,6 +107,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "media.peaks" => of::<PeaksInfo>(generator),
         "speech.candidates" => of::<CandidatesReport>(generator),
         "editorial.cut" => of::<EditorialPlan>(generator),
+        "review.notes" => of::<ReviewReport>(generator),
         "export.status" => of::<JobStatus>(generator),
         "preview.frame" => json!({
             "description": "The file written when the request names an `output`; the picture itself when it does not.",

@@ -36,6 +36,8 @@ mod job;
 pub mod message;
 #[cfg(test)]
 mod project_close_tests;
+#[cfg(test)]
+mod review_tests;
 pub mod rpc;
 #[cfg(test)]
 mod speech_candidates_tests;
@@ -652,6 +654,15 @@ impl Api {
             } => Ok(Reply::Editorial(Box::new(self.editorial_cut(
                 &path, &clip_id, transcript, select, lanes, limits, envelope,
             )?))),
+            Request::ReviewNotes {
+                path,
+                op,
+                note,
+                id,
+                patch,
+            } => Ok(Reply::Review(
+                self.review_notes(&path, &op, note, id, patch)?,
+            )),
             Request::ClipsFreeze {
                 path,
                 clip_id,
@@ -2106,6 +2117,230 @@ impl Api {
         })
     }
 
+    /// [`Request::ReviewNotes`]: the review notes in the project's folder,
+    /// read, changed and written back.
+    ///
+    /// The notes are a sidecar - `review.json` beside `project.concat` - so
+    /// this is the one method that writes a file the document does not hold. It
+    /// touches nothing else: no command is made, no undo step appears, and
+    /// `project.save` neither writes the notes nor reads them. The project has
+    /// to be open because the judgement of what has gone missing is made
+    /// against the project's own bin.
+    ///
+    /// A change is written through as it is made, before it is answered: a
+    /// reply that said "changed" about a change only in memory is a lie the
+    /// next session finds out. A refused change writes nothing at all - not the
+    /// note, not the counter, not the file.
+    fn review_notes(
+        &self,
+        path: &str,
+        op: &str,
+        note: Option<message::ReviewNoteDraft>,
+        id: Option<String>,
+        patch: Option<message::ReviewNotePatch>,
+    ) -> Result<message::ReviewReport, ApiError> {
+        use std::collections::BTreeMap;
+
+        use vedit_editorial::review as notes;
+
+        // The folder has to be a folder before anything else is asked of it: a
+        // project that is not open says only that, which is not what is wrong
+        // with a path that names a file.
+        match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(ApiError::invalid(format!(
+                    "{path} is a file, and the review notes live in the project's folder"
+                )));
+            }
+            Err(error) => {
+                return Err(ApiError::invalid(format!(
+                    "{path} is not there, and the review notes live in the project's folder: \
+                     {error}"
+                )));
+            }
+        }
+        let session = self.session(path)?;
+        let folder = PathBuf::from(session.path());
+        let bin: BTreeMap<String, String> = session
+            .document()
+            .media
+            .iter()
+            .map(|(id, media)| (id.to_string(), media.path.clone()))
+            .collect();
+
+        // The file, or the beginning of one: a project nobody has reviewed has
+        // no sidecar, and being asked what the notes are does not make it.
+        let file = folder.join(notes::FILE);
+        let mut review = match std::fs::read_to_string(&file) {
+            Ok(text) => notes::Review::parse(&text)
+                .map_err(|fail| ApiError::invalid(format!("{}: {fail}", file.display())))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => notes::Review::new(),
+            Err(error) => {
+                return Err(ApiError::failed(format!("{}: {error}", file.display())));
+            }
+        };
+
+        let stamped = notes::Stamp::unix(now_seconds());
+        let changed = match op {
+            "list" => None,
+            "add" => {
+                let draft = note.ok_or_else(|| {
+                    ApiError::invalid(
+                        "`op: \"add\"` needs `note`: a time, a problem, and what else the note \
+                         says"
+                            .to_owned(),
+                    )
+                })?;
+                let media = match draft.media {
+                    Some(input) => Some(recorded_media(&folder, &bin, input)?),
+                    None => None,
+                };
+                let added = review
+                    .add(
+                        notes::Draft {
+                            at: draft.at,
+                            problem: draft.problem,
+                            screenshot: draft.screenshot,
+                            media,
+                        },
+                        stamped,
+                    )
+                    .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+                Some(added)
+            }
+            "update" => {
+                let id = id.ok_or_else(|| {
+                    ApiError::invalid("`op: \"update\"` needs `id`: which note to change")
+                })?;
+                let patch = patch.ok_or_else(|| {
+                    ApiError::invalid(
+                        "`op: \"update\"` needs `patch`: the fields to change and their new values",
+                    )
+                })?;
+                let status = match &patch.status {
+                    Some(word) => Some(notes::Status::parse(word).ok_or_else(|| {
+                        ApiError::invalid(format!(
+                            "{word:?} is not a status, and a note is `open` or `done`"
+                        ))
+                    })?),
+                    None => None,
+                };
+                // An empty string is how a patch says "take it off": a field
+                // left out is a field left alone, and `null` cannot tell the
+                // two apart.
+                let screenshot = match patch.screenshot {
+                    None => None,
+                    Some(path) if path.trim().is_empty() => Some(None),
+                    Some(path) => Some(Some(path)),
+                };
+                review
+                    .update(
+                        &id,
+                        notes::Patch {
+                            at: patch.at,
+                            problem: patch.problem,
+                            screenshot,
+                            status,
+                        },
+                        stamped,
+                    )
+                    .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+                Some(id)
+            }
+            "done" | "reopen" => {
+                let id = id.ok_or_else(|| {
+                    ApiError::invalid(format!("`op: {op:?}` needs `id`: which note to mark"))
+                })?;
+                let status = if op == "done" {
+                    notes::Status::Done
+                } else {
+                    notes::Status::Open
+                };
+                review
+                    .set_status(&id, status, stamped)
+                    .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+                Some(id)
+            }
+            other => {
+                return Err(ApiError::invalid(format!(
+                    "{other:?} is not a review op: `add`, `list`, `update`, `done` or `reopen`"
+                )));
+            }
+        };
+
+        // Written before it is answered.
+        if changed.is_some() {
+            let written = file.to_string_lossy().into_owned();
+            self.writable(&written)?;
+            std::fs::write(&written, review.to_text())
+                .map_err(|error| ApiError::failed(format!("{written}: {error}")))?;
+        }
+
+        let missing: Vec<message::ReviewMissingInfo> = review
+            .missing(&bin, |recorded| {
+                let recorded = Path::new(recorded);
+                if recorded.is_absolute() {
+                    recorded.exists()
+                } else {
+                    folder.join(recorded).exists()
+                }
+            })
+            .iter()
+            .map(|gone| message::ReviewMissingInfo {
+                id: gone.note.clone(),
+                media: gone.media.id.clone(),
+                path: gone.media.path.clone(),
+                now: gone.now.clone(),
+                why: gone.why.as_str().to_owned(),
+                message: gone.to_string(),
+            })
+            .collect();
+        let open = review
+            .notes()
+            .iter()
+            .filter(|note| note.status == notes::Status::Open)
+            .count();
+        let what = match (&changed, op) {
+            (Some(id), "add") => format!("note {id} was written down"),
+            (Some(id), "update") => format!("note {id} was changed"),
+            (Some(id), "done") => format!("note {id} is done"),
+            (Some(id), _) => format!("note {id} is open again"),
+            (None, _) => "the review notes".to_owned(),
+        };
+        let mut line = format!("{what}: {} note(s), {open} open", review.len());
+        if !missing.is_empty() {
+            let said: Vec<&str> = missing.iter().map(|gone| gone.message.as_str()).collect();
+            line.push_str(&format!(
+                "; {} note(s) point at material that is not there any more: {}",
+                missing.len(),
+                said.join("; ")
+            ));
+        }
+        Ok(message::ReviewReport {
+            notes: review
+                .sorted()
+                .iter()
+                .map(|note| message::ReviewNoteInfo {
+                    id: note.id.clone(),
+                    at: note.at,
+                    problem: note.problem.clone(),
+                    screenshot: note.screenshot.clone(),
+                    media: note.media.as_ref().map(|media| message::ReviewMediaInfo {
+                        id: media.id.clone(),
+                        path: media.path.clone(),
+                    }),
+                    status: note.status.as_str().to_owned(),
+                    created: note.created.as_str().to_owned(),
+                    updated: note.updated.as_str().to_owned(),
+                })
+                .collect(),
+            changed_id: changed,
+            missing,
+            message: line,
+        })
+    }
+
     /// [`Request::ClipsFreeze`]: what the window's Freeze does - the still
     /// written through the same `concat_host::media::freeze_still`, then
     /// the command that splits and holds.
@@ -3270,6 +3505,63 @@ fn encode_png(
     let mut writer = encoder.write_header()?;
     writer.write_image_data(pixels)?;
     writer.finish()
+}
+
+/// The media a note records: the bin's path for the id, and, when the caller
+/// names a path of its own, that one - both named from the project's folder
+/// when the file is inside it.
+///
+/// A note about a media the bin does not hold is refused: it would be a note
+/// that is `missing` from the moment it was written, and the id it named is
+/// either a typo or a file this project never had.
+fn recorded_media(
+    folder: &Path,
+    bin: &std::collections::BTreeMap<String, String>,
+    input: message::ReviewMediaInput,
+) -> Result<vedit_editorial::review::Media, ApiError> {
+    let held = bin.get(&input.id).ok_or_else(|| {
+        ApiError::invalid(format!(
+            "no media {} in this project's bin, so there is no material to point a note at",
+            input.id
+        ))
+    })?;
+    Ok(vedit_editorial::review::Media {
+        id: input.id,
+        path: recorded_path(folder, input.path.as_deref().unwrap_or(held)),
+    })
+}
+
+/// Where a note records a file: from the project's folder when the file is
+/// inside it, and as the bin holds it when it is not.
+///
+/// The relative half is what keeps a project portable. A sidecar that named
+/// `D:\…` would be wrong the moment the folder was copied to another machine,
+/// and every note about a file inside the project would then read as a note
+/// about a file that is gone.
+fn recorded_path(folder: &Path, path: &str) -> String {
+    let file = Path::new(path);
+    if let Ok(rest) = file.strip_prefix(folder)
+        && !rest.as_os_str().is_empty()
+    {
+        return rest.to_string_lossy().into_owned();
+    }
+    // The bin holds what the probe wrote, and the caller need not have spelled
+    // the folder the same way: the same place is looked for twice.
+    if let (Ok(folder), Ok(file)) = (std::fs::canonicalize(folder), std::fs::canonicalize(file))
+        && let Ok(rest) = file.strip_prefix(&folder)
+        && !rest.as_os_str().is_empty()
+    {
+        return rest.to_string_lossy().into_owned();
+    }
+    path.to_owned()
+}
+
+/// Now, in whole seconds since 1970, for a note's stamps.
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -17,9 +17,10 @@
 //! The last test runs on the material 4.1 produced rather than on anything
 //! written here: 63 characters with `timing=fuse`, the output of the
 //! `zh-transcribe` run recorded in Planner's `transcript.json`. The copy under
-//! `tests/fixtures/` is that file byte for byte, so the test runs on any
-//! machine; where the Planner's own directory is there, the test reads it and
-//! checks the two are the same bytes, so the copy cannot quietly drift. That
+//! `tests/fixtures/` is that file, so the test runs on any machine; where the
+//! Planner's own directory is there, the test reads it and checks the two say
+//! the same thing - line endings aside, which are the checkout's and not the
+//! take's - so the copy cannot quietly drift. That
 //! take is where the list's honest failure is visible: `在` in `在处理画面` is a
 //! preposition, and the list - with `再=在` in it - offers to turn it into `再`,
 //! at 0.35, for a person to refuse.
@@ -943,8 +944,8 @@ fn the_planner_transcript_is_previewed_applied_and_undone_in_a_real_project() {
 ///
 /// The Planner's own file is read where it is there - that is the file the run
 /// happened on, and it is what this test says it read - and the copy this crate
-/// carries is what the test runs on anywhere else. Where both are there they are
-/// the same bytes, or the copy has drifted from the take.
+/// carries is what the test runs on anywhere else. Where both are there they
+/// say the same thing, or the copy has drifted from the take.
 fn planner_transcript() -> Transcript {
     let carried =
         std::fs::read_to_string(fixture("planner-4.1-transcript.json")).expect("the carried take");
@@ -952,11 +953,22 @@ fn planner_transcript() -> Transcript {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("D:/concat-deps/planner-4.1/transcript.json"));
     if let Ok(theirs) = std::fs::read_to_string(&planner) {
+        // Compared across line endings, not after parsing. The repository's
+        // `.gitattributes` is `* text=auto`, so a checkout with
+        // `core.autocrlf=true` - this one - hands the carried copy CRLF where
+        // the Planner wrote LF: one byte of the checkout's, not of the take.
+        // Normalising both sides keeps this a byte-for-byte comparison of what
+        // the run actually said; comparing the parsed JSON instead would let a
+        // key order or a number's spelling drift past, which is the very thing
+        // this check exists to catch.
+        let wanted = without_line_endings(&theirs);
+        let have = without_line_endings(&carried);
         assert_eq!(
-            theirs,
-            carried,
-            "{} is not the take this crate carries",
-            planner.display()
+            wanted,
+            have,
+            "{} is not the take this crate carries{}",
+            planner.display(),
+            first_difference(&wanted, &have, &theirs, &carried)
         );
         println!("[real] read {}", planner.display());
         return from_json(&theirs);
@@ -986,6 +998,29 @@ fn from_json(text: &str) -> Transcript {
         })
         .collect();
     Transcript::from_chars(chars).expect("the aligner's times are in order")
+}
+
+/// The same text with every line ended the one way, so two copies of a file can
+/// be compared for what they say rather than for how the machine that wrote
+/// them out ends a line.
+fn without_line_endings(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+/// Where two texts first differ and how long each is, as the tail of a failure
+/// message: a real drift should read as "at 1234" rather than as two walls of
+/// JSON.
+fn first_difference(wanted: &str, have: &str, theirs: &str, carried: &str) -> String {
+    let at = wanted
+        .bytes()
+        .zip(have.bytes())
+        .position(|(one, other)| one != other)
+        .unwrap_or_else(|| wanted.len().min(have.len()));
+    format!(
+        " (planner {} bytes, carried {} bytes, first difference at {at})",
+        theirs.len(),
+        carried.len()
+    )
 }
 
 fn fixture(name: &str) -> PathBuf {

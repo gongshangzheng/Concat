@@ -263,6 +263,13 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .reading(),
         method(
+            "review_notes",
+            "The review notes: what is wrong, and where",
+            "A project's review notes - a time on the timeline, what is wrong there, optionally a screenshot of the frame and the file it is about, and whether it is done - kept in `review.json` in the project's folder, beside the document and never in it. `op` is `add` (with `note`: `at` seconds, `problem`, optional `screenshot` named from the project's folder, optional `media` {id from the bin, path}), `list`, `update` (with `id` and `patch`, whose fields are `at`, `problem`, `screenshot` and `status`), `done` (with `id`) or `reopen` (with `id`). The reply is every note sorted by `at`, the id that changed, the notes that point at material which is not there any more - by note and by media - and one line saying so. Writes `review.json`; the document, its undo and `project.save` are not touched.",
+            "review.notes",
+            Raw,
+        ),
+        method(
             "edit_apply",
             "Apply an edit",
             "Applies any one edit command to an open project, as one undoable step. `command` is an object tagged by `op` - every edit the window can make is one, with the same limits and refusals; the typed tools below are the common ones. `{\"op\": \"batch\", \"commands\": [...]}` applies several commands as one atomic, undoable step: all land or none does, and `createdId` is the last id minted inside. A refusal comes back as the sentence the window would show, with nothing changed. Returns the project summary; a command that creates something puts its id in `createdId`.",
@@ -1038,6 +1045,19 @@ mod tests {
                     }
                 }),
             ),
+            (
+                "review_notes",
+                json!({
+                    "path": "/tmp/Cut",
+                    "op": "add",
+                    "note": {
+                        "at": 12.5,
+                        "problem": "字挡住了脸",
+                        "screenshot": "review/n1.png",
+                        "media": { "id": "m1", "path": "media/talk.mp4" }
+                    }
+                }),
+            ),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
             ("timeline_read", json!({ "path": "/tmp/Cut" })),
@@ -1239,6 +1259,124 @@ mod tests {
             let written = serde_json::to_value(&built).expect("writes");
             let root = concat_api::request_schema();
             check(&root, &written, &root, name).unwrap_or_else(|why| panic!("{why}"));
+        }
+    }
+
+    /// One method's alternative from the API's request schema, by the name it
+    /// is tagged with.
+    fn method_variant<'a>(root: &'a Value, method: &str) -> &'a Value {
+        let resolved = root
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix("#/$defs/"))
+            .and_then(|name| root.pointer(&format!("/$defs/{name}")))
+            .unwrap_or(root);
+        resolved["oneOf"]
+            .as_array()
+            .or_else(|| resolved["anyOf"].as_array())
+            .expect("one alternative per method")
+            .iter()
+            .find(|variant| {
+                variant
+                    .pointer("/properties/method/const")
+                    .and_then(Value::as_str)
+                    == Some(method)
+            })
+            .unwrap_or_else(|| panic!("the API has no method {method}"))
+    }
+
+    /// The declared names of an object schema, sorted.
+    fn field_names(schema: &Value) -> Vec<String> {
+        let mut names: Vec<String> = schema["properties"]
+            .as_object()
+            .expect("fields")
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The required names of an object schema, sorted.
+    fn required_names(schema: &Value) -> Vec<String> {
+        let mut names: Vec<String> = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The review tool: it is in the catalogue, it is the API's own method by
+    /// name, and the arguments an agent is given are that request's own fields -
+    /// not a second copy written by hand, which could drift from the API's.
+    #[test]
+    fn the_review_tool_names_the_apis_method_and_takes_that_requests_fields() {
+        let toolbox = Toolbox::new();
+        let (tool, schema) = toolbox.find("review_notes").expect("the review tool");
+        match tool.action {
+            Action::Method { method, reply } => {
+                assert_eq!(method, "review.notes", "the name the API answers to");
+                assert_eq!(reply, Reply::Raw, "the notes are shown as they are");
+            }
+            other => panic!("the review tool is one API method: {other:?}"),
+        }
+        // `op: "add"` writes `review.json`: a tool that writes a file is not one
+        // of the reading ones, whatever `op: "list"` does.
+        assert!(!tool.read_only, "it writes the sidecar");
+        assert!(!tool.destructive, "nothing of the project's is removed");
+        for op in ["`add`", "`list`", "`update`", "`done`", "`reopen`"] {
+            assert!(
+                tool.description.contains(op),
+                "the description says which ops there are: {op} is missing"
+            );
+        }
+
+        // The tool's arguments and the API's params are the same names, the same
+        // required ones, because both are the one request type.
+        let root = concat_api::request_schema();
+        let variant = method_variant(&root, "review.notes");
+        let mut params = field_names(variant);
+        params.retain(|name| name != "method");
+        assert_eq!(field_names(schema), params);
+        assert_eq!(
+            field_names(schema),
+            ["id", "note", "op", "patch", "path"],
+            "the four params and the project's path"
+        );
+        let mut required = required_names(variant);
+        required.retain(|name| name != "method");
+        assert_eq!(required_names(schema), required);
+        assert_eq!(required_names(schema), ["op", "path"]);
+        // The nested types are the request's too, inlined rather than restated:
+        // the fields a note has are the ones the API's own definition of a
+        // note has, and they are in the tool's schema rather than a `$ref` an
+        // agent's client may not follow.
+        for (name, fields) in [
+            ("ReviewNoteDraft", ["at", "media", "problem", "screenshot"]),
+            ("ReviewNotePatch", ["at", "problem", "screenshot", "status"]),
+        ] {
+            let definition = root
+                .pointer(&format!("/$defs/{name}"))
+                .unwrap_or_else(|| panic!("the API defines {name}"));
+            assert_eq!(field_names(definition), fields, "{name}");
+        }
+        for (which, name) in [("note", "ReviewNoteDraft"), ("patch", "ReviewNotePatch")] {
+            let inlined = schema["properties"][which].to_string();
+            assert!(
+                !inlined.contains(&format!("#/$defs/{name}")),
+                "{which} is inlined, not a reference: {inlined}"
+            );
+            for field in field_names(&root["$defs"][name]) {
+                assert!(
+                    inlined.contains(&format!("\"{field}\"")),
+                    "the {which}'s `{field}` is the request's own: {inlined}"
+                );
+            }
         }
     }
 
