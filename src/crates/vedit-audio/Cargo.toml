@@ -1,0 +1,19 @@
+[package]
+name = "vedit-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Voice envelopes and BGM ducking keys for the vedit workflow: analysis, key generation and gain-curve comparison."
+
+[dependencies]
+clap = { workspace = true }
+concat-doc.workspace = true
+concat-media.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
