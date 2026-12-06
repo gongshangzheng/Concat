@@ -124,8 +124,19 @@
 //! let plan = vedit_editorial::plan(&request).expect("the lanes cover the cut");
 //! assert!(matches!(plan.batch(), Command::Batch { .. }));
 //! # let _ = (Role::Picture, Title::default());
+//! # let _ = (Role::Picture, Title::default());
 //! # }
 //! ```
+//!
+//! # The review notes
+//!
+//! The other half of reviewing a read-aloud is what a person says about the
+//! picture, and it is not an edit: [`review`] is the notes written down in a
+//! file of their own in the project's folder - a sidecar, beside the document
+//! and never in it - the ids they are known by, and the judgement of which of
+//! them point at material that is not there any more. It produces no command
+//! either: a note is something somebody wrote, not something that happened to
+//! the timeline.
 
 #![forbid(unsafe_code)]
 
@@ -146,3 +157,7 @@ pub mod script;
 // Public and not re-exported: `suggest` and `apply` are the word list's own
 // words, and `Fail` here would collide with the cut's at the root.
 pub mod vocab;
+// Public and not re-exported, for the same reason: this is the sidecar's own
+// vocabulary - its file name, its format, its `Fail` - and the API is its only
+// caller.
+pub mod review;

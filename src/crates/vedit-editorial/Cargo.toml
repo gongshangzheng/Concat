@@ -17,6 +17,10 @@ concat-doc.workspace = true
 # arithmetic here opens no inference runtime.
 vedit-speech.workspace = true
 thiserror.workspace = true
+# The review notes are a JSON sidecar: the format is read and written here, as
+# text, and nothing in this crate touches a file - the folder, the write and
+# the question "is that path still there" belong to the caller.
+serde_json.workspace = true
 
 [dev-dependencies]
 # The tests plan a cut against a real document, apply it through the document's
@@ -24,10 +28,6 @@ thiserror.workspace = true
 # integration test links what is written here.
 concat-doc.workspace = true
 vedit-speech.workspace = true
-# One test shows that comparing a script with a transcript cannot change it:
-# the transcript serialised before the comparison and after it is the same
-# bytes, which is what "the original transcript is not rewritten" comes to.
-serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -528,6 +528,45 @@ pub enum Request {
         envelope: Option<EnvelopeInput>,
     },
 
+    /// A project's review notes: what a person watching the picture wrote
+    /// down - a time on the timeline, what is wrong there, optionally a
+    /// screenshot of the frame and the file it is about - and whether each one
+    /// has been dealt with.
+    ///
+    /// The notes are a **sidecar**, not part of the document: they live in
+    /// `review.json` in the project's own folder, `project.save` does not carry
+    /// them into the document, an undo does not touch them and no edit does.
+    /// Every change is written through as it is made, so a note written here is
+    /// a note the next session reads back with the same id.
+    ///
+    /// `op` says what to do: `add` needs `note`, `update` needs `id` and
+    /// `patch`, `done` and `reopen` need `id`, and `list` needs nothing else.
+    /// The reply is every note as it stands, sorted by `at`; the id that
+    /// changed, when one did; and - on every op - the notes that point at
+    /// material which is not there any more, by note and by media.
+    ///
+    /// A note may name a file in the project's bin ([`ReviewMediaInput`]): the
+    /// reply says which notes point at a media the bin has lost, or at a file
+    /// that is gone from disk, so a reviewer can be told before the picture is
+    /// looked for. The bin has to be the project's, so the project has to be
+    /// open.
+    #[serde(rename = "review.notes")]
+    ReviewNotes {
+        /// The project folder.
+        path: String,
+        /// What to do: `add`, `list`, `update`, `done` or `reopen`.
+        op: String,
+        /// The note to add, for `op: "add"`.
+        #[serde(default)]
+        note: Option<ReviewNoteDraft>,
+        /// The note to change, for `op: "update"`, `"done"` and `"reopen"`.
+        #[serde(default)]
+        id: Option<String>,
+        /// What to change about it, for `op: "update"`.
+        #[serde(default)]
+        patch: Option<ReviewNotePatch>,
+    },
+
     /// Holds the picture a video or image clip shows at `time`: the clip
     /// is split there and the still laid between its halves, the rest of
     /// its lane moved on by the hold - one undo step. A video's frame is
@@ -894,6 +933,9 @@ pub enum Reply {
     Candidates(Box<CandidatesReport>),
     /// [`Request::EditorialCut`]: the cut as one batch, and what it does.
     Editorial(Box<EditorialPlan>),
+    /// [`Request::ReviewNotes`]: every note as it stands, the one that changed,
+    /// and the notes whose material has gone.
+    Review(ReviewReport),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -2144,6 +2186,140 @@ pub struct EditorialLaneRole {
     pub track_id: String,
     /// What it was to the cut: `picture`, `voice`, `caption` or `other`.
     pub role: String,
+}
+
+/// A note a caller is adding: where on the timeline it was written, what is
+/// wrong there, and - when there is one - the frame and the file it is about.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewNoteDraft {
+    /// Where on the timeline the note was written, in seconds from the start.
+    /// A negative one is refused.
+    pub at: f64,
+    /// What is wrong, in the person's words. Blank is refused: a note with
+    /// nothing wrong in it is not one.
+    pub problem: String,
+    /// A picture of the frame, named from the project's own folder - never an
+    /// absolute path, which would tie the project to the machine that wrote it.
+    #[serde(default)]
+    pub screenshot: Option<String>,
+    /// The file the note is about, when it is about one.
+    #[serde(default)]
+    pub media: Option<ReviewMediaInput>,
+}
+
+/// What a caller changes about a note it already has. Every field left out is
+/// left as it was.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewNotePatch {
+    /// Where on the timeline, in seconds: the note moves.
+    #[serde(default)]
+    pub at: Option<f64>,
+    /// What is wrong.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// A new screenshot, named from the project's folder; an empty string takes
+    /// the screenshot off. A note with a screenshot that is no longer there is
+    /// not this call's business - the file is the person's.
+    #[serde(default)]
+    pub screenshot: Option<String>,
+    /// `open` or `done`; the same as `op: "done"` and `op: "reopen"`, said as
+    /// a field.
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+/// The file a note is about, as a caller names it: the bin's id for it, and
+/// where it is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewMediaInput {
+    /// The media's id in the project's bin. One the bin does not hold is
+    /// refused: a note about a file that was never there is not a review note.
+    pub id: String,
+    /// The path to record; the bin's own when absent. A path inside the
+    /// project's folder is recorded from that folder, so the note stays right
+    /// when the project is moved.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// One note as `review.notes` hands it back.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewNoteInfo {
+    /// `n1`, `n2`, …: minted when the note was made, and never handed out
+    /// twice, deleted notes included.
+    pub id: String,
+    /// Where on the timeline, in seconds from the start.
+    pub at: f64,
+    /// What is wrong.
+    pub problem: String,
+    /// The screenshot, named from the project's folder.
+    pub screenshot: Option<String>,
+    /// The file the note is about, when it is about one.
+    pub media: Option<ReviewMediaInfo>,
+    /// `open` or `done`.
+    pub status: String,
+    /// When the note was made, `YYYY-MM-DDTHH:MM:SSZ` in UTC.
+    pub created: String,
+    /// When it was last changed, in the same form.
+    pub updated: String,
+}
+
+/// The file a note points at, as the note recorded it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewMediaInfo {
+    /// The media's id in the bin, as the note recorded it.
+    pub id: String,
+    /// The path the note recorded: from the project's folder when the file is
+    /// inside it, as the bin held it otherwise.
+    pub path: String,
+}
+
+/// A note pointing at material that is not there any more.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewMissingInfo {
+    /// The note that points at it.
+    pub id: String,
+    /// The media it points at.
+    pub media: String,
+    /// The path the note recorded.
+    pub path: String,
+    /// Where the bin holds that media now, when that is somewhere else.
+    pub now: Option<String>,
+    /// What went: `notInBin` when the project's media bin has lost the media,
+    /// `fileGone` when the file the note recorded is not there any more.
+    pub why: String,
+    /// The same, as one line: which note, which media, and what is wrong.
+    pub message: String,
+}
+
+/// What `review.notes` answers: every note as it stands, the one that changed,
+/// and the notes whose material has gone.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewReport {
+    /// The notes, sorted by `at`.
+    pub notes: Vec<ReviewNoteInfo>,
+    /// The note this call changed, when it changed one.
+    pub changed_id: Option<String>,
+    /// The notes that point at material which is not there any more: the bin
+    /// has lost the media, or the file it recorded is gone.
+    pub missing: Vec<ReviewMissingInfo>,
+    /// One line for a person: what happened, how many notes there are, and
+    /// every note whose material has gone.
+    pub message: String,
 }
 
 /// The plan's commands as the API spells them, for the reply's batch.
