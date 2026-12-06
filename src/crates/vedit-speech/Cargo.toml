@@ -8,6 +8,12 @@ publish = false
 description = "Chinese speech transcription for the vedit workflow: the model bundle, SenseVoice's decoder output, and the character-timed transcript the review tools edit on."
 
 [dependencies]
+# The two graphs run on ONNX Runtime, through the one crate the monorepo opens
+# a model with: it keeps an opened session (a 940 MB graph takes seconds to
+# read), puts the platform's accelerator ahead of the CPU, and hands back the
+# session `ort` itself takes. `vedit-speech` never names `ort` directly; the
+# tensor API comes from `concat_infer::ort::value`.
+concat-infer.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true

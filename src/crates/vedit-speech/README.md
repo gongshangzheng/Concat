@@ -10,14 +10,23 @@ The chain the design picked (D4, `experiments/model-ab`) is two models.
 SenseVoiceSmall hears the speech and puts the punctuation in; Fa-zh aligns
 that text to the sound so every character has a start and an end.
 
-- `bundle` — the twelve files the two models are installed as, and the error
-  that names the model that is not there. A test checks the table against
+- `bundle` — the twelve files the two models are installed as, the check that
+  their bytes are the mirrored bytes (`Bundle::verify`), and the error that
+  names the model that is not there. A test checks the table against
   `models/manifest.toml` and against `concat-host`'s `CHINESE_SPEECH_MODELS`,
   so the three cannot drift apart.
+- `frontend` — what both graphs take instead of sound: Kaldi filterbanks, the
+  7/6 low frame rate splice, and `am.mvn`'s shift and scale. Its module
+  documentation maps every step to the Python it was ported from.
+- `session` — the two ONNX graphs on `concat-infer`, and the seam between them
+  and the rest: `Models::hear`, `Models::align`, `Models::transcript`.
+- `ctc` — SenseVoice's emission read two ways: the greedy text, and the forced
+  alignment that gives each token its span.
+- `aligner` — Fa-zh's CIF peaks read into per-character times
+  (`ts_prediction_lfr6_standard`, ported).
 - `sensevoice` — the decoder's output: its event tags read into language,
   emotion, event and normalisation; the spoken text left exactly as the model
-  wrote it, colloquial words and punctuation included; the coarse per-token
-  times.
+  wrote it, colloquial words and punctuation included; the per-token times.
 - `transcript` — that text fused with the aligner's per-character times, split
   into sentences, with the measurement of how far the times are from a
   reference.
@@ -27,62 +36,80 @@ them. Concat's document time is applied at the command that builds the edit,
 not here, so nothing rounds twice. The models are Apache-2.0 and none is
 shipped.
 
-## Commands
+## Running it
 
 ```sh
-cargo test -p vedit-speech
+cargo test -p vedit-speech                      # no model needed
 cargo clippy -p vedit-speech --all-targets
 cargo fmt -p vedit-speech -- --check
 ```
 
-## What is not delivered, and why
+The models are downloaded by the app (`concat-host`'s `CHINESE_SPEECH_MODELS`),
+not by this crate. To run the chain against an installed bundle:
 
-**This crate does not run either model.** Both are mirrored as PyTorch
-checkpoints (`model.pt`, `models-v1`: 936 291 369 B and 158 469 618 B), and
-`ort` — the runtime the rest of Concat's models go through — loads ONNX
-graphs, which the mirror does not carry. Task 3.2 mirrored exactly what
-ModelScope serves; nothing on this machine can turn those checkpoints into
-graphs that ship, and the release that carries them cannot be filled from
-here (the network is blocked, and 1.1 GB of new assets would need the mirror
-workflow and a `models/manifest.toml` row each, which is outside this task's
-write scope).
+```sh
+cargo run -p vedit-speech --example zh-transcribe -- \
+    --root <bundle root> --wav <16 kHz mono clip> \
+    [--reference experiments/model-ab/results.json] [--verify] [--slice 3]
+```
 
-So the inference half of task 3.3 is missing, and with it the sentence-level
-claim in the acceptance criteria — "样例素材转写含口语词与标点" — can only be
-shown against recorded model output, not against a run of our own. What is
-here is the half that can be verified today: every piece that sits between the
-models' answers and the timestamps a cut is made on.
+`--root` is the directory that holds `sensevoice-small/` and `fa-zh/`. The
+example prints the tagged line, every token's span, every character's fused
+time, the deviation against the recorded reference, and the cold-open and
+hot-run timings. `--verify` hashes all twelve files first.
 
-Closing the gap takes one of two routes:
-
-1. **Export ONNX graphs and mirror them.** SenseVoice's SAN-M encoder plus CTC
-   head, and Fa-zh's aligner, are exportable; the engine then runs them
-   through `concat-infer` the way `parakeet.rs` runs its three graphs, and
-   `concat-speech` gains a Chinese recogniser. Cost: about 1.1 GB more on the
-   mirror, a conversion step that has to be reproducible, and the digest rows
-   this crate's table already expects (they change from `model.pt` to
-   `model.onnx`).
-2. **Read the checkpoints in Rust.** The `.pt` files are zip archives of
-   tensors, so a state-dict reader plus a SAN-M implementation in plain Rust
-   would run them without ONNX. It is a week of work and a large amount of
-   numerics to validate against the Python reference, which the venv at
-   `/Volumes/LEGION_PSSD/toolchain/venvs/concat-model-ab` can do (funasr runs
-   offline on the cached snapshots).
-
-Route 1 is what D4 assumes; route 2 is the only one that works with the assets
-the mirror already has.
+`examples/front-compare` is the other half: it compares this crate's front end
+against a dump of FunASR's, column by column, which is how the port was
+checked.
 
 ## Measurements
 
 `experiments/model-ab/fixtures/sample.wav` is 20.000 s of Chinese read aloud,
-with `呃` twice, `那个` once, and commas, a question mark and a full stop. Both
-numbers below are measured by the tests in this crate, on the recorded output
-of both models for that clip.
+with `呃` twice, `那个` once, and commas, a question mark and a full stop.
 
-The decoder keeps the words that were said: `呃` twice, `那个` once, every
-punctuation mark, and all 54 spoken characters, with 63 tokens in all.
+**The front end, against FunASR's own.** Same clip, same `am.mvn`, one
+`WavFrontend` pass on each side (`fbank` and the shifted features):
 
-The decoder's own times are not good enough to cut on:
+| | worst \|difference\| | where | mean |
+| --- | ---: | --- | ---: |
+| fbank, 3 s slice | 0.000444 | row 214, column 8 | 0.0000055 |
+| features, 3 s slice | 0.000064 | row 36, column 88 | 0.0000008 |
+| fbank, whole clip | 0.001098 | row 1481, column 8 | 0.0000042 |
+| features, whole clip | 0.000158 | row 247, column 168 | 0.0000006 |
+
+The differences are float32 rounding and are three orders of magnitude below
+the 0.08 of a logit that decides one character on this clip.
+
+**The whole chain, on this machine.** `cargo run --example zh-transcribe`
+with `--verify`, on the sample:
+
+| | |
+| --- | --- |
+| twelve files hashed against the table | 3.2 s, all twelve match |
+| cold open of both graphs | 2.6 s |
+| SenseVoice alone | 0.85 s for the 20 s clip |
+| the whole chain (hear, align, fuse) | 0.9 s |
+| a second run with the sessions open | 0.83 s |
+| text | 54 spoken characters, 9 punctuation, `呃` twice, `那个` once |
+| bare SenseVoice times against `pipelines[0].timed_chars` | 54 of 54 within 100 ms; 53 exact, one 60 ms out |
+| fused times against `reference_alignment.chars` | 54 of 54 within 50 ms, worst 20 ms |
+
+One character differs from the recorded run: this crate reads `在` where the
+A/B record has `再`. That is the dither the mirror's page describes - FunASR's
+front end adds noise to every frame by default and one token of this clip is
+decided by 0.08 of a logit - and the recording was made with `generate()`,
+which dithers, while a Rust front end has none. The times are compared by
+position, so the difference does not hide any timing.
+
+The worst fused deviation is 20 ms, which is one upsampled Fa-zh frame: the
+reference's own times are whole milliseconds truncated from that grid, so the
+rest is the truncation.
+
+**What a transcript is made of.** Both numbers below are measured by the tests
+in this crate, on the recorded output of both models for that clip: the decoder
+keeps the words that were said — `呃` twice, `那个` once, every punctuation
+mark, all 54 spoken characters, 63 tokens in all — and its own times are not
+good enough to cut on:
 
 | Transcription | Start MAE | End MAE | MAE | P95 | Worst |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -11,13 +11,16 @@
 //! keeps for the mirror and `concat-host`'s `CHINESE_SPEECH_MODELS` keeps for
 //! the downloader; a test here fails if the three stop agreeing.
 //!
-//! This crate only asks whether the files are there. Whether the bytes are
-//! the right bytes is the downloader's business: it checks each file against
-//! the digest in [`FILES`] before it lets anything call the model installed.
+//! This crate asks whether the files are there, and - on request - whether
+//! they are the file the table names. The downloader already checks each file
+//! against the digest before it lets anything call the model installed, so
+//! [`Bundle::open`] only looks for the files; a caller that wants the bytes
+//! proved calls [`Bundle::verify`], which hashes all twelve.
 
 use std::path::{Path, PathBuf};
 
 use crate::Fail;
+use crate::sha256;
 
 /// SenseVoiceSmall: transcription, punctuation, and the colloquial words
 /// kept as they were spoken.
@@ -183,6 +186,43 @@ impl Bundle {
     /// Where one installed file is.
     pub fn path(&self, file: &File) -> PathBuf {
         self.dir(file.model).join(file.local)
+    }
+
+    /// Hash all twelve files against the table, and name any that is not the
+    /// file the mirror carries.
+    ///
+    /// `models/mirror-report.md` records the same digests, so a run that
+    /// passes here is reading the bytes the A/B experiment measured. It reads
+    /// 1.1 GB, which takes a couple of seconds: worth doing once before a run
+    /// that will be compared against a recorded answer, not on every open.
+    ///
+    /// A wrong file is [`Fail::Missing`] with the file named, the same as an
+    /// absent one: from the caller's side the model is not installed, and the
+    /// cure is the same download.
+    pub fn verify(&self) -> Result<(), Fail> {
+        for model in MODELS {
+            let dir = self.dir(model);
+            let mut wrong: Vec<String> = Vec::new();
+            for file in FILES.iter().filter(|file| file.model == model) {
+                let path = dir.join(file.local);
+                match sha256::hex_of_file(&path) {
+                    Ok((digest, bytes)) if digest == file.sha256 && bytes == file.bytes => {}
+                    Ok((digest, bytes)) => wrong.push(format!(
+                        "{} ({} bytes, sha256 {digest}; the table says {} bytes, sha256 {})",
+                        file.local, bytes, file.bytes, file.sha256
+                    )),
+                    Err(error) => wrong.push(format!("{} ({error})", file.local)),
+                }
+            }
+            if !wrong.is_empty() {
+                return Err(Fail::Missing {
+                    model,
+                    dir,
+                    files: wrong,
+                });
+            }
+        }
+        Ok(())
     }
 }
 
