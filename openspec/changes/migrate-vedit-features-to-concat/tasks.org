@@ -185,7 +185,14 @@ drift: none
 把选定模型镜像到 fork 的 release 标签，写入 ~models/manifest.toml~ 与引擎侧表（含 sha256），并把镜像基址改到我们自己的标签。
 **** Acceptance Criteria
 ~scripts/models.py --check~ 通过；清空模型缓存后首次下载成功并校验通过；篡改 sha256 后下载被拒。
-
+*** Evidence
+**** [PASS] 2026-12-06T07:01:15.670Z Commit 024dd9a1. python3 scripts/models.py --check -> 97 models, 4.97 GB, mir...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad
+:RECORDED_AT: 2026-12-06T07:01:15.670Z
+:END:
+Commit 024dd9a1. python3 scripts/models.py --check -> 97 models, 4.97 GB, mirrored on models-v1. bash models/mirror.sh published and clean-downloaded 12 SenseVoiceSmall/Fa-zh assets from gongshangzheng/Concat@models-v1; every size and SHA-256 matched; a wrong SHA-256 was rejected with status 1. Report: models/mirror-report.md.
 ** TODO 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79

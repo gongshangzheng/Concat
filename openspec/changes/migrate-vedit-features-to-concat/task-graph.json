@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "3bfdb18e00ee4c08f6acb967efb3ae70da850bbc737fd5ec6c15fd3035d3b7c3",
+  "sourceSha256": "c3c904b124df89f5a647bb919f85f1bcf0926e3b7e6b2be4fc566df2a582ec18",
   "nodes": [
     {
       "taskId": "0c2169a2-0b34-4f08-a111-a56208864dda",
@@ -616,9 +616,15 @@
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad",
-          "status": "missing_evidence",
-          "validPass": false,
-          "recordCount": 0
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 1,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
+          "latestCriteriaSha256": "7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad",
+          "latestRecordedAt": "2026-12-06T07:01:15.670Z",
+          "latestPassCriteriaSha256": "7c0a4084bc064457297c2b00309bd77dc54fee3a9091346b24154cc03862e3ad",
+          "latestPassRecordedAt": "2026-12-06T07:01:15.670Z"
         }
       },
       "summary": {
@@ -632,7 +638,7 @@
     {
       "taskId": "af2278d8-17eb-4656-8e00-90ee953dea79",
       "position": "3.3",
-      "line": 189,
+      "line": 196,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -685,7 +691,7 @@
     {
       "taskId": "e04ce820-236e-4fc3-9500-52912d44584c",
       "position": "3.4",
-      "line": 200,
+      "line": 207,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -736,7 +742,7 @@
     {
       "taskId": "830f2940-ab2e-4280-b5df-2bf66935271a",
       "position": "3.5",
-      "line": 211,
+      "line": 218,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -787,7 +793,7 @@
     {
       "taskId": "7feb814f-b136-49d5-8b8b-925d0e5bd415",
       "position": "3.6",
-      "line": 221,
+      "line": 228,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -854,7 +860,7 @@
     {
       "taskId": "0bcd7add-b327-4096-926d-c58f6faba5ac",
       "position": "4",
-      "line": 231,
+      "line": 238,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "parent",
@@ -903,7 +909,7 @@
     {
       "taskId": "9f34eb7e-e4fb-4d6d-8a48-336d18543c58",
       "position": "4.1",
-      "line": 237,
+      "line": 244,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -954,7 +960,7 @@
     {
       "taskId": "b5d8b287-8e88-4f7f-9e4c-cebdbbb92283",
       "position": "4.2",
-      "line": 248,
+      "line": 255,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1005,7 +1011,7 @@
     {
       "taskId": "d644c1d5-e177-4bc1-b0c6-c39e3cb03462",
       "position": "4.3",
-      "line": 259,
+      "line": 266,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1056,7 +1062,7 @@
     {
       "taskId": "3ad64844-d537-470e-b98e-605073746f91",
       "position": "4.4",
-      "line": 270,
+      "line": 277,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1107,7 +1113,7 @@
     {
       "taskId": "f524296a-94b0-4ea9-a37c-dbeb00c27705",
       "position": "4.5",
-      "line": 281,
+      "line": 288,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1182,7 +1188,7 @@
     {
       "taskId": "95766c54-e422-4a4e-b726-62355af9f63c",
       "position": "5",
-      "line": 291,
+      "line": 298,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "parent",
@@ -1228,7 +1234,7 @@
     {
       "taskId": "3fc8636c-d08a-45d1-9f4e-fd2016da52a5",
       "position": "5.1",
-      "line": 297,
+      "line": 304,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1268,7 +1274,7 @@
     {
       "taskId": "3eab7787-c9ca-4d01-9a6a-b2105aaff92b",
       "position": "5.2",
-      "line": 307,
+      "line": 314,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1319,7 +1325,7 @@
     {
       "taskId": "133242a3-9761-4bbe-ac91-c5928d74ca60",
       "position": "5.3",
-      "line": 317,
+      "line": 324,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -1386,7 +1392,7 @@
     {
       "taskId": "88d0110a-2f95-4db0-bb96-aaa533c6c0f9",
       "position": "5.4",
-      "line": 327,
+      "line": 334,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
