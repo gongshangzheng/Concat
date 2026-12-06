@@ -7,10 +7,12 @@
     Drives four steps of the workflow a Chinese voice-over goes through, through
     the Concat API on stdin (`concat-cli api`), and judges each one:
 
-      1. open       create a temporary project, then open it
+      1. open       create a temporary project, then open it, and prove it is
+                    open: a second process must be refused the folder
       2. setup      import the media, place it, trim the timeline to 10 s
       3. transcribe hear the clip (`captions.transcribe`) - a capability probe
-      4. silence    the gap/silence candidates - a capability probe
+      4. silence    the gap/pause/breath candidates (`speech.candidates`), from
+                    a transcript and an envelope this script assembles
       5. export     render the 10 s timeline and measure the file
 
     Each step prints one line:
@@ -24,8 +26,9 @@
     Exit codes: 0 every step passed; 1 at least one FAIL; 2 nothing failed but
     something was skipped (a capability that has not landed).
 
-    See docs/windows-zh-smoke.md for the criteria of each step, why steps 3 and
-    4 skip on today's build, and the Windows traps this machine has already hit.
+    See docs/windows-zh-smoke.md for the criteria of each step, why step 3
+    skips on today's build, where step 4's two inputs come from, and the
+    Windows traps this machine has already hit.
 
 .PARAMETER ConcatCli
     The CLI binary that speaks the API on stdin. Default: src\target\quick\concat-cli.exe.
@@ -55,9 +58,31 @@
     The API method that hears a clip. Default: captions.transcribe.
 
 .PARAMETER SilenceMethod
-    The API method that would report the gap/silence candidates. The name is
-    provisional: no such method is in the contract as of 0.2.13, and step 4 is
-    judged as SKIP when the build answers "unknown variant".
+    The API method that reports the gap/silence/breath candidates. Default:
+    speech.candidates, the method 3.5 delivered.
+
+.PARAMETER TranscriptFile
+    A transcript to analyse, already in the API's `transcript` shape:
+    {"timing": "fuse"|"coarse", "source": "...", "chars": [{"ch",
+    "startMs", "endMs"}]}. Written by `vedit-speech`'s `zh-transcribe
+    --json`. When absent, `-ZhTranscribe` and `-ModelRoot` make one, and
+    failing both, step 3's own segments are spread over each character.
+
+.PARAMETER EnvelopeFile
+    An energy envelope to analyse, already in the API's `envelope` shape:
+    {"source", "rateHz", "windowMs", "hopMs", "points": [{"atMs",
+    "db"}]}. When absent it is measured with FFmpeg from `-Media`.
+
+.PARAMETER EnvelopeRate
+    The rate the envelope is measured at, in hertz. Default: 16000, the rate
+    the models hear; the envelope is only ever measured on the caller's side.
+
+.PARAMETER ZhTranscribe
+    `vedit-speech`'s `zh-transcribe` example, which makes a transcript for
+    step 4 when neither -TranscriptFile nor step 3 has one. Default: empty.
+
+.PARAMETER ModelRoot
+    The speech bundle `zh-transcribe` opens. Default: empty.
 
 .PARAMETER Language
     The language handed to the transcribe call. Default: zh.
@@ -104,7 +129,12 @@ param(
     [string] $Ffmpeg = '',
     [string] $Ffprobe = '',
     [string] $TranscribeMethod = 'captions.transcribe',
-    [string] $SilenceMethod = 'vedit.silenceCandidates',
+    [string] $SilenceMethod = 'speech.candidates',
+    [string] $TranscriptFile = '',
+    [string] $EnvelopeFile = '',
+    [int] $EnvelopeRate = 16000,
+    [string] $ZhTranscribe = '',
+    [string] $ModelRoot = '',
     [string] $Language = 'zh',
     [int] $Seconds = 10,
     [int] $Width = 1280,
@@ -136,7 +166,12 @@ windows-zh-smoke.ps1 - the Chinese speech four-step smoke test, on Windows
   -Ffmpeg <path>          default: D:\concat-deps\ffmpeg\bin\ffmpeg.exe
   -Ffprobe <path>         default: D:\concat-deps\ffmpeg\bin\ffprobe.exe
   -TranscribeMethod <m>   default: captions.transcribe
-  -SilenceMethod <m>      default: vedit.silenceCandidates (provisional; 3.5)
+  -SilenceMethod <m>      default: speech.candidates
+  -TranscriptFile <path>  a transcript for step 4, in the API's `transcript` shape
+  -EnvelopeFile <path>    an envelope for step 4, in the API's `envelope` shape
+  -EnvelopeRate <hz>      default: 16000 (measured here, never by the API)
+  -ZhTranscribe <path>    the example that makes a transcript when none is given
+  -ModelRoot <dir>        the speech bundle it opens
   -Language <code>        default: zh
   -Seconds <n>            default: 10 (the timeline, judged 9.5-10.5 s)
   -Width <px>             default: 1280
@@ -366,6 +401,107 @@ function Get-TimelineSeconds {
     return $latest / $script:Ticks
 }
 
+# A transcript's characters spread over the segments a transcription heard:
+# each segment's text is dealt out across its own span, which is what the API
+# calls coarse timing. Its own fallback, so step 4 needs no model of its own
+# when step 3 already heard the clip.
+function ConvertTo-CoarseTranscript {
+    param($Segments, [string] $Source)
+    $chars = New-Object System.Collections.Generic.List[object]
+    foreach ($segment in $Segments) {
+        $text = "$($segment.text)"
+        $letters = @($text.ToCharArray() | Where-Object { -not [char]::IsWhiteSpace($_) })
+        if ($letters.Count -eq 0) { continue }
+        $start = [double]$segment.start * 1000.0
+        $width = ([double]$segment.end * 1000.0 - $start) / $letters.Count
+        for ($i = 0; $i -lt $letters.Count; $i++) {
+            $chars.Add([ordered]@{
+                    ch      = [string]$letters[$i]
+                    startMs = [Math]::Round($start + $width * $i, 3)
+                    endMs   = [Math]::Round($start + $width * ($i + 1), 3)
+                })
+        }
+    }
+    return [ordered]@{ timing = 'coarse'; source = $Source; chars = $chars }
+}
+
+# The envelope the request takes, measured from `File` with FFmpeg: mono at
+# `Rate`, 10 ms blocks, the RMS of each in dBFS. The API does not measure this -
+# it is handed over - so the measurement lives here, on the caller's side, and
+# the reply echoes the `source` line back as the identity of what was measured.
+#
+# FFmpeg prints `-inf` for a window of digital silence; it is written as
+# vedit-audio's own floor (-120 dBFS) so every point is a finite level.
+function New-Envelope {
+    param([string] $Ffmpeg, [string] $File, [string] $Out, [int] $Rate)
+    $stats = Join-Path $Out 'astats.txt'
+    if (Test-Path -LiteralPath $stats) { Remove-Item -LiteralPath $stats -Force }
+    $samples = [int]($Rate / 100)
+    $chain = "aresample=$Rate,asetnsamples=n=$samples`:p=0,astats=metadata=1`:reset=1,ametadata=mode=print`:key=lavfi.astats.Overall.RMS_level`:file=astats.txt"
+    Push-Location $Out
+    try {
+        $made = Invoke-Native -Exe $Ffmpeg -Arguments @(
+            '-v', 'error', '-nostdin', '-i', $File, '-map', '0:a:0', '-af', $chain, '-f', 'null', '-'
+        )
+    } finally {
+        Pop-Location
+    }
+    if ($made.Exit -ne 0 -or -not (Test-Path -LiteralPath $stats)) {
+        return [pscustomobject]@{
+            Ok    = $false
+            Why   = ("ffmpeg could not measure {0} (exit {1}): {2}" -f $File, $made.Exit, $made.Out)
+            Value = $null
+        }
+    }
+    $points = New-Object System.Collections.Generic.List[object]
+    $at = $null
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($line in (Get-Content -LiteralPath $stats)) {
+        if ($line -match 'pts_time:\s*([0-9]+(?:\.[0-9]+)?)') {
+            $at = [double]::Parse($matches[1], $culture) * 1000.0
+            continue
+        }
+        if ($null -eq $at) { continue }
+        if ($line -match 'RMS_level=(-?[0-9]+(?:\.[0-9]+)?|-inf)') {
+            if ($matches[1] -eq '-inf') { $db = -120.0 }
+            else { $db = [double]::Parse($matches[1], $culture) }
+            $points.Add([ordered]@{ atMs = [Math]::Round($at, 3); db = [Math]::Round($db, 3) })
+            $at = $null
+        }
+    }
+    if ($points.Count -eq 0) {
+        return [pscustomobject]@{ Ok = $false; Why = "$File has no sound to measure"; Value = $null }
+    }
+    return [pscustomobject]@{
+        Ok    = $true
+        Why   = ''
+        Value = [ordered]@{
+            source   = "ffmpeg astats: $chain"
+            rateHz   = $Rate
+            windowMs = [Math]::Round(1000.0 / 100.0, 3)
+            hopMs    = [Math]::Round(1000.0 / 100.0, 3)
+            points   = $points
+        }
+    }
+}
+
+# Reads a JSON file a person handed in, or says which one would not read.
+function Read-JsonFile {
+    param([string] $Path, [string] $What)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return [pscustomobject]@{ Ok = $false; Why = "$What $Path is not there"; Value = $null }
+    }
+    try {
+        # -Encoding UTF8: PowerShell 5.1 reads a file without a byte order mark as
+        # the console's code page otherwise, and a Chinese transcript then reads
+        # as mojibake - which parses as broken JSON, not as text.
+        $value = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        return [pscustomobject]@{ Ok = $false; Why = "$What $Path is not JSON: $($_.Exception.Message)"; Value = $null }
+    }
+    return [pscustomobject]@{ Ok = $true; Why = ''; Value = $value }
+}
+
 function Format-Seconds {
     param([double] $Value)
     return $Value.ToString('0.000', [System.Globalization.CultureInfo]::InvariantCulture)
@@ -477,6 +613,22 @@ try {
         Add-Step 'open' 'FAIL' ("project.create: " + (Format-ErrorReply $created))
     } else {
         $opened = Invoke-Api -Session $open -Method 'project.open' -Params ([ordered]@{ path = $ProjectDir }) -TimeoutMs ($TimeoutSec * 1000)
+        # The real signal that the engine has the project open, rather than that
+        # a call said so: the folder is locked while it is open, so a second
+        # process is refused and names the holder. A log line reading "opened"
+        # is what this would rather assert - 0.2.13 writes none, see
+        # docs/windows-zh-smoke.md - and a lock is the stronger of the two,
+        # because it is enforced rather than reported.
+        $holder = ''
+        $second = Start-ApiSession -Exe $ConcatCli -WorkingDirectory $Out
+        try {
+            $again = Invoke-Api -Session $second -Method 'project.open' -Params ([ordered]@{ path = $ProjectDir }) -TimeoutMs ($TimeoutSec * 1000)
+            if ($null -eq $again) { $holder = 'the second process gave no reply' }
+            elseif ($null -eq $again.PSObject.Properties['error']) { $holder = 'a second process opened the same project at once' }
+            else { $holder = Format-ErrorReply $again }
+        } finally {
+            Stop-ApiSession -Session $second | Out-Null
+        }
         $ended = Stop-ApiSession -Session $open
         $file = Join-Path $ProjectDir 'concat.json'
 
@@ -506,11 +658,15 @@ try {
         $complaints = @($logLines | Where-Object { $_ -match '\b(WARN|ERROR)\b' -and $_.Contains($ProjectDir) })
         if ($complaints.Count -gt 0) { $problems.Add(("the engine log warns about this project: " + $complaints[0])) }
 
+        if (-not ($holder -match 'is open in')) {
+            $problems.Add(("a second process was not refused the project, so nothing proved it open: " + $holder))
+        }
+
         if ($problems.Count -eq 0) {
             $script:OpenStatus = 'PASS'
             $size = (Get-Item -LiteralPath $file).Length
             $logNote = 'no WARN/ERROR naming it'
-            Add-Step 'open' 'PASS' ("project={0} sequences={1} concat.json={2}B exit={3} log={4} lines, {5}" -f (Split-Path -Leaf $ProjectDir), $sequence, $size, $ended.Exit, $logLines.Count, $logNote)
+            Add-Step 'open' 'PASS' ("project={0} sequences={1} concat.json={2}B exit={3} log={4} lines, {5}; a second process was refused it" -f (Split-Path -Leaf $ProjectDir), $sequence, $size, $ended.Exit, $logLines.Count, $logNote)
         } else {
             Add-Step 'open' 'FAIL' ($problems -join '; ')
             Write-LogTail -Text $ended.Log
@@ -606,7 +762,7 @@ try {
         if ($ready.Count -eq 0) {
             # A capability, not a failure: the model a Chinese transcription needs
             # is not on this machine and this run downloads nothing.
-            Add-Step 'transcribe' 'SKIP' ("no transcriber model is downloaded (models.list: $($known.Count) known, 0 downloaded); the zh backend lands with 3.4 (ONNX export of the ModelScope weights) and this run downloads nothing")
+            Add-Step 'transcribe' 'SKIP' ("no transcriber model is downloaded (models.list: $($known.Count) known, 0 downloaded); 3.4's zh chain lives in vedit-speech and is not what captions.transcribe runs, and this run downloads nothing")
         } else {
             $model = @($ready | Where-Object { $_.englishOnly -ne $true })[0]
             if ($null -eq $model) { $model = $ready[0] }
@@ -655,46 +811,132 @@ try {
         }
     }
 
-    # ----- step 4: the gap/silence candidates (a capability probe) -----
-    if ($script:TranscribeStatus -ne 'PASS') {
-        Add-Step 'silence' 'SKIP' ("depends on transcribe (which was $($script:TranscribeStatus)); no candidates are invented")
-    } else {
-        $candidates = Invoke-Api -Session $session -Method $SilenceMethod -Params ([ordered]@{
-                path   = $ProjectDir
-                clipId = $clipId
-                sentences = @($segments | ForEach-Object {
-                        [ordered]@{ start = [double]$_.start; end = [double]$_.end }
-                    })
-            }) -TimeoutMs ($TimeoutSec * 1000)
-        if ($null -eq $candidates) {
-            Add-Step 'silence' 'FAIL' ("$SilenceMethod gave no reply")
-        } elseif (Test-MethodAbsent -Reply $candidates -Method $SilenceMethod) {
-            Add-Step 'silence' 'SKIP' ("the build has no $SilenceMethod (unknown variant); 3.5 not delivered, and 3.5 depends on 3.4")
-        } elseif ($null -ne $candidates.PSObject.Properties['error']) {
-            Add-Step 'silence' 'FAIL' ("${SilenceMethod}: " + (Format-ErrorReply $candidates))
+    # ----- step 4: the gap, pause and breath candidates -----
+    #
+    # `speech.candidates` is a pure function of two inputs - the character-timed
+    # transcript, and the energy envelope when something measured the sound - so
+    # this step assembles both on the caller's side and hands them over. The API
+    # measures neither: the transcript is 3.4's chain, from a file a run wrote or
+    # from `zh-transcribe` itself, and the envelope is FFmpeg's own RMS. That is
+    # the method's shape rather than a shortcut in this script; see
+    # docs/windows-zh-smoke.md.
+    $silenceWhy = ''
+    $transcript = $null
+    $howTranscript = ''
+    if ($script:SetupStatus -ne 'PASS') {
+        $silenceWhy = "depends on setup (which was $($script:SetupStatus))"
+    } elseif ($TranscriptFile) {
+        $read = Read-JsonFile -Path $TranscriptFile -What 'the transcript'
+        if (-not $read.Ok) { $silenceWhy = $read.Why }
+        elseif ($null -eq $read.Value.PSObject.Properties['chars']) { $silenceWhy = "$TranscriptFile carries no chars" }
+        else { $transcript = $read.Value; $howTranscript = "file $TranscriptFile" }
+    } elseif ($ZhTranscribe -and $ModelRoot) {
+        $made = Join-Path $Out 'transcript.json'
+        if (Test-Path -LiteralPath $made) { Remove-Item -LiteralPath $made -Force }
+        $run = Invoke-Native -Exe $ZhTranscribe -Arguments @('--root', $ModelRoot, '--wav', $Media, '--json', $made)
+        if ($run.Exit -ne 0 -or -not (Test-Path -LiteralPath $made)) {
+            $silenceWhy = ("zh-transcribe could not make a transcript (exit {0}): {1}" -f $run.Exit, $run.Out)
         } else {
+            $read = Read-JsonFile -Path $made -What 'the transcript'
+            if ($read.Ok) {
+                $transcript = $read.Value
+                $howTranscript = "zh-transcribe on $(Split-Path -Leaf $Media)"
+            } else { $silenceWhy = $read.Why }
+        }
+    } elseif ($segments.Count -gt 0) {
+        $transcript = ConvertTo-CoarseTranscript -Segments $segments -Source "captions.transcribe on $(Split-Path -Leaf $Media)"
+        $howTranscript = 'step 3 segments, coarse'
+    } else {
+        $silenceWhy = 'no transcript: no -TranscriptFile, no -ZhTranscribe/-ModelRoot pair, and step 3 heard nothing'
+    }
+
+    $envelope = $null
+    $howEnvelope = ''
+    if (-not $silenceWhy) {
+        if ($EnvelopeFile) {
+            $read = Read-JsonFile -Path $EnvelopeFile -What 'the envelope'
+            if (-not $read.Ok) { $silenceWhy = $read.Why }
+            elseif ($null -eq $read.Value.PSObject.Properties['points']) { $silenceWhy = "$EnvelopeFile carries no points" }
+            else { $envelope = $read.Value; $howEnvelope = "file $EnvelopeFile" }
+        } else {
+            $measured = New-Envelope -Ffmpeg $Ffmpeg -File $Media -Out $Out -Rate $EnvelopeRate
+            if ($measured.Ok) { $envelope = $measured.Value; $howEnvelope = 'ffmpeg astats, measured here' }
+            else { $howEnvelope = 'none - ' + $measured.Why }
+        }
+    }
+
+    if ($silenceWhy) {
+        Add-Step 'silence' 'SKIP' $silenceWhy
+    } else {
+        $params = [ordered]@{
+            path       = $ProjectDir
+            clipId     = $clipId
+            transcript = $transcript
+            digest     = $false
+        }
+        if ($null -ne $envelope) { $params['envelope'] = $envelope }
+        $reply = Invoke-Api -Session $session -Method $SilenceMethod -Params $params -TimeoutMs ($TimeoutSec * 1000)
+        if ($null -eq $reply) {
+            Add-Step 'silence' 'FAIL' ("$SilenceMethod gave no reply")
+        } elseif (Test-MethodAbsent -Reply $reply -Method $SilenceMethod) {
+            Add-Step 'silence' 'SKIP' ("the build has no $SilenceMethod (unknown variant)")
+        } elseif ($null -ne $reply.PSObject.Properties['error']) {
+            Add-Step 'silence' 'FAIL' ("${SilenceMethod}: " + (Format-ErrorReply $reply))
+        } else {
+            $report = $reply.result
             $list = @()
-            $shape = ''
-            if ($null -ne $candidates.result) {
-                foreach ($property in $candidates.result.PSObject.Properties) {
-                    if ($property.Value -is [System.Array] -or $property.Value -is [System.Collections.ArrayList]) {
-                        $list = @($property.Value)
-                        $shape = $property.Name
-                        break
+            $sentences = @()
+            if ($null -ne $report -and $null -ne $report.PSObject.Properties['candidates']) { $list = @($report.candidates) }
+            if ($null -ne $report -and $null -ne $report.identity -and $null -ne $report.identity.PSObject.Properties['sentences']) {
+                $sentences = @($report.identity.sentences)
+            }
+            $problems = New-Object System.Collections.Generic.List[string]
+            if ($null -eq $report) { $problems.Add('the reply carries no result') }
+            if ($list.Count -eq 0) { $problems.Add('no candidate: an empty list may not stand for "this clip has no gaps"') }
+            if ($list.Count -gt 0 -and $sentences.Count -eq 0) { $problems.Add('no sentence spans in the identity, so "not across a sentence" cannot be audited') }
+            $kinds = @{}
+            foreach ($candidate in $list) {
+                $kind = "$($candidate.kind)"
+                $kinds[$kind] = 1 + [int]($kinds[$kind])
+                if (@('pause', 'silence', 'breath') -notcontains $kind) {
+                    $problems.Add("kind '$kind' is not one of the three")
+                    continue
+                }
+                $from = [double]$candidate.source.startMs
+                $to = [double]$candidate.source.endMs
+                if ($to -le $from) { $problems.Add("$kind $from-$to ms does not last") }
+                if ($to -gt ($mediaSeconds * 1000.0 + 50.0)) { $problems.Add("$kind reaches past the media") }
+                if ($null -ne $candidate.suggested) {
+                    if ([double]$candidate.suggested.startMs -lt $from -or [double]$candidate.suggested.endMs -gt $to) {
+                        $problems.Add("$kind suggests outside its own source")
                     }
                 }
+                if ($kind -eq 'breath' -and $null -eq $candidate.energyDb) { $problems.Add('a breath carries no level') }
+                if ($sentences.Count -gt 0) {
+                    if ([int]$candidate.sentence -lt 0 -or [int]$candidate.sentence -ge $sentences.Count) {
+                        $problems.Add("$kind names sentence $($candidate.sentence), of $($sentences.Count)")
+                    }
+                    # The invariant the method promises: a candidate covers a
+                    # stretch of at most one sentence, so no candidate crosses a
+                    # sentence boundary.
+                    $covered = 0
+                    foreach ($sentence in $sentences) {
+                        $overlap = [Math]::Min($to, [double]$sentence.endMs) - [Math]::Max($from, [double]$sentence.startMs)
+                        if ($overlap -gt 0.001) { $covered++ }
+                    }
+                    if ($covered -gt 1) { $problems.Add("$kind $from-$to ms covers the spoken time of $covered sentences") }
+                }
             }
-            $bad = @($list | Where-Object {
-                    $null -eq $_.PSObject.Properties['start'] -or $null -eq $_.PSObject.Properties['end'] -or
-                    [double]$_.end -le [double]$_.start -or
-                    [double]$_.end -gt ($mediaSeconds + 0.05)
-                })
-            if ($list.Count -eq 0) {
-                Add-Step 'silence' 'FAIL' ("$SilenceMethod returned no candidate (result.$shape was empty)")
-            } elseif ($bad.Count -gt 0) {
-                Add-Step 'silence' 'FAIL' ("$($bad.Count) of $($list.Count) candidates has end <= start or reaches past the media")
+            $summary = (($kinds.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+            if ($problems.Count -gt 0) {
+                Add-Step 'silence' 'FAIL' ((@($problems | Select-Object -First 4)) -join '; ')
             } else {
-                Add-Step 'silence' 'PASS' ("result.$shape=$($list.Count) candidates, every end > start and inside $(Format-Seconds $mediaSeconds)s")
+                $first = $list[0]
+                $detail = "candidates={0} ({1}), transcript={2}, envelope={3}; first {4} {5}-{6} ms suggests {7}-{8}; every candidate lasts, stays inside the media, and covers at most one sentence" -f `
+                    $list.Count, $summary, $howTranscript, $howEnvelope, $first.kind, `
+                    ([Math]::Round([double]$first.source.startMs, 1)), ([Math]::Round([double]$first.source.endMs, 1)), `
+                    ([Math]::Round([double]$first.suggested.startMs, 1)), ([Math]::Round([double]$first.suggested.endMs, 1))
+                Add-Step 'silence' 'PASS' $detail
             }
         }
     }

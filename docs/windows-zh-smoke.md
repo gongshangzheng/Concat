@@ -50,7 +50,12 @@ cargo build --profile quick -p concat-cli
 | `-Ffmpeg` | `D:\concat-deps\ffmpeg\bin\ffmpeg.exe` | 生成测试素材 |
 | `-Ffprobe` | `D:\concat-deps\ffmpeg\bin\ffprobe.exe` | 量导出的时长 |
 | `-TranscribeMethod` | `captions.transcribe` | 转写方法名（`concat-api/src/contract.rs` 里的真实名字） |
-| `-SilenceMethod` | `vedit.silenceCandidates` | **待定名**：契约里还没有这个方法（见下） |
+| `-SilenceMethod` | `speech.candidates` | 气口/静音/呼吸候选的方法名：3.5 交付的真实名字 |
+| `-TranscriptFile` | 空 | 直接喂给第 4 步的逐字稿，形状即 API 的 `transcript`（见下） |
+| `-EnvelopeFile` | 空 | 直接喂给第 4 步的能量包络，形状即 API 的 `envelope`（见下） |
+| `-EnvelopeRate` | `16000` | 这里量包络用的采样率；包络由调用侧量，API 不解码 |
+| `-ZhTranscribe` | 空 | `vedit-speech` 的 `zh-transcribe` 示例 exe：没有 `-TranscriptFile` 时用它造逐字稿 |
+| `-ModelRoot` | 空 | 上面那个示例要打开的模型 bundle（如 `D:\models\vedit\speech-bundle`） |
 | `-Language` | `zh` | 交给转写调用的语言 |
 | `-Seconds` | `10` | 时间线长度，也是导出的判据中心（9.5–10.5 s） |
 | `-Width` / `-Height` | `1280` / `720` | 工程画幅（默认 1080p 的导出在这台机器上没必要） |
@@ -69,8 +74,9 @@ cargo build --profile quick -p concat-cli
 - 退出码 `0`：每步都 PASS。
 - 退出码 `1`：至少一步 FAIL。
 - 退出码 `2`：没有 FAIL，但有 SKIP（能力未就绪）。**SKIP 永远显式**，不是静默通过。
-- `stated` 是 FAIL 当且仅当有 FAIL；`skipped` 是 SKIP 的步数。今天这一版跑出来是
-  `stated=PASS skipped=2`、退出码 2。
+- `stated` 是 FAIL 当且仅当有 FAIL；`skipped` 是 SKIP 的步数。今天这一版给了 `-TranscriptFile`
+  跑出来是 `stated=PASS skipped=1`（只剩 transcribe），退出码 2；不给它、也不给
+  `-ZhTranscribe`/`-ModelRoot` 时是 `skipped=2`。
 
 脚本自己起的两个 API 会话：第 1 步一个进程（这样退出码和引擎日志都属于这一步），
 其余步骤一个进程。会话里按行写 JSON-RPC、按行读回包，事件顺便收着；等待都有上限，
@@ -87,33 +93,52 @@ cargo build --profile quick -p concat-cli
 
 | 步骤 | 判据（全部要满足） | 现状 | 失败时最可能的原因 / 已知坑 |
 |---|---|---|---|
-| `open` | ① `project.create` + `project.open` 都有回包且无 `error`；② `result.project` 非空、带至少一条 sequence；③ CLI 退出码 0；④ `<ProjectDir>\concat.json` 落盘；⑤ 引擎日志里**没有**提到这个工程的 `WARN`/`ERROR` | 现在就能跑 | `project` 为 null 或缺 sequence → 契约/序列化变了；`refused` + "is held by a window" → 那个工程被窗口或另一个进程占着（关闭它，或换 `-ProjectDir`）；退出码 −1073741515（`0xC0000135`）→ PATH 上没有 `D:\concat-deps\ffmpeg\bin`，脚本开头就会发现；`method not found` 不会出现（`project.open` 一定有），真出现说明 `-ConcatCli` 指到了别的二进制 |
+| `open` | ① `project.create` + `project.open` 都有回包且无 `error`；② `result.project` 非空、带至少一条 sequence；③ CLI 退出码 0；④ `<ProjectDir>\concat.json` 落盘；⑤ **另一个进程`project.open` 同一目录被拒绝且点名持有者**（`is open in another Concat process`）；⑥ 引擎日志里**没有**提到这个工程的 `WARN`/`ERROR` | 现在就能跑 | `project` 为 null 或缺 sequence → 契约/序列化变了；`refused` + "is held by a window" → 那个工程被窗口或另一个进程占着（关闭它，或换 `-ProjectDir`）；退出码 −1073741515（`0xC0000135`）→ PATH 上没有 `D:\concat-deps\ffmpeg\bin`，脚本开头就会发现；⑤ 没过说明锁没拿到（例如目录不可写，`LockError::Io` 被当成"不锁也能开"），这时**确实没有证明它开着**，报 FAIL |
 | `setup` | ① `media.probe` 报出的时长 ≥ `-Seconds + 0.5`；② `media.import` 给出 `createdId`；③ `addClipAtFirstFree` 给出 clip id；④ 裁剪后时间线长度与 `-Seconds` 相差 ≤ 0.05 s | 现在就能跑 | 素材太短（下面「素材」一节）；素材编码这台 FFmpeg 解不了；时间线长度算错 → `trimClip` 的 `delta` 是负秒数，`edge` 取 `end` |
-| `transcribe` | ① `models.list` 里有 `downloaded=true` 的转写模型（否则 SKIP）；② 方法存在（`unknown variant` → SKIP）；③ 拿到 `captions.done` 且 `segments` 非空；④ 每段都有 `start`/`end` 且 `end > start` | **等 3.4** → SKIP | 方法不存在 → SKIP（不是 FAIL）；`model tiny is not downloaded` → SKIP；`busy` → 上一次转写还没收尾（脚本每步都有超时，正常不会）；超时/无回包 → FAIL |
-| `silence` | ① 第 3 步 PASS（否则级联 SKIP）；② 方法存在（`unknown variant` → SKIP）；③ 候选数 > 0；④ 每个候选 `end > start` 且 `end` 不超过素材时长 | **等 3.5** → SKIP | 契约里现在没有任何静音/气口方法，所以默认名 `vedit.silenceCandidates` 一定回 `unknown variant`；3.5 落地后按它真实的名字传 `-SilenceMethod`，判据里的"不跨句"要在那时按返回体确认（脚本现在把句子区间一起发过去，见下） |
+| `transcribe` | ① `models.list` 里有 `downloaded=true` 的转写模型（否则 SKIP）；② 方法存在（`unknown variant` → SKIP）；③ 拿到 `captions.done` 且 `segments` 非空；④ 每段都有 `start`/`end` 且 `end > start` | SKIP（本机 0 个已下载模型） | 方法不存在 → SKIP（不是 FAIL）；`model tiny is not downloaded` → SKIP；`busy` → 上一次转写还没收尾（脚本每步都有超时，正常不会）；超时/无回包 → FAIL。注意 `captions.transcribe` 跑的是 `concat-speech` 的 whisper 模型，不是 3.4 交付的 `vedit-speech` 中文链 |
+| `silence` | ① 第 2 步 PASS（否则级联 SKIP）；② 能拼出逐字稿与包络（拼不出则 SKIP 并点名缺哪一半）；③ 方法存在（`unknown variant` → SKIP）；④ 候选数 > 0；⑤ 每个候选 `endMs > startMs`、`endMs` 不超过素材时长、`suggested` 落在自己的 `source` 里、`breath` 带 `energyDb`；⑥ **不跨句**：每个候选的 `source` 覆盖的句子数 ≤ 1（用返回体的 `identity.sentences` 逐句算重叠），`sentence` 索引在范围内 | 3.5 已交付，现在就能跑 | 方法不存在 → SKIP；`the transcript cannot be analysed` → 逐字稿的时间不是时间、或逆序，报错点名第几个字符；`the energy envelope cannot be used` → 包络点乱序或含 NaN，报错点名第几个点；候选数 0 → 输入里真的没有超过阈值的空隙，**这是 FAIL 而不是 SKIP**，空数组不得冒充"没有气口" |
 | `export` | ① `export.done` 事件（或 `export.failed` 即 FAIL）；② 输出文件存在且 > 100 KB；③ `ffprobe` 量出时长落在 9.5–10.5 s；④ 打印分辨率/编码（`ffprobe` 的 `codec_name,width,height,pix_fmt`，只记录不断言） | 现在就能跑 | 超时 → FAIL 并打印最后一次 `export.progress`；`busy` → 上一个导出还占着；`0xC0000135` 同上；`export.failed` 里带 `cancelled` 说明被取消了 |
 
-`silence` 这一版发给后端的是 `{path, clipId, sentences:[{start,end}, ...]}`：
-句子区间来自第 3 步的 `captions.done`，这样 3.5 落地时"不跨句"能在同一份输入下判断。
-返回体脚本按"`result` 里第一个数组属性、每项有 `start`/`end`"来读——这是**待定契约**，
-3.5 落地时应按真实形状收窄，并在这里更新。
+### `silence` 发的两个输入，以及为什么是调用侧拼
 
-## 为什么第 2、3 步现在必然 SKIP
+`speech.candidates` 是**纯函数**：输入是逐字稿（字级时间）与可选的能量包络，输出是候选。它
+不解码音频、不开模型、不写盘——所以在 API 这一层没有任何"从 clip 拿 PCM"的路径，也不需要
+（`concat-api` 没有 `concat-media` 依赖，加它会把解码器拖进只回答"哪里有空隙"的方法里）。
+两个输入于是由调用侧拼好、随请求递过去，响应把两者的身份原样回声，好让两次运行能逐字段比对。
 
-- **3.4 还没交付。** 中文转写要接的是 ModelScope 上的 PyTorch 权重，而引擎里跑 ASR 的
-  路径是 `ort` 载 **ONNX 图**（`src/crates/*` 里 ONNX Runtime 是构建期依赖，
-  `D:\concat-deps\onnxruntime-win-x64-1.28.0`）。ONNX 导出这一步还没做，所以这台机器上
-  没有任何可用的中文转写后端。`models.list` 现在报 6 个转写模型、**0 个已下载**——
-  运行时下载模型不在本脚本的职责里（不联网），所以第 3 步在下载之前就 SKIP。
-- **3.5 依赖 3.4。** 气口/静音候选是"在逐字稿的句间找静音"，没有逐字稿就没有候选。
-  更重要的是：契约里现在根本没有这个方法名，`concat-api/src/contract.rs` 的
-  `reply_schema` 里没有、`Request` 的 `oneof` 里也没有，所以任何名字都会回来
-  `unknown variant ...`。脚本把这种情况判成 SKIP（能力未就绪）而不是 FAIL，
-  并且**不伪造候选**。
+逐字稿按以下顺序拼，拼得出哪个就用哪个，都不行就 SKIP 并说清楚：
 
-SKIP 的条件都写在 `[STEP] ... SKIP <原因>` 里：模型没下载、方法不存在、上游步骤是 SKIP。
-放在 `[RESULT]` 里的数字就是这些 SKIP 的步数。等 3.4 落地，第 3 步会因为
-"有已下载的多语种模型"而真的跑一遍；3.5 落地时改 `-SilenceMethod` 即可。
+1. `-TranscriptFile <json>`：形状就是 API 的 `transcript`，`vedit-speech` 的
+   `zh-transcribe --json` 写出来的就是它；
+2. `-ZhTranscribe <exe> -ModelRoot <bundle>`：脚本自己跑 3.4 的示例，在 `-Out` 里造一份；
+3. 第 3 步的 `captions.done` segments：把每段的字均摊到该段区间，`timing` 标 `coarse`。
+
+包络由本机 FFmpeg 量（也可以 `-EnvelopeFile` 递入），10 ms 一块的 RMS，单位 dBFS：
+
+```
+ffmpeg -v error -nostdin -i <素材> -map 0:a:0 \
+  -af "aresample=16000,asetnsamples=n=160:p=0,astats=metadata=1:reset=1,\
+       ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file=astats.txt" \
+  -f null -
+```
+
+`astats` 对整块数字静音会打 `-inf`；脚本把它写成 `vedit-audio` 自己的地板 `-120 dBFS`，否则一个
+非有限数会让 API 拒掉整个包络（它会点名第几个点，这是故意的）。
+
+两个输入都是**源时间毫秒**（与逐字稿同一时钟），不是帧号。
+
+## 为什么第 3 步现在仍然 SKIP，而第 4 步不再跟着 SKIP
+
+- **第 3 步仍然 SKIP，但原因换了。** 3.4 已交付（`vedit-speech`，中文两张 ONNX 图），但
+  `captions.transcribe` 走的是 `concat-speech` 的 whisper 路径，而 `models.list` 在这台机器上报
+  **0 个已下载**的转写模型；运行时下载不在本脚本的职责里（不联网）。所以第 3 步照旧 SKIP。
+- **第 4 步不再挂在第 3 步上。** 3.5 刚落地，而它的输入可以由文件或由 `zh-transcribe` 直接提供，
+  所以一个没有下载任何 whisper 模型的机器也能把气口链路跑通：`-TranscriptFile`（或
+  `-ZhTranscribe`+`-ModelRoot`）加 FFmpeg 量的包络就够。只给默认参数时（既没有文件也没有示例
+  exe）它仍然 SKIP，并在原因里写明三个输入都没拿到。
+
+SKIP 的条件都写在 `[STEP] ... SKIP <原因>` 里：模型没下载、方法不存在、上游步骤 SKIP、
+输入拼不出。放在 `[RESULT]` 里的数字就是这些 SKIP 的步数。
 
 ## 素材从哪来
 
@@ -160,7 +185,46 @@ D:\concat-deps\ffmpeg\bin\ffmpeg.exe -y -hide_banner -loglevel error `
    `-Out` 目录约 7 MB（素材 3.9 MB + 10 秒成片 2.6 MB + 工程），默认在 `%TEMP%`，
    脚本不会自己删。
 
-## 本次实测（2026-12-06，这台机器）
+## 3.5 的实测（2026-12-06，这台机器）
+
+一、先把两个输入做出来（都是可粘贴的）：
+
+```powershell
+. D:\concat-deps\build-env.ps1
+
+# (a) 3.4 的中文链写出逐字稿：形状就是 API 的 `transcript`
+cd D:\code\worktrees\concat\orch-migrate-vedit-features-to-concat-3.5\src
+cargo run --profile quick -p vedit-speech --example zh-transcribe -- `
+  --root D:\models\vedit\speech-bundle `
+  --wav ..\experiments\model-ab\fixtures\sample.wav `
+  --json D:\concat-deps\work-3.5\transcript.json
+
+# (b) 能量包络：10 ms 一块的 RMS，dBFS
+D:\concat-deps\ffmpeg\bin\ffmpeg.exe -v error -nostdin `
+  -i ..\experiments\model-ab\fixtures\sample.wav -map 0:a:0 `
+  -af "aresample=16000,asetnsamples=n=160:p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file=astats.txt" `
+  -f null -
+```
+
+二、跑冒烟（-TranscriptFile 把 (a) 的结果递进去，包络由脚本自己量）：
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-zh-smoke.ps1 `
+  -Media ...\experiments\model-ab\fixtures\sample.wav -TranscriptFile D:\concat-deps\work-3.5\transcript.json
+
+[STEP] open PASS project=zh-smoke sequences=tl1 concat.json=138B exit=0 log=6 lines, no WARN/ERROR naming it; a second process was refused it
+[STEP] setup PASS media=20.000s id=m6 clip=c7 timeline=10.000s
+[STEP] transcribe SKIP no transcriber model is downloaded (models.list: 6 known, 0 downloaded); 3.4's zh chain lives in vedit-speech and is not what captions.transcribe runs, and this run downloads nothing
+[STEP] silence PASS candidates=11 (pause=5 silence=6), transcript=file D:\concat-deps\work-3.5\transcript.json, envelope=ffmpeg astats, measured here; first silence 770-1130 ms suggests 830-1070; every candidate lasts, stays inside the media, and covers at most one sentence
+[STEP] export PASS export.done says 1280x720; file=268293 B > 102400 B; duration=10.000s in 9.5-10.5 s; stream=h264,1280,720,yuv420p
+
+[RESULT] stated=PASS skipped=1     (exit 2)
+```
+
+`silence` 从 3.4 那一版的 SKIP 变成了 PASS，`-SilenceMethod` 也换成了真实方法名
+`speech.candidates`；剩下的唯一 SKIP 是第 3 步，因为这台机器一个 whisper 模型也没下载。
+
+## 本次实测（3.4 那一版，2026-12-06）
 
 ```
 > . D:\concat-deps\build-env.ps1
@@ -193,14 +257,26 @@ kept: D:\Temp\concat-zh-smoke-20261206-210951
 后面三步级联 SKIP，`[RESULT] stated=FAIL skipped=3`，退出码 1。PATH 上缺
 `D:\concat-deps\ffmpeg\bin` 时脚本在开头就停，退出码 1。
 
-## 与任务书的一处偏差（写在明处）
+## 第 1 步：锁是真判据，日志不是
 
-任务书要求第 1 步的判据包含"日志里出现工程打开相关行"。这一版做不到，因为
-**0.2.13 打开工程时不打任何日志**：`concat-api` 里没有一处 `log::*`，`concat-host` 只在
-文档迁移/损坏时 `WARN`。`concat-cli` 的引擎日志（stderr）在启动时只有 build / system /
-cpu / memory / log / templates 六行。
+任务书要求第 1 步的判据不能只是"退出码 + `result.project` + `concat.json` 落盘 + 日志无
+WARN/ERROR"——那几样都是**弱判据**，它们只说明"这个调用回了一句看着对的话"，不说明引擎真的把
+工程开着。3.5 加了第四条，是硬信号：
 
-所以脚本的第 1 步改成三条可观测判据，并且都在 `[STEP] open` 的明细里：退出码、
-`result.project`（含 sequence）、以及 `<ProjectDir>\concat.json` 真的落盘；日志这一条
-反过来查——**没有**提到这个工程的 `WARN`/`ERROR`。等哪天打开工程有了解析行
-（例如 `project: opened …`），在这一行加回正则匹配即可，判据不会变松。
+> 第 1 步那个进程还开着工程时，脚本再起一个 `concat-cli api` 进程，
+> 对**同一个目录**发 `project.open`。它必须被拒绝，且消息里点明持有者
+> （`<path> is open in another Concat process (process N). Close it there first`）。
+
+为什么这比日志行硬：`OpenProjects::claim` 在打开时拿 `lock::ProjectLock`，锁随进程存在而存在、
+随进程死亡而释放，所以"被拒绝"不是一句话，是一个 OS 层面被强制的事实；反过来，如果第二个进程
+也能打开，那说明锁没拿到（例如目录不可写，`lock::LockError::Io` 会被当成"不锁也能开"），那时
+**确实没有任何东西证明它开着**，所以脚本判 FAIL，而不是含糊过关。
+
+日志行这条路走不通，不是没找：**0.2.13 打开工程时不打任何日志**。`concat-api` 里没有一处
+`log::*`，`concat-host` 只在文档迁移/损坏时 `WARN`；`concat-cli` 的引擎日志（stderr）启动时只有
+build / system / cpu / memory / log / templates 六行。所以"日志里出现 opened"在这个版本上不存在，
+不是脚本没读到。
+
+剩下的三条（退出码、`result.project` 带 sequence、`concat.json` 落盘）继续留在判据里，但它们是
+**辅助**：单独任何一条都不足以说明打开了，它们只是把"锁被拿到"这个结论细化到具体产物。脚本
+不再把"日志里没有 WARN/ERROR"当成打开的证据，只当成"没有报错"的旁证。

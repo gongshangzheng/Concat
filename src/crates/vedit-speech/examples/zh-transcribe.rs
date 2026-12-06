@@ -23,6 +23,14 @@
 //! same `reference_alignment.chars`), and the deviation it prints is measured
 //! against the aligner's recorded times exactly as
 //! [`vedit_speech::transcript::Deviation`] defines it.
+//!
+//! `--json` writes what the API's `speech.candidates` takes as its `transcript`:
+//! `{"timing", "source", "chars": [{"ch", "startMs", "endMs"}]}`, with the
+//! characters the chain produced and the word for how they were timed (`fuse`
+//! when Fa-zh aligned them, `coarse` when it did not). It is written here rather
+//! than in the library because it is a handover format for a command-line run:
+//! the API's own types spell the request, and this example must not become a
+//! second definition of them.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -49,6 +57,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify = false;
     let mut slice = None;
     let mut hear_only = false;
+    let mut json = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -56,6 +65,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--wav" => wav = args.next().map(PathBuf::from),
             "--reference" => reference = args.next().map(PathBuf::from),
             "--timed" => timed = args.next().map(PathBuf::from),
+            "--json" => json = args.next().map(PathBuf::from),
             "--slice" => slice = args.next().and_then(|value| value.parse::<f64>().ok()),
             "--verify" => verify = true,
             "--hear-only" => hear_only = true,
@@ -312,6 +322,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "# timings: cold open {cold_seconds:.3} s · bare SenseVoice {raw_seconds:.3} s · whole chain {fused_seconds:.3} s · hot run {hot_seconds:.3} s"
     );
+
+    if let Some(path) = json {
+        // What `speech.candidates` takes as its `transcript`, and nothing else:
+        // the characters with their times, and the word for how those times
+        // were measured. The sentences are not written because the API derives
+        // them from the characters and their punctuation, which is the only way
+        // two runs can be sure they divided the text the same way.
+        let timing = if models.aligns() { "fuse" } else { "coarse" };
+        let document = serde_json::json!({
+            "timing": timing,
+            "source": format!("zh-transcribe:{}:{timing}", wav.display()),
+            "chars": fused
+                .chars
+                .iter()
+                .map(|char| serde_json::json!({
+                    "ch": char.ch.to_string(),
+                    "startMs": char.start_ms,
+                    "endMs": char.end_ms,
+                }))
+                .collect::<Vec<_>>(),
+        });
+        std::fs::write(&path, format!("{}\n", serde_json::to_string(&document)?))?;
+        println!(
+            "# json: {} · timing {timing} · {} characters",
+            path.display(),
+            fused.chars.len()
+        );
+    }
     Ok(())
 }
 

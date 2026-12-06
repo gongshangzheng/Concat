@@ -212,6 +212,50 @@ impl Transcript {
         Self::assemble(chars)
     }
 
+    /// A transcript from its characters alone.
+    ///
+    /// The sentences are the punctuation's and the text is the characters in
+    /// order, so a caller that has the per-character times of a transcript -
+    /// the API is handed them over a call, they are not stored anywhere - gets
+    /// the same object the models produce, and the gap analysis can trust that
+    /// [`Self::sentences`] and [`Self::chars`] agree.
+    ///
+    /// A character whose time is not a number, one that ends before it starts,
+    /// or one ordered before its neighbour is [`Fail::Transcript`]: a repaired
+    /// time would put a cut on the wrong frame, quietly.
+    pub fn from_chars(chars: Vec<Char>) -> Result<Self, Fail> {
+        let mut last_start = f64::NEG_INFINITY;
+        for (index, char) in chars.iter().enumerate() {
+            if !char.start_ms.is_finite() || !char.end_ms.is_finite() {
+                return Err(Fail::Transcript {
+                    why: format!(
+                        "character {index} is timed {} to {}, which is not a time",
+                        char.start_ms, char.end_ms
+                    ),
+                });
+            }
+            if char.end_ms < char.start_ms {
+                return Err(Fail::Transcript {
+                    why: format!(
+                        "character {index} ends at {} ms, before it starts at {} ms",
+                        char.end_ms, char.start_ms
+                    ),
+                });
+            }
+            if char.start_ms < last_start {
+                return Err(Fail::Transcript {
+                    why: format!(
+                        "character {index} starts at {} ms, before the character at {last_start} ms \
+                         that precedes it",
+                        char.start_ms
+                    ),
+                });
+            }
+            last_start = char.start_ms;
+        }
+        Ok(Self::assemble(chars))
+    }
+
     /// How far this transcript's spoken-character times are from `reference`.
     pub fn deviation(&self, reference: &[Aligned]) -> Result<Deviation, Fail> {
         let ours: Vec<&Char> = self.chars.iter().filter(|c| is_spoken(c.ch)).collect();

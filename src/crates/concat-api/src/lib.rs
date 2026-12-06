@@ -35,6 +35,8 @@ pub mod message;
 #[cfg(test)]
 mod project_close_tests;
 pub mod rpc;
+#[cfg(test)]
+mod speech_candidates_tests;
 pub mod wire;
 
 use std::collections::BTreeMap;
@@ -59,11 +61,14 @@ use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
-    CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
-    Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
-    ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
-    ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    API_VERSION, AnalysisIdentity, ApiError, CandidateInfo, CandidateKind, CandidatesReport,
+    CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo, CaptionSegment,
+    CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds, Dirs, Done,
+    EditorView, EnvelopeIdentity, EnvelopeInput, EnvelopePoint, ErrorCode, Event, ExportSpec, Fill,
+    JobState, JobStatus, LimitsChange, LimitsInfo, ModelInfo, ModelsInfo, PackageInfo, ParamInfo,
+    PeaksInfo, Picture, Reply, Request, Response, SentenceInfo, SettingsView, ShapeCard,
+    SourceIdentity, SpanInfo, Started, TranscriptChar, TranscriptIdentity, TranscriptInput,
+    VersionInfo, VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -624,6 +629,16 @@ impl Api {
                 self.cancel_reading(&job)?;
                 Ok(Reply::Done(Done {}))
             }
+            Request::SpeechCandidates {
+                path,
+                clip_id,
+                transcript,
+                envelope,
+                limits,
+                digest,
+            } => Ok(Reply::Candidates(Box::new(self.speech_candidates(
+                &path, &clip_id, transcript, envelope, limits, digest,
+            )?))),
             Request::ClipsFreeze {
                 path,
                 clip_id,
@@ -1688,6 +1703,210 @@ impl Api {
         Ok(())
     }
 
+    /// [`Request::SpeechCandidates`]: the gaps a Chinese read-aloud can be
+    /// cut on - the silence between two sentences, the pause inside one, and
+    /// the breath an envelope hears in a hole.
+    ///
+    /// The transcript and the envelope arrive measured: this reads no sound,
+    /// opens no model, and writes nothing, so the answer is derived from those
+    /// two inputs and the clip's identity alone and the same request twice
+    /// gives the same reply. Everything that decided it is named in the report,
+    /// including the limits that actually applied rather than the defaults they
+    /// came from, so two runs can be compared field by field instead of trusted.
+    fn speech_candidates(
+        &self,
+        path: &str,
+        clip_id: &str,
+        transcript: message::TranscriptInput,
+        envelope: Option<message::EnvelopeInput>,
+        limits: Option<message::LimitsChange>,
+        digest: bool,
+    ) -> Result<message::CandidatesReport, ApiError> {
+        use vedit_speech::candidates as gaps;
+
+        // The word for how the times were measured is the caller's to declare and
+        // is echoed, but a third spelling is refused rather than passed on: a
+        // reader of the reply has to be able to tell a fused transcript from a
+        // coarse one.
+        let timing = match transcript.timing.as_str() {
+            "fuse" | "coarse" => transcript.timing.clone(),
+            other => {
+                return Err(ApiError::invalid(format!(
+                    "{other:?} is not a transcript timing: fuse or coarse"
+                )));
+            }
+        };
+        let declared = transcript.source.clone();
+        let (media_path, audio_stream, source_start) = {
+            let session = self.session(path)?;
+            let clip = facts(&session.document(), clip_id)?;
+            let media = clip.media.as_ref().ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "clip {clip_id} has no file to read its identity from"
+                ))
+            })?;
+            (media.path.clone(), clip.stream, clip.source_start)
+        };
+        let metadata = std::fs::metadata(&media_path)
+            .map_err(|error| ApiError::failed(format!("{media_path}: {error}")))?;
+        let sha256 = if digest {
+            let (hex, _) = vedit_speech::sha256::hex_of_file(Path::new(&media_path))
+                .map_err(|error| ApiError::failed(format!("{media_path}: {error}")))?;
+            Some(hex)
+        } else {
+            None
+        };
+
+        let mut chars = Vec::with_capacity(transcript.chars.len());
+        for (index, char) in transcript.chars.iter().enumerate() {
+            let mut given = char.ch.chars();
+            let Some(ch) = given.next() else {
+                return Err(ApiError::invalid(format!(
+                    "character {index} is an empty string"
+                )));
+            };
+            if given.next().is_some() {
+                return Err(ApiError::invalid(format!(
+                    "character {index} is {:?}, which is more than one character",
+                    char.ch
+                )));
+            }
+            chars.push(vedit_speech::Char {
+                ch,
+                start_ms: char.start_ms,
+                end_ms: char.end_ms,
+            });
+        }
+        let transcript = vedit_speech::Transcript::from_chars(chars)
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+
+        let mut effective = vedit_speech::Limits::default();
+        let mut overridden: Vec<String> = Vec::new();
+        if let Some(change) = &limits {
+            for (name, given, settled) in [
+                (
+                    "minSilenceMs",
+                    change.min_silence_ms,
+                    &mut effective.min_silence_ms,
+                ),
+                (
+                    "minPauseMs",
+                    change.min_pause_ms,
+                    &mut effective.min_pause_ms,
+                ),
+                (
+                    "minBreathMs",
+                    change.min_breath_ms,
+                    &mut effective.min_breath_ms,
+                ),
+                (
+                    "maxBreathMs",
+                    change.max_breath_ms,
+                    &mut effective.max_breath_ms,
+                ),
+                (
+                    "breathDbLow",
+                    change.breath_db_low,
+                    &mut effective.breath_db_low,
+                ),
+                (
+                    "breathDbHigh",
+                    change.breath_db_high,
+                    &mut effective.breath_db_high,
+                ),
+                ("leadMs", change.lead_ms, &mut effective.lead_ms),
+                ("tailMs", change.tail_ms, &mut effective.tail_ms),
+            ] {
+                if let Some(value) = given {
+                    *settled = value;
+                    overridden.push(name.to_owned());
+                }
+            }
+        }
+
+        let points: Option<Vec<vedit_speech::EnvelopePoint>> = envelope.as_ref().map(|input| {
+            input
+                .points
+                .iter()
+                .map(|point| vedit_speech::EnvelopePoint {
+                    at_ms: point.at_ms,
+                    db: point.db,
+                })
+                .collect()
+        });
+        gaps::check(&transcript, points.as_deref(), effective)
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+        let found = gaps::candidates(&transcript, points.as_deref(), effective);
+
+        let sentences: Vec<message::SentenceInfo> = transcript
+            .sentences
+            .iter()
+            .enumerate()
+            .map(|(index, sentence)| message::SentenceInfo {
+                index,
+                start_ms: sentence.start_ms,
+                end_ms: sentence.end_ms,
+            })
+            .collect();
+        let report = message::CandidatesReport {
+            clip_id: clip_id.to_owned(),
+            candidates: found
+                .iter()
+                .map(|candidate| message::CandidateInfo {
+                    kind: match candidate.kind {
+                        vedit_speech::Kind::Pause => message::CandidateKind::Pause,
+                        vedit_speech::Kind::Silence => message::CandidateKind::Silence,
+                        vedit_speech::Kind::Breath => message::CandidateKind::Breath,
+                    },
+                    source: span_info(candidate.source),
+                    suggested: span_info(candidate.suggested),
+                    sentence: candidate.sentence,
+                    energy_db: candidate.energy_db,
+                })
+                .collect(),
+            limits: message::LimitsInfo {
+                min_silence_ms: effective.min_silence_ms,
+                min_pause_ms: effective.min_pause_ms,
+                min_breath_ms: effective.min_breath_ms,
+                max_breath_ms: effective.max_breath_ms,
+                breath_db_low: effective.breath_db_low,
+                breath_db_high: effective.breath_db_high,
+                lead_ms: effective.lead_ms,
+                tail_ms: effective.tail_ms,
+            },
+            identity: message::AnalysisIdentity {
+                source: message::SourceIdentity {
+                    clip_id: clip_id.to_owned(),
+                    path: media_path,
+                    size_bytes: metadata.len(),
+                    sha256,
+                    audio_stream,
+                    source_start,
+                },
+                transcript: message::TranscriptIdentity {
+                    timing,
+                    source: declared,
+                    chars: transcript.chars.len(),
+                    sentences: transcript.sentences.len(),
+                    first_ms: transcript.chars.first().map_or(0.0, |c| c.start_ms),
+                    last_ms: transcript.chars.last().map_or(0.0, |c| c.end_ms),
+                },
+                envelope: envelope.as_ref().map(|input| message::EnvelopeIdentity {
+                    source: input.source.clone(),
+                    rate_hz: input.rate_hz,
+                    window_ms: input.window_ms,
+                    hop_ms: input.hop_ms,
+                    points: input.points.len(),
+                    first_ms: input.points.first().map_or(0.0, |p| p.at_ms),
+                    last_ms: input.points.last().map_or(0.0, |p| p.at_ms),
+                }),
+                limits_overridden: overridden,
+                sentences,
+            },
+        };
+        Ok(report)
+    }
+
     /// [`Request::ClipsFreeze`]: what the window's Freeze does - the still
     /// written through the same `concat_host::media::freeze_still`, then
     /// the command that splits and holds.
@@ -2027,6 +2246,14 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
     match halt {
         Halt::Cancelled => ApiError::new(ErrorCode::Cancelled, cancelled),
         Halt::Failed(message) => ApiError::failed(message),
+    }
+}
+
+/// One span of the gap analysis, as the API spells it.
+fn span_info(span: vedit_speech::Span) -> message::SpanInfo {
+    message::SpanInfo {
+        start_ms: span.start_ms,
+        end_ms: span.end_ms,
     }
 }
 
