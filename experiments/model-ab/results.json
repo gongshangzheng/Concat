@@ -1,0 +1,1593 @@
+{
+  "schema": 1,
+  "created_at": "2026-12-06T11:10:08+0800",
+  "environment": {
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.5",
+    "torch": "2.10.0",
+    "device": "cpu",
+    "threads": 4,
+    "funasr": "1.4.29",
+    "modelscope": "1.40.3"
+  },
+  "sample": {
+    "path": "fixtures/sample.wav",
+    "duration_seconds": 20.0,
+    "sha256": "8525e2b95a491ea7387d74c6958c4e5019154dbdb97a32f6f80e3bd863f90db9",
+    "reference_text": "大家好，呃，今天想跟大家聊聊口播剪辑。那个，我们先把停顿找出来，再看语气，对吧？最后呢，呃，再处理画面。别着急，慢慢来，效果反而更好。"
+  },
+  "pipelines": [
+    {
+      "id": "sensevoice",
+      "name": "SenseVoice-small",
+      "model_paths": [
+        "/Volumes/LEGION_PSSD/toolchain/models/modelscope/models/iic--SenseVoiceSmall/snapshots/master"
+      ],
+      "model_bytes": 940019376,
+      "model_mib": 896.4723358154297,
+      "load_seconds": 6.377365625012317,
+      "latency_median_seconds": 3.984955000007176,
+      "latency_runs_seconds": [
+        2.6815599580004346,
+        2.5157389999949373,
+        5.507921999989776,
+        5.932871958997566,
+        3.984955000007176
+      ],
+      "rtf": 0.1992477500003588,
+      "text": "大家好，呃，今天想跟大家聊聊口播剪辑那个我们先把停顿找出来，再看语气，对吧？最后呢呃再处理画面，别着急，慢慢来，效果反而更好。",
+      "filler": {
+        "retained": 3,
+        "reference": 3,
+        "rate": 1.0,
+        "extra": 0,
+        "terms": {
+          "就是说": {
+            "reference": 0,
+            "hypothesis": 0,
+            "retained": 0
+          },
+          "那个": {
+            "reference": 1,
+            "hypothesis": 1,
+            "retained": 1
+          },
+          "呃": {
+            "reference": 2,
+            "hypothesis": 2,
+            "retained": 2
+          }
+        }
+      },
+      "filler_text": "3/3 (100%)",
+      "punctuation": {
+        "reference_punctuation": 13,
+        "predicted_punctuation": 9,
+        "matched_punctuation": 8,
+        "precision": 0.8888888888888888,
+        "recall": 0.6153846153846154,
+        "f1": 0.7272727272727274,
+        "expected": {
+          "3": [
+            "comma"
+          ],
+          "4": [
+            "comma"
+          ],
+          "16": [
+            "period"
+          ],
+          "18": [
+            "comma"
+          ],
+          "27": [
+            "comma"
+          ],
+          "31": [
+            "comma"
+          ],
+          "33": [
+            "question"
+          ],
+          "36": [
+            "comma"
+          ],
+          "37": [
+            "comma"
+          ],
+          "42": [
+            "period"
+          ],
+          "45": [
+            "comma"
+          ],
+          "48": [
+            "comma"
+          ],
+          "54": [
+            "period"
+          ]
+        },
+        "predicted": {
+          "3": [
+            "comma"
+          ],
+          "4": [
+            "comma"
+          ],
+          "27": [
+            "comma"
+          ],
+          "31": [
+            "comma"
+          ],
+          "33": [
+            "question"
+          ],
+          "42": [
+            "comma"
+          ],
+          "45": [
+            "comma"
+          ],
+          "48": [
+            "comma"
+          ],
+          "54": [
+            "period"
+          ]
+        }
+      },
+      "timestamps": {
+        "matched_chars": 54,
+        "reference_chars": 54,
+        "hypothesis_chars": 54,
+        "start_mae_ms": 72.5925925925926,
+        "end_mae_ms": 273.962962962963,
+        "mae_ms": 173.27777777777777,
+        "median_ms": 150.0,
+        "p95_ms": 320.0,
+        "max_ms": 2015.0,
+        "samples": [
+          {
+            "char": "大",
+            "reference_start_ms": 50.0,
+            "reference_end_ms": 270.0,
+            "predicted_start_ms": 90.0,
+            "predicted_end_ms": 150.0
+          },
+          {
+            "char": "家",
+            "reference_start_ms": 270.0,
+            "reference_end_ms": 510.0,
+            "predicted_start_ms": 210.0,
+            "predicted_end_ms": 270.0
+          },
+          {
+            "char": "好",
+            "reference_start_ms": 530.0,
+            "reference_end_ms": 770.0,
+            "predicted_start_ms": 390.0,
+            "predicted_end_ms": 450.0
+          }
+        ],
+        "worst_samples": [
+          {
+            "char": "好",
+            "reference_start_ms": 16070.0,
+            "reference_end_ms": 18065.0,
+            "predicted_start_ms": 15990.0,
+            "predicted_end_ms": 16050.0
+          },
+          {
+            "char": "呃",
+            "reference_start_ms": 1130.0,
+            "reference_end_ms": 1370.0,
+            "predicted_start_ms": 930.0,
+            "predicted_end_ms": 990.0
+          },
+          {
+            "char": "先",
+            "reference_start_ms": 5890.0,
+            "reference_end_ms": 6130.0,
+            "predicted_start_ms": 5730.0,
+            "predicted_end_ms": 5790.0
+          }
+        ]
+      },
+      "corpus": {
+        "errors": 0,
+        "cer": 0.0,
+        "reference_punctuation": {
+          "reference_punctuation": 13,
+          "predicted_punctuation": 9,
+          "matched_punctuation": 8,
+          "precision": 0.8888888888888888,
+          "recall": 0.6153846153846154,
+          "f1": 0.7272727272727274,
+          "expected": {
+            "3": [
+              "comma"
+            ],
+            "4": [
+              "comma"
+            ],
+            "16": [
+              "period"
+            ],
+            "18": [
+              "comma"
+            ],
+            "27": [
+              "comma"
+            ],
+            "31": [
+              "comma"
+            ],
+            "33": [
+              "question"
+            ],
+            "36": [
+              "comma"
+            ],
+            "37": [
+              "comma"
+            ],
+            "42": [
+              "period"
+            ],
+            "45": [
+              "comma"
+            ],
+            "48": [
+              "comma"
+            ],
+            "54": [
+              "period"
+            ]
+          },
+          "predicted": {
+            "3": [
+              "comma"
+            ],
+            "4": [
+              "comma"
+            ],
+            "27": [
+              "comma"
+            ],
+            "31": [
+              "comma"
+            ],
+            "33": [
+              "question"
+            ],
+            "42": [
+              "comma"
+            ],
+            "45": [
+              "comma"
+            ],
+            "48": [
+              "comma"
+            ],
+            "54": [
+              "period"
+            ]
+          }
+        }
+      },
+      "timed_chars": [
+        {
+          "char": "大",
+          "start_ms": 90.0,
+          "end_ms": 150.0
+        },
+        {
+          "char": "家",
+          "start_ms": 210.0,
+          "end_ms": 270.0
+        },
+        {
+          "char": "好",
+          "start_ms": 390.0,
+          "end_ms": 450.0
+        },
+        {
+          "char": "呃",
+          "start_ms": 930.0,
+          "end_ms": 990.0
+        },
+        {
+          "char": "今",
+          "start_ms": 1590.0,
+          "end_ms": 1650.0
+        },
+        {
+          "char": "天",
+          "start_ms": 1770.0,
+          "end_ms": 1830.0
+        },
+        {
+          "char": "想",
+          "start_ms": 2070.0,
+          "end_ms": 2130.0
+        },
+        {
+          "char": "跟",
+          "start_ms": 2310.0,
+          "end_ms": 2370.0
+        },
+        {
+          "char": "大",
+          "start_ms": 2550.0,
+          "end_ms": 2610.0
+        },
+        {
+          "char": "家",
+          "start_ms": 2790.0,
+          "end_ms": 2850.0
+        },
+        {
+          "char": "聊",
+          "start_ms": 3090.0,
+          "end_ms": 3150.0
+        },
+        {
+          "char": "聊",
+          "start_ms": 3270.0,
+          "end_ms": 3330.0
+        },
+        {
+          "char": "口",
+          "start_ms": 3630.0,
+          "end_ms": 3690.0
+        },
+        {
+          "char": "播",
+          "start_ms": 3870.0,
+          "end_ms": 3930.0
+        },
+        {
+          "char": "剪",
+          "start_ms": 4170.0,
+          "end_ms": 4230.0
+        },
+        {
+          "char": "辑",
+          "start_ms": 4350.0,
+          "end_ms": 4410.0
+        },
+        {
+          "char": "那",
+          "start_ms": 4770.0,
+          "end_ms": 4830.0
+        },
+        {
+          "char": "个",
+          "start_ms": 5010.0,
+          "end_ms": 5070.0
+        },
+        {
+          "char": "我",
+          "start_ms": 5430.0,
+          "end_ms": 5490.0
+        },
+        {
+          "char": "们",
+          "start_ms": 5610.0,
+          "end_ms": 5670.0
+        },
+        {
+          "char": "先",
+          "start_ms": 5730.0,
+          "end_ms": 5790.0
+        },
+        {
+          "char": "把",
+          "start_ms": 6030.0,
+          "end_ms": 6090.0
+        },
+        {
+          "char": "停",
+          "start_ms": 6330.0,
+          "end_ms": 6390.0
+        },
+        {
+          "char": "顿",
+          "start_ms": 6450.0,
+          "end_ms": 6510.0
+        },
+        {
+          "char": "找",
+          "start_ms": 6810.0,
+          "end_ms": 6870.0
+        },
+        {
+          "char": "出",
+          "start_ms": 6990.0,
+          "end_ms": 7050.0
+        },
+        {
+          "char": "来",
+          "start_ms": 7170.0,
+          "end_ms": 7230.0
+        },
+        {
+          "char": "再",
+          "start_ms": 7710.0,
+          "end_ms": 7770.0
+        },
+        {
+          "char": "看",
+          "start_ms": 8070.0,
+          "end_ms": 8130.0
+        },
+        {
+          "char": "语",
+          "start_ms": 8370.0,
+          "end_ms": 8430.0
+        },
+        {
+          "char": "气",
+          "start_ms": 8610.0,
+          "end_ms": 8670.0
+        },
+        {
+          "char": "对",
+          "start_ms": 9090.0,
+          "end_ms": 9150.0
+        },
+        {
+          "char": "吧",
+          "start_ms": 9330.0,
+          "end_ms": 9390.0
+        },
+        {
+          "char": "最",
+          "start_ms": 9750.0,
+          "end_ms": 9810.0
+        },
+        {
+          "char": "后",
+          "start_ms": 9990.0,
+          "end_ms": 10050.0
+        },
+        {
+          "char": "呢",
+          "start_ms": 10230.0,
+          "end_ms": 10290.0
+        },
+        {
+          "char": "呃",
+          "start_ms": 10650.0,
+          "end_ms": 10710.0
+        },
+        {
+          "char": "再",
+          "start_ms": 11190.0,
+          "end_ms": 11250.0
+        },
+        {
+          "char": "处",
+          "start_ms": 11550.0,
+          "end_ms": 11610.0
+        },
+        {
+          "char": "理",
+          "start_ms": 11730.0,
+          "end_ms": 11790.0
+        },
+        {
+          "char": "画",
+          "start_ms": 11970.0,
+          "end_ms": 12030.0
+        },
+        {
+          "char": "面",
+          "start_ms": 12210.0,
+          "end_ms": 12270.0
+        },
+        {
+          "char": "别",
+          "start_ms": 12630.0,
+          "end_ms": 12690.0
+        },
+        {
+          "char": "着",
+          "start_ms": 12930.0,
+          "end_ms": 12990.0
+        },
+        {
+          "char": "急",
+          "start_ms": 13170.0,
+          "end_ms": 13230.0
+        },
+        {
+          "char": "慢",
+          "start_ms": 13710.0,
+          "end_ms": 13770.0
+        },
+        {
+          "char": "慢",
+          "start_ms": 13950.0,
+          "end_ms": 14010.0
+        },
+        {
+          "char": "来",
+          "start_ms": 14130.0,
+          "end_ms": 14190.0
+        },
+        {
+          "char": "效",
+          "start_ms": 14790.0,
+          "end_ms": 14850.0
+        },
+        {
+          "char": "果",
+          "start_ms": 15030.0,
+          "end_ms": 15090.0
+        },
+        {
+          "char": "反",
+          "start_ms": 15330.0,
+          "end_ms": 15390.0
+        },
+        {
+          "char": "而",
+          "start_ms": 15510.0,
+          "end_ms": 15570.0
+        },
+        {
+          "char": "更",
+          "start_ms": 15750.0,
+          "end_ms": 15810.0
+        },
+        {
+          "char": "好",
+          "start_ms": 15990.0,
+          "end_ms": 16050.0
+        }
+      ]
+    },
+    {
+      "id": "paraformer",
+      "name": "Paraformer + FSMN-VAD + CT-Punc",
+      "model_paths": [
+        "/Volumes/LEGION_PSSD/toolchain/models/modelscope/models/iic--speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/snapshots/v2.0.4",
+        "/Volumes/LEGION_PSSD/toolchain/models/modelscope/models/iic--speech_fsmn_vad_zh-cn-16k-common-pytorch/snapshots/v2.0.4",
+        "/Volumes/LEGION_PSSD/toolchain/models/modelscope/models/iic--punc_ct-transformer_zh-cn-common-vocab272727-pytorch/snapshots/v2.0.4"
+      ],
+      "model_bytes": 1189540062,
+      "model_mib": 1134.4338054656982,
+      "load_seconds": 13.215740708998055,
+      "latency_median_seconds": 10.129869665994192,
+      "latency_runs_seconds": [
+        5.826455959002487,
+        6.909727042002487,
+        10.129869665994192,
+        12.837228499993216,
+        17.366309624994756
+      ],
+      "rtf": 0.5064934832997097,
+      "text": "大家好，呃，今天想跟大家聊聊口播剪辑，那个我们先把停顿找出来再看语气，对吧？最后呢呃再处理画面，别着急，慢慢来，效果反而更好。",
+      "filler": {
+        "retained": 3,
+        "reference": 3,
+        "rate": 1.0,
+        "extra": 0,
+        "terms": {
+          "就是说": {
+            "reference": 0,
+            "hypothesis": 0,
+            "retained": 0
+          },
+          "那个": {
+            "reference": 1,
+            "hypothesis": 1,
+            "retained": 1
+          },
+          "呃": {
+            "reference": 2,
+            "hypothesis": 2,
+            "retained": 2
+          }
+        }
+      },
+      "filler_text": "3/3 (100%)",
+      "punctuation": {
+        "reference_punctuation": 13,
+        "predicted_punctuation": 9,
+        "matched_punctuation": 7,
+        "precision": 0.7777777777777778,
+        "recall": 0.5384615384615384,
+        "f1": 0.6363636363636364,
+        "expected": {
+          "3": [
+            "comma"
+          ],
+          "4": [
+            "comma"
+          ],
+          "16": [
+            "period"
+          ],
+          "18": [
+            "comma"
+          ],
+          "27": [
+            "comma"
+          ],
+          "31": [
+            "comma"
+          ],
+          "33": [
+            "question"
+          ],
+          "36": [
+            "comma"
+          ],
+          "37": [
+            "comma"
+          ],
+          "42": [
+            "period"
+          ],
+          "45": [
+            "comma"
+          ],
+          "48": [
+            "comma"
+          ],
+          "54": [
+            "period"
+          ]
+        },
+        "predicted": {
+          "3": [
+            "comma"
+          ],
+          "4": [
+            "comma"
+          ],
+          "16": [
+            "comma"
+          ],
+          "31": [
+            "comma"
+          ],
+          "33": [
+            "question"
+          ],
+          "42": [
+            "comma"
+          ],
+          "45": [
+            "comma"
+          ],
+          "48": [
+            "comma"
+          ],
+          "54": [
+            "period"
+          ]
+        }
+      },
+      "timestamps": {
+        "matched_chars": 54,
+        "reference_chars": 54,
+        "hypothesis_chars": 54,
+        "start_mae_ms": 91.20370370370371,
+        "end_mae_ms": 163.09259259259258,
+        "mae_ms": 127.14814814814815,
+        "median_ms": 140.0,
+        "p95_ms": 280.0,
+        "max_ms": 1265.0,
+        "samples": [
+          {
+            "char": "大",
+            "reference_start_ms": 50.0,
+            "reference_end_ms": 270.0,
+            "predicted_start_ms": 30.0,
+            "predicted_end_ms": 90.0
+          },
+          {
+            "char": "家",
+            "reference_start_ms": 270.0,
+            "reference_end_ms": 510.0,
+            "predicted_start_ms": 90.0,
+            "predicted_end_ms": 329.0
+          },
+          {
+            "char": "好",
+            "reference_start_ms": 530.0,
+            "reference_end_ms": 770.0,
+            "predicted_start_ms": 329.0,
+            "predicted_end_ms": 1050.0
+          }
+        ],
+        "worst_samples": [
+          {
+            "char": "好",
+            "reference_start_ms": 16070.0,
+            "reference_end_ms": 18065.0,
+            "predicted_start_ms": 15930.0,
+            "predicted_end_ms": 16800.0
+          },
+          {
+            "char": "急",
+            "reference_start_ms": 13250.0,
+            "reference_end_ms": 13490.0,
+            "predicted_start_ms": 13049.0,
+            "predicted_end_ms": 13770.0
+          },
+          {
+            "char": "来",
+            "reference_start_ms": 7270.0,
+            "reference_end_ms": 7510.0,
+            "predicted_start_ms": 7109.0,
+            "predicted_end_ms": 7830.0
+          }
+        ]
+      },
+      "corpus": {
+        "errors": 0,
+        "cer": 0.0,
+        "reference_punctuation": {
+          "reference_punctuation": 13,
+          "predicted_punctuation": 9,
+          "matched_punctuation": 7,
+          "precision": 0.7777777777777778,
+          "recall": 0.5384615384615384,
+          "f1": 0.6363636363636364,
+          "expected": {
+            "3": [
+              "comma"
+            ],
+            "4": [
+              "comma"
+            ],
+            "16": [
+              "period"
+            ],
+            "18": [
+              "comma"
+            ],
+            "27": [
+              "comma"
+            ],
+            "31": [
+              "comma"
+            ],
+            "33": [
+              "question"
+            ],
+            "36": [
+              "comma"
+            ],
+            "37": [
+              "comma"
+            ],
+            "42": [
+              "period"
+            ],
+            "45": [
+              "comma"
+            ],
+            "48": [
+              "comma"
+            ],
+            "54": [
+              "period"
+            ]
+          },
+          "predicted": {
+            "3": [
+              "comma"
+            ],
+            "4": [
+              "comma"
+            ],
+            "16": [
+              "comma"
+            ],
+            "31": [
+              "comma"
+            ],
+            "33": [
+              "question"
+            ],
+            "42": [
+              "comma"
+            ],
+            "45": [
+              "comma"
+            ],
+            "48": [
+              "comma"
+            ],
+            "54": [
+              "period"
+            ]
+          }
+        }
+      },
+      "timed_chars": [
+        {
+          "char": "大",
+          "start_ms": 30.0,
+          "end_ms": 90.0
+        },
+        {
+          "char": "家",
+          "start_ms": 90.0,
+          "end_ms": 329.0
+        },
+        {
+          "char": "好",
+          "start_ms": 329.0,
+          "end_ms": 1050.0
+        },
+        {
+          "char": "呃",
+          "start_ms": 1109.0,
+          "end_ms": 1650.0
+        },
+        {
+          "char": "今",
+          "start_ms": 1650.0,
+          "end_ms": 1710.0
+        },
+        {
+          "char": "天",
+          "start_ms": 1710.0,
+          "end_ms": 2190.0
+        },
+        {
+          "char": "想",
+          "start_ms": 2190.0,
+          "end_ms": 2310.0
+        },
+        {
+          "char": "跟",
+          "start_ms": 2310.0,
+          "end_ms": 2670.0
+        },
+        {
+          "char": "大",
+          "start_ms": 2670.0,
+          "end_ms": 2730.0
+        },
+        {
+          "char": "家",
+          "start_ms": 2730.0,
+          "end_ms": 3150.0
+        },
+        {
+          "char": "聊",
+          "start_ms": 3150.0,
+          "end_ms": 3210.0
+        },
+        {
+          "char": "聊",
+          "start_ms": 3210.0,
+          "end_ms": 3630.0
+        },
+        {
+          "char": "口",
+          "start_ms": 3630.0,
+          "end_ms": 3750.0
+        },
+        {
+          "char": "播",
+          "start_ms": 3750.0,
+          "end_ms": 4109.0
+        },
+        {
+          "char": "剪",
+          "start_ms": 4109.0,
+          "end_ms": 4229.0
+        },
+        {
+          "char": "辑",
+          "start_ms": 4229.0,
+          "end_ms": 4890.0
+        },
+        {
+          "char": "那",
+          "start_ms": 4890.0,
+          "end_ms": 4950.0
+        },
+        {
+          "char": "个",
+          "start_ms": 4950.0,
+          "end_ms": 5490.0
+        },
+        {
+          "char": "我",
+          "start_ms": 5490.0,
+          "end_ms": 5550.0
+        },
+        {
+          "char": "们",
+          "start_ms": 5550.0,
+          "end_ms": 5910.0
+        },
+        {
+          "char": "先",
+          "start_ms": 5910.0,
+          "end_ms": 5970.0
+        },
+        {
+          "char": "把",
+          "start_ms": 5970.0,
+          "end_ms": 6330.0
+        },
+        {
+          "char": "停",
+          "start_ms": 6330.0,
+          "end_ms": 6390.0
+        },
+        {
+          "char": "顿",
+          "start_ms": 6390.0,
+          "end_ms": 6810.0
+        },
+        {
+          "char": "找",
+          "start_ms": 6810.0,
+          "end_ms": 6870.0
+        },
+        {
+          "char": "出",
+          "start_ms": 6870.0,
+          "end_ms": 7109.0
+        },
+        {
+          "char": "来",
+          "start_ms": 7109.0,
+          "end_ms": 7830.0
+        },
+        {
+          "char": "再",
+          "start_ms": 7949.0,
+          "end_ms": 8010.0
+        },
+        {
+          "char": "看",
+          "start_ms": 8010.0,
+          "end_ms": 8430.0
+        },
+        {
+          "char": "语",
+          "start_ms": 8430.0,
+          "end_ms": 8490.0
+        },
+        {
+          "char": "气",
+          "start_ms": 8490.0,
+          "end_ms": 9209.0
+        },
+        {
+          "char": "对",
+          "start_ms": 9209.0,
+          "end_ms": 9270.0
+        },
+        {
+          "char": "吧",
+          "start_ms": 9270.0,
+          "end_ms": 9870.0
+        },
+        {
+          "char": "最",
+          "start_ms": 9870.0,
+          "end_ms": 9930.0
+        },
+        {
+          "char": "后",
+          "start_ms": 9930.0,
+          "end_ms": 10110.0
+        },
+        {
+          "char": "呢",
+          "start_ms": 10110.0,
+          "end_ms": 10770.0
+        },
+        {
+          "char": "呃",
+          "start_ms": 10770.0,
+          "end_ms": 11309.0
+        },
+        {
+          "char": "再",
+          "start_ms": 11309.0,
+          "end_ms": 11610.0
+        },
+        {
+          "char": "处",
+          "start_ms": 11610.0,
+          "end_ms": 11670.0
+        },
+        {
+          "char": "理",
+          "start_ms": 11670.0,
+          "end_ms": 12030.0
+        },
+        {
+          "char": "画",
+          "start_ms": 12030.0,
+          "end_ms": 12090.0
+        },
+        {
+          "char": "面",
+          "start_ms": 12090.0,
+          "end_ms": 12750.0
+        },
+        {
+          "char": "别",
+          "start_ms": 12750.0,
+          "end_ms": 12990.0
+        },
+        {
+          "char": "着",
+          "start_ms": 12990.0,
+          "end_ms": 13049.0
+        },
+        {
+          "char": "急",
+          "start_ms": 13049.0,
+          "end_ms": 13770.0
+        },
+        {
+          "char": "慢",
+          "start_ms": 13770.0,
+          "end_ms": 13830.0
+        },
+        {
+          "char": "慢",
+          "start_ms": 13830.0,
+          "end_ms": 14070.0
+        },
+        {
+          "char": "来",
+          "start_ms": 14070.0,
+          "end_ms": 14790.0
+        },
+        {
+          "char": "效",
+          "start_ms": 14910.0,
+          "end_ms": 14969.0
+        },
+        {
+          "char": "果",
+          "start_ms": 14969.0,
+          "end_ms": 15389.0
+        },
+        {
+          "char": "反",
+          "start_ms": 15389.0,
+          "end_ms": 15450.0
+        },
+        {
+          "char": "而",
+          "start_ms": 15450.0,
+          "end_ms": 15870.0
+        },
+        {
+          "char": "更",
+          "start_ms": 15870.0,
+          "end_ms": 15930.0
+        },
+        {
+          "char": "好",
+          "start_ms": 15930.0,
+          "end_ms": 16800.0
+        }
+      ],
+      "segments": [
+        {
+          "start_ms": 0,
+          "end_ms": 16720,
+          "raw_text": "大 家 好 呃 今 天 想 跟 大 家 聊 聊 口 播 剪 辑 那 个 我 们 先 把 停 顿 找 出 来 再 看 语 气 对 吧 最 后 呢 呃 再 处 理 画 面 别 着 急 慢 慢 来 效 果 反 而 更 好",
+          "punctuated_text": "大家好，呃，今天想跟大家聊聊口播剪辑，那个我们先把停顿找出来再看语气，对吧？最后呢呃再处理画面，别着急，慢慢来，效果反而更好。",
+          "timestamp": [
+            [
+              30,
+              90
+            ],
+            [
+              90,
+              329
+            ],
+            [
+              329,
+              1050
+            ],
+            [
+              1109,
+              1650
+            ],
+            [
+              1650,
+              1710
+            ],
+            [
+              1710,
+              2190
+            ],
+            [
+              2190,
+              2310
+            ],
+            [
+              2310,
+              2670
+            ],
+            [
+              2670,
+              2730
+            ],
+            [
+              2730,
+              3150
+            ],
+            [
+              3150,
+              3210
+            ],
+            [
+              3210,
+              3630
+            ],
+            [
+              3630,
+              3750
+            ],
+            [
+              3750,
+              4109
+            ],
+            [
+              4109,
+              4229
+            ],
+            [
+              4229,
+              4890
+            ],
+            [
+              4890,
+              4950
+            ],
+            [
+              4950,
+              5490
+            ],
+            [
+              5490,
+              5550
+            ],
+            [
+              5550,
+              5910
+            ],
+            [
+              5910,
+              5970
+            ],
+            [
+              5970,
+              6330
+            ],
+            [
+              6330,
+              6390
+            ],
+            [
+              6390,
+              6810
+            ],
+            [
+              6810,
+              6870
+            ],
+            [
+              6870,
+              7109
+            ],
+            [
+              7109,
+              7830
+            ],
+            [
+              7949,
+              8010
+            ],
+            [
+              8010,
+              8430
+            ],
+            [
+              8430,
+              8490
+            ],
+            [
+              8490,
+              9209
+            ],
+            [
+              9209,
+              9270
+            ],
+            [
+              9270,
+              9870
+            ],
+            [
+              9870,
+              9930
+            ],
+            [
+              9930,
+              10110
+            ],
+            [
+              10110,
+              10770
+            ],
+            [
+              10770,
+              11309
+            ],
+            [
+              11309,
+              11610
+            ],
+            [
+              11610,
+              11670
+            ],
+            [
+              11670,
+              12030
+            ],
+            [
+              12030,
+              12090
+            ],
+            [
+              12090,
+              12750
+            ],
+            [
+              12750,
+              12990
+            ],
+            [
+              12990,
+              13049
+            ],
+            [
+              13049,
+              13770
+            ],
+            [
+              13770,
+              13830
+            ],
+            [
+              13830,
+              14070
+            ],
+            [
+              14070,
+              14790
+            ],
+            [
+              14910,
+              14969
+            ],
+            [
+              14969,
+              15389
+            ],
+            [
+              15389,
+              15450
+            ],
+            [
+              15450,
+              15870
+            ],
+            [
+              15870,
+              15930
+            ],
+            [
+              15930,
+              16800
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "reference_alignment": {
+    "model": "iic/speech_timestamp_prediction-v1-16k-offline",
+    "revision": "v2.0.4",
+    "chars": [
+      {
+        "char": "大",
+        "start_ms": 50.0,
+        "end_ms": 270.0
+      },
+      {
+        "char": "家",
+        "start_ms": 270.0,
+        "end_ms": 510.0
+      },
+      {
+        "char": "好",
+        "start_ms": 530.0,
+        "end_ms": 770.0
+      },
+      {
+        "char": "呃",
+        "start_ms": 1130.0,
+        "end_ms": 1370.0
+      },
+      {
+        "char": "今",
+        "start_ms": 1670.0,
+        "end_ms": 1890.0
+      },
+      {
+        "char": "天",
+        "start_ms": 1890.0,
+        "end_ms": 2130.0
+      },
+      {
+        "char": "想",
+        "start_ms": 2210.0,
+        "end_ms": 2450.0
+      },
+      {
+        "char": "跟",
+        "start_ms": 2450.0,
+        "end_ms": 2690.0
+      },
+      {
+        "char": "大",
+        "start_ms": 2690.0,
+        "end_ms": 2910.0
+      },
+      {
+        "char": "家",
+        "start_ms": 2910.0,
+        "end_ms": 3130.0
+      },
+      {
+        "char": "聊",
+        "start_ms": 3130.0,
+        "end_ms": 3370.0
+      },
+      {
+        "char": "聊",
+        "start_ms": 3390.0,
+        "end_ms": 3630.0
+      },
+      {
+        "char": "口",
+        "start_ms": 3630.0,
+        "end_ms": 3870.0
+      },
+      {
+        "char": "播",
+        "start_ms": 3910.0,
+        "end_ms": 4130.0
+      },
+      {
+        "char": "剪",
+        "start_ms": 4130.0,
+        "end_ms": 4370.0
+      },
+      {
+        "char": "辑",
+        "start_ms": 4410.0,
+        "end_ms": 4650.0
+      },
+      {
+        "char": "那",
+        "start_ms": 4830.0,
+        "end_ms": 5070.0
+      },
+      {
+        "char": "个",
+        "start_ms": 5070.0,
+        "end_ms": 5310.0
+      },
+      {
+        "char": "我",
+        "start_ms": 5490.0,
+        "end_ms": 5650.0
+      },
+      {
+        "char": "们",
+        "start_ms": 5650.0,
+        "end_ms": 5890.0
+      },
+      {
+        "char": "先",
+        "start_ms": 5890.0,
+        "end_ms": 6130.0
+      },
+      {
+        "char": "把",
+        "start_ms": 6130.0,
+        "end_ms": 6330.0
+      },
+      {
+        "char": "停",
+        "start_ms": 6330.0,
+        "end_ms": 6550.0
+      },
+      {
+        "char": "顿",
+        "start_ms": 6550.0,
+        "end_ms": 6790.0
+      },
+      {
+        "char": "找",
+        "start_ms": 6790.0,
+        "end_ms": 7010.0
+      },
+      {
+        "char": "出",
+        "start_ms": 7010.0,
+        "end_ms": 7250.0
+      },
+      {
+        "char": "来",
+        "start_ms": 7270.0,
+        "end_ms": 7510.0
+      },
+      {
+        "char": "再",
+        "start_ms": 7870.0,
+        "end_ms": 8109.0
+      },
+      {
+        "char": "看",
+        "start_ms": 8150.0,
+        "end_ms": 8390.0
+      },
+      {
+        "char": "语",
+        "start_ms": 8410.0,
+        "end_ms": 8650.0
+      },
+      {
+        "char": "气",
+        "start_ms": 8650.0,
+        "end_ms": 8890.0
+      },
+      {
+        "char": "对",
+        "start_ms": 9190.0,
+        "end_ms": 9410.0
+      },
+      {
+        "char": "吧",
+        "start_ms": 9410.0,
+        "end_ms": 9650.0
+      },
+      {
+        "char": "最",
+        "start_ms": 9830.0,
+        "end_ms": 10070.0
+      },
+      {
+        "char": "后",
+        "start_ms": 10070.0,
+        "end_ms": 10270.0
+      },
+      {
+        "char": "呢",
+        "start_ms": 10270.0,
+        "end_ms": 10510.0
+      },
+      {
+        "char": "呃",
+        "start_ms": 10750.0,
+        "end_ms": 10990.0
+      },
+      {
+        "char": "再",
+        "start_ms": 11330.0,
+        "end_ms": 11570.0
+      },
+      {
+        "char": "处",
+        "start_ms": 11570.0,
+        "end_ms": 11770.0
+      },
+      {
+        "char": "理",
+        "start_ms": 11770.0,
+        "end_ms": 11990.0
+      },
+      {
+        "char": "画",
+        "start_ms": 11990.0,
+        "end_ms": 12230.0
+      },
+      {
+        "char": "面",
+        "start_ms": 12250.0,
+        "end_ms": 12490.0
+      },
+      {
+        "char": "别",
+        "start_ms": 12710.0,
+        "end_ms": 12950.0
+      },
+      {
+        "char": "着",
+        "start_ms": 12950.0,
+        "end_ms": 13190.0
+      },
+      {
+        "char": "急",
+        "start_ms": 13250.0,
+        "end_ms": 13490.0
+      },
+      {
+        "char": "慢",
+        "start_ms": 13730.0,
+        "end_ms": 13970.0
+      },
+      {
+        "char": "慢",
+        "start_ms": 13970.0,
+        "end_ms": 14210.0
+      },
+      {
+        "char": "来",
+        "start_ms": 14210.0,
+        "end_ms": 14450.0
+      },
+      {
+        "char": "效",
+        "start_ms": 14850.0,
+        "end_ms": 15090.0
+      },
+      {
+        "char": "果",
+        "start_ms": 15110.0,
+        "end_ms": 15350.0
+      },
+      {
+        "char": "反",
+        "start_ms": 15350.0,
+        "end_ms": 15570.0
+      },
+      {
+        "char": "而",
+        "start_ms": 15570.0,
+        "end_ms": 15810.0
+      },
+      {
+        "char": "更",
+        "start_ms": 15810.0,
+        "end_ms": 16050.0
+      },
+      {
+        "char": "好",
+        "start_ms": 16070.0,
+        "end_ms": 18065.0
+      }
+    ]
+  },
+  "repeats": 5
+}
