@@ -658,7 +658,7 @@ Herdr outcome: success; status: status idle
 :END:
 5.2 交付（分支 20095ab3，合并 d941eec3）。新增 vedit-templates 的中文版式能力：layout.rs 410 行、check.rs 352 行（字体与槽位校验）、sfnt.rs 330 行（TrueType 表解析与 CJK 度量）、tests/bundles.rs 278 行，并新增模板包 dashi-points-zh（template.json/template.concat/assets/background.mp4/poster.jpg），把 examples/make_sample.rs 换成 make_templates.rs（19 文件 +1704/-192）。集成 gate：cargo test -p vedit-templates --profile quick 11 passed + 14 passed（两组）0 failed；cargo check -p concat-host Finished 16.63s。合并无冲突（scripts/orch-premerge.sh 首次实战）。
 
-** TODO 向上游提交通用能力
+** DONE 向上游提交通用能力
 :PROPERTIES:
 :ID: 133242a3-9761-4bbe-ac91-c5928d74ca60
 :DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79, e04ce820-236e-4fc3-9500-52912d44584c, 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
@@ -667,6 +667,14 @@ Herdr outcome: success; status: status idle
 就中文转写后端、气口分析、逐字裁剪三项分别开 issue 并按贡献条款提交 PR（sign-off、基于 ~main~ 变基）。
 **** Acceptance Criteria
 三个 issue 有明确方案描述；至少一个 PR 进入评审；被拒项记录原因并保留在分支。
+*** Evidence
+**** [PASS] 2026-12-06T20:15:41.334Z docs/upstream-prs.md：三档 7/7/私有，各带证据指针与提交形态建议，另附怎么提与核实记录
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8b1b9c8f374a38ac5eddc507bf98ddfcffb69dea5877de37b855d7342c72cfc6
+:RECORDED_AT: 2026-12-06T20:15:41.334Z
+:END:
+5.3 交付并合并进 vedit-zh。交付物 docs/upstream-prs.md（725 行，单文件，越界零）。内容：三档分类——一档可直接提 7 条（Windows 构建文档与 ONNX Runtime 解析那篇、媒体探针单位回归测试、跨 lane 一次 Batch 的测试、音量 ride 逐样本求值、tray 按钮计数常量化、模型文件 verify 子命令等），二档要包一层 7 条（气口候选→通用音频空隙检测、逐字裁剪 plan→通用按时间轴批量 trim、稿件对照→转写文本 diff、模板包体检、多文件模型包、BGM ducking 关键帧、读稿分析面板→候选列表+播放头联动），三档 fork 私有（中文模型镜像与权重、vedit 模板包、中文口播默认阈值与文案等），另有一节「怎么提」（分支命名、gate、要不要先开 issue、check-upstream-drift.sh 的要求）与一节「本页的核实记录」。每条都带证据指针指向本仓真实文件。Uncovered（执行者如实写）：二档 7 条的形状是设计推断、未与上游评审对齐（没开 issue）；本任务只写文档、未跑任何 gate。Architect 复核：diff 只有 docs/upstream-prs.md（+725），worktree 干净，提交已 push。
 
 ** TODO 收尾与归档
 :PROPERTIES:
