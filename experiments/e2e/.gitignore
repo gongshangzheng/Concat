@@ -1,0 +1,14 @@
+# Everything a run produces lands in -Out, which defaults to a folder under
+# %TEMP% and is never inside this directory. These rules are here for the run
+# that was pointed at experiments\e2e with -Out, so a stray artefact cannot be
+# committed by accident.
+out/
+*.mp4
+*.wav
+*.json
+*.log
+
+# Nothing under a megabyte of the above is a deliverable either: the material is
+# the repository's own (experiments/model-ab/fixtures/sample.wav), the wrapped
+# mp4 and the export are made on the spot, and the transcripts are written by a
+# run. The report quotes their sizes and hashes instead of carrying the files.
