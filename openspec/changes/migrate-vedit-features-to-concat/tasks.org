@@ -369,7 +369,7 @@ Herdr outcome: success; status: status idle
 :END:
 3.5 交付并已合并进 vedit-zh（合并提交 4b11969d）。结论：气口/静音/呼吸候选以同步只读 API 交付，分析器在 vedit-speech，API 侧是纯函数（transcript + 可选包络进，候选 + 生效 Limits + 输入身份出），MCP 工具列表里可见。 | 范围：17 个文件 +2826/-88。:FILES: 内：vedit-speech/**（新增 candidates.rs 619 行、tests/candidates.rs 16 用例、examples/zh-transcribe 的 JSON 输出、lib.rs/transcript.rs/Cargo.toml/README）、concat-api/src/contract.rs、scripts/windows-zh-smoke.ps1、docs/windows-zh-smoke.md。越界（已记账，均属必要）：concat-api/src/{lib.rs,message.rs,speech_candidates_tests.rs} 与 concat-api/Cargo.toml（只改 contract.rs 无法加出一个方法：Request 在 message.rs、分发在 lib.rs）、src/Cargo.toml 与 Cargo.lock 各一行 workspace 依赖；另加 Planner 自己的一提交 425b06b7：concat-mcp/src/tools.rs 加一行工具目录 + 一个 sample（schema 由类型自动生成，但工具清单是手写表，不加则 MCP 里看不到该工具）。 | 设计裁断（Planner）：方法为同步只读、不做 job——候选是在请求已给的 transcript/包络上做毫秒级算术；因此「取消」的口径改为证明无可取消的半成品（无写盘、无 job、重跑一致）。包络由调用侧提供：decoding 与 RMS 计算不进 concat-api（其 Cargo.toml 不在 :FILES:），脚本用 ffmpeg astats 现场量。 | Windows 实测（Planner 独立复跑）：cargo test -p vedit-speech = 20/16/3(+1 ignored)/9 passed 0 failed；cargo test -p concat-api --features schema = 51 passed；cargo test -p concat-mcp = 11/3 passed；cargo check -p concat -p concat-cli = Finished 2m 55s exit 0。冒烟脚本（-Media experiments/model-ab/fixtures/sample.wav -TranscriptFile ...）：[STEP] open PASS（第二个进程被拒）、[STEP] silence PASS candidates=11 (pause=5 silence=6)，首条 silence 770-1130 ms 建议 830-1070，每条候选都不跨句且在素材内、[STEP] export PASS file=268293 B duration=10.000s、[RESULT] stated=PASS skipped=1 exit 2；未给 transcript 时 silence 如实 SKIP。MCP 探针：tools/list 里 speech_candidates PRESENT（exit 0，147695 字节响应）。 | 占位名已清零：windows-zh-smoke.ps1 与 docs/windows-zh-smoke.md 里 vedit.silenceCandidates 已换成 speech.candidates；第 1 步改成真判据（第二个进程必须被拒并点名持有者），不再是弱判据。未验证：无带真实呼吸的素材可标定绝对 dB 带（A/B 素材空洞 -66..-86 dBFS，故默认不出 Breath，属正确结果）；docs/windows-build.md 里两处旧说法不在 :FILES: 未改；--profile app、clippy、整树 --workspace 未跑。偏差声明：本次 worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
-** TODO 分析面板接入窗口
+** DONE 分析面板接入窗口
 :PROPERTIES:
 :ID: 830f2940-ab2e-4280-b5df-2bf66935271a
 :DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
@@ -378,6 +378,14 @@ Herdr outcome: success; status: status idle
 在 ~src/crates/concat/src/panes/~ 新增口播分析面板：选择素材、显示阶段进度、取消与失败重试，界面文案走本地化文件。
 **** Acceptance Criteria
 面板可对素材跑完整分析与失败重试；取消后无残留产物；界面无硬编码文案。
+*** Evidence
+**** [PASS] 2026-12-06T20:00:05.536Z 分析面板可用：三段真实进度、取消无残留（工程目录逐字节一致）、Fail::Missing 可重试；合并后 check Finished 4m00s；点击定位与中文界面未验
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 21f401e044a8e9c04b775f20a4b36fac344ebe10ef7173039223a87173b32e1f
+:RECORDED_AT: 2026-12-06T20:00:05.536Z
+:END:
+3.6 交付并合并进 vedit-zh（合并提交 3e21fcee，分支 orch/migrate-vedit-features-to-concat/3.6 = b34ab0ef + e4f3e1b4）。结论：窗口里有了口播分析面板——选素材、三段真实进度（解码/转写/找气口）、结果列表、可取消且取消后无残留、Fail::Missing 原文显示并可重试；界面文案走 27 个 locale 文件。 | 范围：42 文件 +2021/-26。:FILES: 内：panes/analysis.rs、ui/{app,editor,workspace/seat,workspace/timeline-pane,timeline/tray}.slint、27 个 locales；:FILES: 之外的四个注册点（纯追加：lib.rs +26/0、studio.rs +6/0、studio/keyframes.rs +7/0、studio/project_files.rs +5/0，已按 Architect 裁定写进 :FILES:，commit 3142aaa1）与三处依赖：src/Cargo.toml +3（vedit-audio）、concat/Cargo.toml +5（vedit-speech features=[graphs] + vedit-audio）、src/Cargo.lock +2。 | Architect 复核（自己跑）：合并后 cargo metadata = 0、cargo check --profile quick -p concat = Finished 4m 00s、exit 0；src/Cargo.toml 的文本冲突按并集解决（vedit-editorial 与 vedit-audio 两条都留），Cargo.lock 由 cargo 对账。 | Planner 独立复跑的真机证据（日志行，均来自 %LOCALAPPDATA%\app.concat.editor\logs）：the panel is up（19:24:12）；sample.wav 20.00 s -> found 11 candidate(s) 63 chars 2 sentences；sample-long.wav 160 s -> found 89；取消：stopped by hand ... nothing is kept，且工程目录前后逐字节一致；失败：19:11:48.438 点名 sensevoice-small 与 6 个缺文件 -> Try again 19:11:50.701 -> found 89。门禁：check/build Finished、test 278+5 passed、fmt、locales 0 missing / 0 stale。截图在 D:\concat-deps\planner-36\shots\。 | 两处已知未验，照实记：点候选行跳播放头未验成（时间码 25:12 -> 25:07，一次点击被另一个窗口挡住）；中文界面无实拍（只静态核对）、tray 最小宽度与 More 菜单未实拍。另一条性能事实：一次分析后进程常驻约 19 线程 / 1.1 GB（重复分析不增长，有 exp3 对照），压下去要动 Studio/host，超出本任务范围。偏差声明：worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
 ** DONE Windows 可移植性验证
 :PROPERTIES:
@@ -401,14 +409,20 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 ** TODO 媒体时长口径：导入时长与真实时长不一致
 :PROPERTIES:
 :ID: f8ed08b3-03b5-42c5-adf3-04d9b9aecb81
-:FILES: src/crates/concat-media/**,src/crates/concat-host/src/**
+:FILES: src/crates/concat-media/**,src/crates/concat-host/src/**,src/crates/vedit-editorial/src/snapshot.rs
 :END:
 
-4.1 验收时发现（2026-12-06，Windows）：`media.import` 把每个媒体的时长记成真实值的 0.7056。实测：`experiments/model-ab/fixtures/sample.wav`（ffprobe 20.000 s）导入后是 14.112 s；用同一段音频封的 20.000 s mp4 也是 14.112 s；一段无关的 7.000 s 正弦 wav 是 4.939 s。于是 `captions.place` 按 `facts().speed` = 20 / 14.112 = 1.4173 压缩所有 cue 时间（传 0.050 落在 0.035），而渲染器按真实长度出片：模型与渲染器本来就不一致，任何「字幕对齐语音」的验收都在同一套压缩时钟里自比而看不出来。
+** 结论：前提不成立（"0.7056 时长"是把 tick 当纳秒读的幻影）；交付单位回归测试并修正错写的事实
 
-要做的：定位 `concat-media` 的探针（容器/流时长、time_base、sample rate 回退路径）与 `concat-host` 记录长度的位置，修成真实时长；补一条跨越 wav/mp4/mov 的时长回归测试；然后重跑 4.1 与 3.5 里依赖「字幕/候选时间覆盖语音」的那几条验收。
+2026-12-06 从 4.1 的验收里冒出来的"导入时长是真实值的 0.7056"经 3.8 复查后**不成立**：`0.7056 = 705 600 000 / 10^9`，是把 concat-doc 的 tick 当成纳秒读造成的。实测三组数字（真 ffprobe）：sample.wav / 20 s mp4 / 20 s mov 的 ffprobe 与 `media.probe` 都是 20.000000 s，文档里记的 `media.length = 14 112 000 000` tick，按 `TICKS_PER_SECOND = 705 600 000` 读就是 20.000000 s；7 s 正弦 wav 同様。渲染侧 `concat-export/src/flatten.rs` 用同一个 `TICKS_PER_SECOND`——全树没有第二套时钟，模型与渲染器从来是同一把尺。所以 4.1 里那些 0.035 / 6.936 / 12.747 是把 tick 除以 10^9 得到的（正确读法 0.050 / 9.830 / 18.065 s），`captions.place` 没有压缩任何东西。
+
+因此本任务从"修时长"改为两件事：(1) 交付一条钉死单位的回归测试，跨 wav / mp4 / mov，防止下一次再把 tick 当纳秒读；(2) 修正 4.2 在 `vedit-editorial/src/snapshot.rs` 模块文档里写死的假事实（"records a file's duration as 0.7056 of what it is … plays at about 1.4173×"）。`Pace::is_own()` 的 fail-closed 设计保留，因为非 1.0 倍速确实应该拒绝——只是理由不是"时长记错了"。
+
+交付：`concat-host/src/media_duration_tests.rs` 新增（256 行、3 个用例）、`concat-host/src/lib.rs` 加 2 行模块注册；生产代码零改动。反向自检：把期望改成纳秒口径 20_000_000_000 会让测试红在 `left: 14112000000 / right: 20000000000`，改回复绿。
+
+依然未验（留 Uncovered）：4.1 与 3.5 那两条时间覆盖的**完整 e2e 重跑**（本任务只证明了它们在同一把尺上成立），以及 `concat-host --lib` 里一条既有的 `logs::tests` 竞态失败（A/B 对照证明与本变更无关）。
 **** Acceptance Criteria
-`probe` 对 wav 与 mp4 报出的时长与 ffprobe 相差 ≤1 帧；`media.import` 记下的时长与 `probe` 一致；新增回归测试覆盖 wav、mp4、mov 三种容器；4.1 的「剩余字幕仍覆盖对应语音」与 3.5 的候选时间覆盖复验通过。
+跨 wav / mp4 / mov 的单位回归测试存在且通过；`media.probe` 与 ffprobe 相差 ≤1 帧；`media.length` 与 `TICKS_PER_SECOND` 的换算在测试里钉死；`vedit-editorial` 的 81 条测试在修正文档后仍全绿。
 
 * DOING M3 编辑语义
 :PROPERTIES:
