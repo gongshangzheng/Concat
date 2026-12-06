@@ -44,6 +44,9 @@ vedit-speech = { path = "crates/vedit-speech", default-features = false }
 # together. Pure arithmetic over `concat-doc`'s commands and `vedit-speech`'s
 # transcript, so it opens nothing either.
 vedit-editorial = { path = "crates/vedit-editorial" }
+# The voice envelope the read-aloud analysis measures a breath with; the
+# window's analysis panel is its consumer.
+vedit-audio = { path = "crates/vedit-audio" }
 
 # float_roundtrip: every number a save writes is read back as the same
 # number. Without it the parser is faster and a last digit off for about

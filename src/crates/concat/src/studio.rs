@@ -865,6 +865,8 @@ pub struct Models {
     pub caption_cards: Rc<VecModel<crate::ui::CaptionStyleCard>>,
     /// The caption list's rows.
     pub caption_rows: Rc<VecModel<crate::ui::CaptionRowData>>,
+    /// The analysis panel's candidate rows, published as it finds them.
+    pub analysis_rows: Rc<VecModel<crate::ui::AnalysisRowData>>,
 }
 
 impl Models {
@@ -944,6 +946,7 @@ impl Models {
             font_matches: Rc::new(VecModel::default()),
             caption_cards: Rc::new(VecModel::default()),
             caption_rows: Rc::new(VecModel::default()),
+            analysis_rows: Rc::new(VecModel::default()),
         }
     }
 }
@@ -1297,6 +1300,8 @@ pub struct Studio {
     pub meters: crate::meters::MeterFeed,
     /// The voiceover take, while one runs.
     pub voiceover: crate::panes::voiceover::VoiceoverPane,
+    /// The read-aloud analysis panel: its clip, its run and its candidates.
+    pub analysis: crate::panes::analysis::AnalysisPane,
     /// Every speaker the voice engine offers, in its own order.
     /// The looks the Text page offers; see `presets`.
     pub text_presets: Vec<TextPreset>,
@@ -3051,6 +3056,7 @@ impl Studio {
             source: None,
             meters: crate::meters::MeterFeed::default(),
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
+            analysis: crate::panes::analysis::AnalysisPane::default(),
             text_presets,
             installed_fonts: presets::installed_fonts(&host.dirs),
             system_fonts: Vec::new(),

@@ -463,6 +463,11 @@ export global Editor {
     /// The tray's record button: opens the voiceover panel, closes it, or
     /// stops the take it is running.
     callback record-voiceover();
+    /// The tray's analysis button: opens the read-aloud analysis panel, or
+    /// puts it away. A run under way goes on when the panel is put away.
+    callback analysis();
+    /// The analysis panel is up, so its button in the tray reads as on.
+    in-out property <bool> analysis-open;
     /// A voiceover take is under way: counting in, recording or paused.
     in-out property <bool> recording;
     /// Which of the tray's panels are up, so their buttons read as on.

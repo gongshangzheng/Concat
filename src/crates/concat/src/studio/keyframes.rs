@@ -2100,6 +2100,13 @@ impl Studio {
         self.publish_source(app);
         sync(&models.voiceover_devices, self.voiceover.device_rows());
         app.set_voiceover(self.voiceover.data(self));
+        // The analysis panel: its form and its list of candidates, the list
+        // emptied whenever a run begins or is stopped, so what is shown is
+        // always the run the panel is on.
+        sync(&models.analysis_rows, self.analysis.rows());
+        app.global::<crate::ui::Analysis>()
+            .set_data(self.analysis.data(self));
+        editor.set_analysis_open(self.analysis.is_open());
         editor.set_recording(self.voiceover.recording());
         editor.set_captions_open(self.captions.open || self.captions.shown);
         editor.set_speech_open(self.speech.open);

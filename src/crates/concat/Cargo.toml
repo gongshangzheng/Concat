@@ -116,6 +116,11 @@ concat-vision.workspace = true
 # The title painter's font list: the families on the machine and the ones
 # in a file, for the Text inspector's picker and its import button.
 concat-text.workspace = true
+# The read-aloud analysis panel's chain: the two models that hear and align
+# Chinese speech, and the envelope a breath is measured with. `graphs` is
+# what opens the two ONNX graphs in-process, which is what the panel does.
+vedit-speech = { workspace = true, features = ["graphs"] }
+vedit-audio.workspace = true
 
 # Remembered preferences, as a small JSON file in the config directory.
 serde = { version = "1", features = ["derive"] }
