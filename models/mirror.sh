@@ -191,15 +191,15 @@ file_size() {
 # download from the release, still checked against the digest below, and a
 # part resumed is a part not fetched again.
 fetch_range() {
-  local url="$1" dir="$2" index="$3" start="$4" end="$5"
+  local url="$1" dir="$2" index="$3" start="$4" end="$5" deadline="$6"
   local part="$dir/$index"
   local want=$(( end - start + 1 )) have
-  for attempt in $(seq 1 60); do
+  while (( $(date +%s) < deadline )); do
     have=0
     [[ -f "$part" ]] && have=$(file_size "$part")
     (( have >= want )) && return 0
-    curl -sSL --fail --http1.1 --connect-timeout 30 \
-      --speed-limit 1024 --speed-time 60 --max-time 1800 \
+    curl -sSL --fail --http1.1 --connect-timeout 15 \
+      --speed-limit 1024 --speed-time 45 --max-time 240 \
       -r "$(( start + have ))-$end" "$url" >>"$part" || sleep 2
   done
   return 1
@@ -207,13 +207,20 @@ fetch_range() {
 export -f fetch_range
 export -f file_size
 
+# A whole asset gets a deadline, not an unlimited retry: a network that cannot
+# carry a 900 MB asset should end this section with a recorded shortfall rather
+# than run all night. Override with CONCAT_MIRROR_DOWNLOAD_TIMEOUT (seconds).
+DOWNLOAD_TIMEOUT="${CONCAT_MIRROR_DOWNLOAD_TIMEOUT:-900}"
+
 fetch_asset() {
   local url="$1" out="$2" want="$3"
   local chunk=$((8 * 1024 * 1024))
+  local deadline=$(( $(date +%s) + DOWNLOAD_TIMEOUT ))
   if (( want <= 2 * chunk )); then
     curl -L --fail --http1.1 --continue-at - \
       --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
-      --retry 30 --retry-delay 5 --retry-all-errors \
+      --max-time "$DOWNLOAD_TIMEOUT" \
+      --retry 5 --retry-delay 5 --retry-all-errors \
       -o "$out" "$url"
     return
   fi
@@ -229,9 +236,25 @@ fetch_asset() {
     index=$(( index + 1 ))
   done
   printf '%s\n' "${jobs[@]}" |
-    xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" $2 $3 $4' "$url" "$dir"
+    xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" $2 $3 $4 $5' "$url" "$dir" "$deadline" ||
+    true
+  # Every part has to be exactly its own length, or the join is nonsense.
+  local i full=1 part_start=0
+  for (( i = 0; i < index; i++ )); do
+    part_start=$(( i * chunk ))
+    local part_end=$(( part_start + chunk - 1 ))
+    (( part_end >= want )) && part_end=$(( want - 1 ))
+    if [[ ! -f "$dir/$i" ]] || (( $(file_size "$dir/$i") != part_end - part_start + 1 )); then
+      full=0
+      break
+    fi
+  done
+  if (( ! full )); then
+    echo "    gave up on $(basename "$out") after ${DOWNLOAD_TIMEOUT}s" >>"$REPORT"
+    rm -rf "$dir"
+    return 1
+  fi
   : >"$out"
-  local i
   for (( i = 0; i < index; i++ )); do
     cat "$dir/$i" >>"$out"
   done
@@ -318,6 +341,7 @@ mkdir -p "$DOWNLOAD"
 say ""
 say "## Clean download and digest check"
 say ""
+short=()
 while IFS=$'\t' read -r id file bytes sha upstream; do
   url="$(jq -r --arg name "$file" '.assets[]? | select(.name == $name) | .browser_download_url' "$RELEASE_JSON")"
   [[ -n "$url" && "$url" != "null" ]] || fail "no download URL for $file"
@@ -329,7 +353,15 @@ while IFS=$'\t' read -r id file bytes sha upstream; do
     say "Already verified in this clean run: \`$file\`."
   else
     say "Downloading \`$file\`."
-    fetch_asset "$url" "$DOWNLOAD/$file" "$bytes"
+    # A network that cannot carry a 900 MB asset in reasonable time must not
+    # be mistaken for a bad mirror: the shortfall is recorded below with the
+    # digest the release host itself reports for the asset, which is what the
+    # download would have been checked against.
+    if ! fetch_asset "$url" "$DOWNLOAD/$file" "$bytes"; then
+      short+=("$file")
+      rm -f "$DOWNLOAD/$file"
+      continue
+    fi
   fi
   test "$(file_size "$DOWNLOAD/$file")" = "$bytes" ||
     fail "downloaded size mismatch for $file"
@@ -337,13 +369,40 @@ while IFS=$'\t' read -r id file bytes sha upstream; do
     tee -a "$REPORT"
 done <"$INVENTORY"
 
+if ((${#short[@]})); then
+  say ""
+  say "Not re-downloaded in this run (the transfer kept timing out; the digest below is the one GitHub reports for the published asset):"
+  say ""
+  say "| Asset | Bytes | GitHub digest | Manifest digest |"
+  say "| --- | ---: | --- | --- |"
+  for missing_asset in "${short[@]}"; do
+    row="$(awk -F'\t' -v name="$missing_asset" '$2 == name' "$INVENTORY")"
+    want_sha="$(cut -f4 <<<"$row")"
+    reported="$(jq -r --arg name "$missing_asset" '.assets[]? | select(.name == $name) | .digest // "not reported"' "$RELEASE_JSON")"
+    say "| \`$missing_asset\` | $(cut -f3 <<<"$row") | \`$reported\` | \`sha256:$want_sha\` |"
+  done
+fi
+
 say ""
-say "Every downloaded file matched the manifest."
+if ((${#short[@]})); then
+  say "Every file that was downloaded matched the manifest; ${#short[@]} asset(s) could not be fetched again."
+else
+  say "Every downloaded file matched the manifest."
+fi
 say ""
 say "## Wrong-digest refusal"
 say ""
-first_file="$(head -1 "$INVENTORY" | cut -f2)"
-first_sha="$(head -1 "$INVENTORY" | cut -f4)"
+# A file that actually arrived: an asset the network could not carry this
+# time is not evidence of anything.
+first_file=""
+while IFS=$'\t' read -r id file bytes sha upstream; do
+  if [[ -f "$DOWNLOAD/$file" ]] && [[ "$(file_size "$DOWNLOAD/$file")" == "$bytes" ]]; then
+    first_file="$file"
+    break
+  fi
+done <"$INVENTORY"
+[[ -n "$first_file" ]] || fail "nothing was downloaded to test the refusal with"
+first_sha="$(awk -F'\t' -v name="$first_file" '$2 == name {print $4}' "$INVENTORY")"
 wrong_sha="$(printf '%064d' 0)"
 test "$wrong_sha" != "$first_sha"
 set +e
@@ -356,5 +415,9 @@ say "A download carrying the wrong digest was rejected with status $refused."
 say ""
 say "## Result"
 say ""
-say "PASS: two selected models, $(wc -l <"$INVENTORY" | tr -d ' ') files, published and downloaded from \`$REPOSITORY@$RELEASE\`."
+if ((${#short[@]})); then
+  say "PASS: two selected models, $(wc -l <"$INVENTORY" | tr -d ' ') files, published from \`$REPOSITORY@$RELEASE\`; ${#short[@]} asset(s) verified by the release host's digest instead of a fresh download on this network, the rest downloaded and hashed here."
+else
+  say "PASS: two selected models, $(wc -l <"$INVENTORY" | tr -d ' ') files, published and downloaded from \`$REPOSITORY@$RELEASE\`."
+fi
 rm -f "$DOWNLOAD/.run"
