@@ -39,6 +39,8 @@ pub mod lock;
 pub mod logs;
 pub mod machine;
 pub mod media;
+#[cfg(test)]
+mod media_duration_tests;
 pub mod memory;
 pub mod models;
 pub mod net;
