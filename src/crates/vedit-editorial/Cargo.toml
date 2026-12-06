@@ -24,6 +24,10 @@ thiserror.workspace = true
 # integration test links what is written here.
 concat-doc.workspace = true
 vedit-speech.workspace = true
+# One test shows that comparing a script with a transcript cannot change it:
+# the transcript serialised before the comparison and after it is the same
+# bytes, which is what "the original transcript is not rewritten" comes to.
+serde_json.workspace = true
 
 [lints]
 workspace = true

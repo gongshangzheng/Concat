@@ -155,6 +155,38 @@ pub struct CaptionChange {
 /// Why a cut was not planned. Nothing is made when one of these is returned.
 #[derive(Debug, thiserror::Error)]
 pub enum Fail {
+    /// The anchor clip does not play at its own pace.
+    ///
+    /// A cut takes the transcript's milliseconds as ticks on the timeline, which
+    /// is only true of a clip playing at its own speed: at any other pace the
+    /// same millisecond is a different tick, and one that moved under the cut.
+    #[error(
+        "clip {item} does not play at its own pace: {pace}. A cut takes the transcript's \
+         milliseconds as ticks on the timeline, which is only true of a clip playing at 1×. Put \
+         the clip back to its own speed (setClipSpeed), or cut a clip that plays at its own pace"
+    )]
+    NotAPlainPace {
+        /// The clip that does not.
+        item: ItemId,
+        /// How fast it plays.
+        pace: Pace,
+    },
+    /// The two texts a read-through compares are too long to align in one pass.
+    #[error(
+        "comparing a script of {script} said characters with a transcript of {heard} needs a \
+         table of {cells} cells, and this comparison builds at most {max}. Compare the script one \
+         take at a time, or raise the limit"
+    )]
+    TooLongToCompare {
+        /// The script's said characters.
+        script: usize,
+        /// The transcript's.
+        heard: usize,
+        /// The table it would need.
+        cells: usize,
+        /// The table the comparison allows.
+        max: usize,
+    },
     /// The sequence's lanes are linked, and a cut says where each lane goes
     /// itself.
     #[error(
@@ -237,6 +269,45 @@ pub enum Fail {
         /// Where the cut meets the clip's edge.
         at: Tick,
     },
+}
+
+/// How fast a clip plays, as a cut sees it.
+///
+/// The one pace a cut can plan on is the clip's own: what a transcript says was
+/// said at 900 ms is at tick 900 only if the clip plays its source one tick per
+/// tick of the timeline.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pace {
+    /// One speed throughout, in source ticks per content tick.
+    Constant(f64),
+    /// A speed curve: the pace changes over the clip, so no one number is it.
+    Curve,
+    /// A map this build cannot read, so its pace is not known either.
+    Unreadable,
+}
+
+impl Pace {
+    /// Whether a clip playing at it is playing at its own pace, which is the only
+    /// pace a cut can plan on.
+    pub fn is_own(&self) -> bool {
+        matches!(self, Pace::Constant(speed) if *speed == 1.0)
+    }
+}
+
+impl std::fmt::Display for Pace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // Rounded to the thousandth, so a pace that came from a measured
+            // duration reads as the number a person knows it by rather than as a
+            // fraction's decimal expansion.
+            Pace::Constant(speed) => {
+                let rounded = (*speed * 1000.0).round() / 1000.0;
+                write!(f, "{rounded}×")
+            }
+            Pace::Curve => write!(f, "a speed curve, not one speed"),
+            Pace::Unreadable => write!(f, "a speed map this build cannot read"),
+        }
+    }
 }
 
 /// Plans the cut: the batch that makes it, and the summary that says what it

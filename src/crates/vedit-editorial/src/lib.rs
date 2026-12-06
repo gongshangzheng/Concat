@@ -73,6 +73,32 @@
 //! minted yet, and the order above - split, remove, then a trim whose ripple
 //! carries the tail - is exactly that care taken.
 //!
+//! # The read-through
+//!
+//! Beside the cut sits the other half of reviewing a read-aloud: the script the
+//! person read from, held against what the transcript says was heard.
+//! [`script::compare`] names what the voice skipped ([`Kind::Missing`]), what it
+//! said that the script did not ([`Kind::Extra`]), the halves said twice
+//! ([`Kind::Restarted`]), and the phrases the script repeats on purpose
+//! ([`Kind::RepeatedInScript`]) - a parallel clause and not a stutter, so it is
+//! reported as exactly that and never as something the voice added.
+//!
+//! It moves nothing and writes nothing. A finding is a place in the script (or in
+//! the transcript, for what was said), an optional time, and the matched stretches
+//! either side of it ([`Anchor`]); where the finding is about words nobody said,
+//! `time` is `None` and the crate refuses to invent one, because a cut built on it
+//! would land in the wrong place. The item's counts and its one-line-each reading
+//! are in [`script::Summary`], which is not re-exported here: this crate's
+//! [`Summary`] is the cut's.
+//!
+//! # The pace a snapshot refuses
+//!
+//! A cut turns the transcript's milliseconds into timeline ticks by adding them to
+//! the anchor clip's start, which is only right while the anchor plays its source
+//! at its own speed. [`Snapshot::of`] therefore reads the anchor's time map and
+//! refuses anything that is not a plain 1× ([`Fail::NotAPlainPace`]) instead of
+//! planning a cut on ticks that moved under it.
+//!
 //! # The linkage
 //!
 //! A sequence with its linkage on moves every other lane when the main lane is
@@ -109,6 +135,11 @@ mod plan;
 mod snapshot;
 
 pub use ask::Selection;
-pub use plan::{CaptionChange, Cut, Fail, LaneCut, Plan, Request, Summary, plan};
+pub use plan::{CaptionChange, Cut, Fail, LaneCut, Pace, Plan, Request, Summary, plan};
+pub use script::{Anchor, Item, Kind, Limits, Report, compare};
 pub use snapshot::{Clip, Lane, Role, Snapshot};
 pub use vedit_speech::candidates::Span;
+
+// Public rather than re-exported at the root: this module's `Summary` shares a
+// name with the cut's, and `vedit_speech::Span` already has the root's.
+pub mod script;

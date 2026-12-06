@@ -10,6 +10,9 @@ command is for. Nothing here reads a file, opens a model or touches a draft: the
 caller makes the batch with `commands::run`, which is where the transaction and
 the single step of undo come from.
 
+The same transcript, held against the script a person read from, gives a
+comparison report instead (`script::compare`, below).
+
 ```rust
 let plan = vedit_editorial::plan(&vedit_editorial::Request {
     snapshot: &snapshot,          // the timeline as it stands
@@ -46,6 +49,61 @@ which is why the trim that closes the lane up comes last.
 
 The API serves it as `editorial.cut`, a read-only method: it hands back the batch
 and the caller applies it with `edit.apply`.
+
+## The read-through
+
+Beside the cut sits the other half of reviewing a read-aloud: the script the
+person read from, held against what the transcript says was heard.
+
+```rust
+use vedit_editorial::{Kind, Limits, compare};
+
+let report = compare(&script, &transcript, Limits::default())?;
+for item in report.findings() {
+    // Kind::Missing · Extra · Restarted · RepeatedInScript
+    println!("{} {:?} {:?}", item.kind.word(), item.script, item.time);
+}
+for line in &report.summary.lines {
+    println!("{line}");
+}
+```
+
+- **Four kinds of finding, and the ordinary match.** Words of the script the
+  voice skipped (`Missing`), words the voice said without the script (`Extra`), a
+  half said twice (`Restarted`, every attempt kept, nothing decided between them),
+  and a phrase the script repeats on purpose (`RepeatedInScript`) — a parallel
+  clause, and never reported as something the voice added.
+- **Two things it never does.** It does not rewrite the transcript (`compare`
+  takes `&Transcript` and makes no call on the file system), and it does not
+  invent a time: a `Missing` item has `time: None` and instead carries
+  `near_before`/`near_after`, the matched stretches either side of it with the
+  script span, the transcript span and the time each was heard at.
+- **The alignment is the longest common subsequence** of the two said character
+  streams, after a normalisation that drops whitespace and unifies full-width
+  against half-width and does nothing else — no traditional/simplified, no
+  homophone, no repaired character, since that is the word list's job and a guess
+  made here could not be undone. Punctuation is counted in the spans and not
+  aligned: the transcriber's commas are not the writer's.
+- **The thresholds are arguments, not magic**: how far the two may fall out of
+  step and still be the same words read slightly off, what counts as a restart, a
+  deliberate repetition, the silence that separates two attempts at the same half,
+  and the largest table the alignment will build (a bigger pair is refused by
+  name).
+
+`src/script/` is the module — `normal.rs` for what is compared in, `align.rs` for
+the subsequence, `mod.rs` for the judgments — and `tests/script.rs` runs it on the
+material in `experiments/model-ab`: the reference text as the script and the
+transcript `results.json` records for the same twenty seconds, with one edit each
+for the four kinds.
+
+## The pace a snapshot refuses
+
+A cut turns the transcript's milliseconds into timeline ticks by adding them to
+the anchor clip's start, which is only right while that clip plays its source at
+its own speed. `Snapshot::of` reads the clip's time map and refuses anything that
+is not a plain 1× — a constant speed other than 1, a speed curve, a map this
+build cannot read — with `Fail::NotAPlainPace`, naming the clip and the pace. It
+does not degrade to a rough cut and does not guess at the mapping.
 
 ## Tests
 

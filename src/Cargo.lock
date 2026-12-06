@@ -7074,6 +7074,7 @@ name = "vedit-editorial"
 version = "0.2.13"
 dependencies = [
  "concat-doc",
+ "serde_json",
  "thiserror 2.0.20",
  "vedit-speech",
 ]
