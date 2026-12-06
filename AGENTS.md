@@ -69,6 +69,11 @@ things that come up every time:
    `git -c rerere.enabled=false merge …`, or leave rerere off in this checkout.
 
 `scripts/orch-premerge.sh <branch> <change>` does those three steps in order.
+`openspec` has no command for `DOING` → `TODO`: `task reopen` only reopens a
+DONE task, and `task start` refuses a task already started. Edit the state
+keyword in `tasks.org` by hand and re-run `openspec validate`; orch only
+dispatches leaves that are startable, so a stale DOING silently hides a task.
+
 When a merge still has to be finished by hand, run the gates yourself, then
 `openspec task start` / `task evidence` / `task done` for that task.
 
