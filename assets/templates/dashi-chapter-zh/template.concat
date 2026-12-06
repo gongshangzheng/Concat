@@ -1,0 +1,26 @@
+{"concat-project":1,
+"mint":{"0":13},
+"view":{"showing":"tl1","tabs":["tl1"]},
+"fonts":[{"family":"Noto Sans CJK SC","path":"assets/NotoSansCJKsc-Concat.otf"}],
+"media":{
+  "m6":{"path":"assets/background.mp4","name":"章节底图","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080}},
+  "m7":{"name":"主讲人画面","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080},"has_sound":true,"placeholder":true}
+},
+"sequences":{
+  "tl1":{"name":"章节 · 标题","frame":{"width":1920,"height":1080,"rate":{"num":30,"den":1}}}
+},
+"lanes":{
+  "t2":{"sequence":"tl1","order":"i"},
+  "t3":{"sequence":"tl1","order":"r"},
+  "t4":{"sequence":"tl1","order":"v"},
+  "t5":{"sequence":"tl1","order":"x"},
+  "t12":{"sequence":"tl1","order":"y"}
+},
+"items":{
+  "c8":{"lane":"t2","start":0,"len":5644800000,"content":{"media":{"media":"m6"}},"name":"章节底图"},
+  "c9":{"lane":"t3","start":0,"len":5644800000,"content":{"media":{"media":"m7"}},"name":"主讲人画面"},
+  "c10":{"lane":"t4","start":352800000,"len":4798080000,"content":{"title":{"content":"第一章","font_family":"Noto Sans CJK SC","font_size":0.1,"font_weight":800,"color":"#f4f7ff","plate":"#050a1482","plate_padding_x":0.03,"plate_radius":0.02}},"name":"第一章","picture":{"offset_y":-0.14}},
+  "c11":{"lane":"t5","start":635040000,"len":4515840000,"content":{"title":{"content":"中文字体与版式","font_family":"Noto Sans CJK SC","font_size":0.05,"color":"#d0dcee"}},"name":"中文字体与版式","picture":{"offset_y":0.02}},
+  "c13":{"lane":"t12","start":1128960000,"len":3951360000,"content":{"title":{"content":"模板包自带字体，缺字体即报错","font_family":"Noto Sans CJK SC","font_size":0.03,"font_weight":400,"color":"#aabad0"}},"name":"模板包自带字体，缺字体即报错","picture":{"offset_y":0.14}}
+}
+}
