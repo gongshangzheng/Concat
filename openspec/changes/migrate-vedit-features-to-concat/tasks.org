@@ -550,7 +550,7 @@ API 可新增/读取/修改/标记完成三类批注（时间点、问题、可�
 :END:
 4.5 交付并合并进 vedit-zh（分支 orch/migrate-vedit-features-to-concat/4.5 = d4ce7a4a，基线 e2f979b5，4 文件 +2357/-0，越界零：只有 experiments/e2e/{.gitignore,README.md,report-2026-12-07.md,run.ps1}）。结论：中文口播「素材→转写→候选→裁剪→导出 10 s」五步在真机上一次跑通，exit 0、skipped=0。Architect 独立复跑（不用 Planner 的数）：[RESULT] stated=PASS skipped=0 t=118.983，exit 0，五步全 PASS——material 短素材 20.000 s sha256 8525e2b9… 自校验通过、长素材 160.000 s；transcribe 字级 worst 20.0 ms（线 100 ms）、54/54 在 50 ms 内、63 字 2 句 9 标点；candidates 11 条（pause=5 silence=6）、precision 1.00 recall 1.00、同请求两次逐字段相同，长素材 89 条；cut 11 条候选→11 刀、20.000→18.180 s（removed 1.820 s）、22 条命令一个 batch、一次 undo 精确回 20.000 s、redo 重回 18.180 s；export 1,252,985 B、sha256 8313648598…、10.000 s ±1 帧、640x360 h264 yuv420p、300 帧。导出文件三次运行逐字节相同。反向用例：不给 FFmpeg bin 时 preflight 报 0xC0000135 并给修复命令，exit 1。Planner 与执行者的 steps.json 在所有实质数字上逐项相同，仅耗时差异。范围裁定：4.5 原 DEPENDS_ON 含 4.4（审片反馈 sidecar），但脚本与验收实际不碰 sidecar，稿件对照/词表校对目前只有库函数没有 API 面，故依赖已去掉 3ad64844，这三项如实未覆盖。Uncovered：长素材无参考对齐（100 ms 只在 20 s 素材上量）；无真实呼吸素材可标定 dB 带（两段 0 条 breath）；本工程无字幕轨故「字幕随裁剪重计时」未跑到；linkage 打开时的拒绝未验；只验 30 fps/640x360；export.progress 只记末帧。偏差声明：worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
-* DOING M4 收尾与上游
+* DONE M4 收尾与上游
 :PROPERTIES:
 :ID: 95766c54-e422-4a4e-b726-62355af9f63c
 :END:
@@ -694,7 +694,7 @@ Herdr outcome: success; status: status idle
 :END:
 5.3 交付并合并进 vedit-zh。交付物 docs/upstream-prs.md（725 行，单文件，越界零）。内容：三档分类——一档可直接提 7 条（Windows 构建文档与 ONNX Runtime 解析那篇、媒体探针单位回归测试、跨 lane 一次 Batch 的测试、音量 ride 逐样本求值、tray 按钮计数常量化、模型文件 verify 子命令等），二档要包一层 7 条（气口候选→通用音频空隙检测、逐字裁剪 plan→通用按时间轴批量 trim、稿件对照→转写文本 diff、模板包体检、多文件模型包、BGM ducking 关键帧、读稿分析面板→候选列表+播放头联动），三档 fork 私有（中文模型镜像与权重、vedit 模板包、中文口播默认阈值与文案等），另有一节「怎么提」（分支命名、gate、要不要先开 issue、check-upstream-drift.sh 的要求）与一节「本页的核实记录」。每条都带证据指针指向本仓真实文件。Uncovered（执行者如实写）：二档 7 条的形状是设计推断、未与上游评审对齐（没开 issue）；本任务只写文档、未跑任何 gate。Architect 复核：diff 只有 docs/upstream-prs.md（+725），worktree 干净，提交已 push。
 
-** TODO 收尾与归档
+** DONE 收尾与归档
 :PROPERTIES:
 :ID: 88d0110a-2f95-4db0-bb96-aaa533c6c0f9
 :DEPENDS_ON: f524296a-94b0-4ea9-a37c-dbeb00c27705, 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
@@ -703,3 +703,11 @@ Herdr outcome: success; status: status idle
 整理证据、更新 vedit 侧指针、跑 ~openspec validate~ 与 ~openspec archive~，把未完成项写回未决清单。
 **** Acceptance Criteria
 变更归档成功；evidence 覆盖每个里程碑的实测记录；未完成项在归档说明中列明。
+*** Evidence
+**** [PASS] 2026-12-06T21:19:34.045Z 收尾归档说明 archive.md：里程碑逐条带合并提交、关键数字、九条已知限制、复现入口、流程与 openspec 教训
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4be00f36502453706f741f63279443e74c56b0e4c8642aebd8d6678d79f32d03
+:RECORDED_AT: 2026-12-06T21:19:34.045Z
+:END:
+5.4 交付：openspec/changes/migrate-vedit-features-to-concat/archive.md（收尾与归档说明），由 Architect 亲自写，因为它只涉及本变更自身状态、不碰代码。内容六节：(1) 按里程碑逐条列交付与合并提交（M0/2.3/3.1/3.2/3.3/3.4= a79a0053/3.5= 4b11969d/3.6= 3e21fcee/3.7/3.8= 059c293d/4.1= 85c7fba2/4.2= cde46bd3/4.3= f1b184d6/4.4= 06b9b0cc/4.5= 07dc59f8/5.1/5.3= 935e6f72）；(2) 关键数字一览（转写 worst 60/20 ms、候选 11/89 条 precision/recall 1.00、裁剪 20.000→18.180 一 Batch 一次 undo、导出 1 252 985 B 三次逐字节相同、词表 0.35 假阳性不预选、端到端 118.983 s）；(3) 已知限制与未完成九条（面板点击定位与常驻内存、呼吸无可标定素材、字幕覆盖类验收未重跑、compare/vocab 无 API 面、长素材无参考对齐、审片反馈的 Missing.now 与绝对路径与并发写、CI 未触发、整树 workspace/clippy 未跑、上游二档未对齐）；(4) 复现入口表（windows-build.md、zh-transcribe --verify、windows-zh-smoke.ps1、experiments/e2e/run.ps1、media_duration_tests、vedit-editorial 133 条）；(5) 三层流程与两条 openspec 机制教训（partial 阻塞依赖、`** ` 正文被当子标题）；(6) 现场（分支与提交、外部记录位置）。写完 validate 通过。任务状态：26 条中 23 DONE（全部 verified）、2 CANCELLED、1 本条关闭。
