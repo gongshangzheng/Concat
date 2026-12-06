@@ -311,7 +311,7 @@ Herdr outcome: success; status: status idle
 :RECORDED_AT: 2026-12-06T13:27:17.225Z
 :END:
 3.3 交付（分支 f39eae6b + acb404e6，合并 cf64ab44）。权重：SenseVoice 采用 sherpa-onnx 的现成 ONNX 导出（huggingface csukuangfj/sherpa-onnx-sense-voice…@2365baea，937,617,178 B，sha 977016bd…），Fa-zh 由本仓 torch.onnx.export 导出（157,819,387 B，sha 78b0a8c7…，models/export-fa-zh-onnx.py 可重放）→ 均已进 models-v1。外部核对：用 GitHub 自带 asset digest 比对清单 12 个资产，12/12 ALL MATCH（不依赖本机下载）。数值等价（同一段 20s 中文，sha 8525e2b9…f90db9）：逐字文本 54 字完全一致；SenseVoice logits 337 帧最大绝对差 1.37e-4、argmax 不一致 0；字级时间戳 54 字最坏偏差 0.0 ms（阈值 50 ms）；对齐器 us_alphas 1.41e-6 / us_peaks 8.52e-6、fire 位置一致。集成时守卫测试真的红了（'sensevoice-small-model.pt is not in models/manifest.toml'），因为 vedit-speech/src/bundle.rs 与 concat-host/src/models.rs 的模型表仍是 .pt——两处都不在 3.3 的 :FILES: 内；已按 ONNX bytes/digest 修正两张表与两处硬编码 .pt 的断言（提交 91a08401）。修正后 cargo test -p vedit-speech 14 passed（5+9），cargo check -p concat-host Finished 0.76s。Uncovered（3.3 自述）：两张 1 GB 图的本机干净下载被网络卡住，故本机下载校验未完成——已由外部 digest 比对替代。
-** DOING 中文转写后端接入 concat-speech
+** TODO 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
 :DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c, a55fab4c-6178-4644-90be-df16f1b20c07
