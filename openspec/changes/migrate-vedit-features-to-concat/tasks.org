@@ -105,6 +105,8 @@ Recorded at: 2026-12-06T01:39:53.806Z
 ** TODO 模板包打样与首次启动播种
 :PROPERTIES:
 :ID: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
+:FILES: src/crates/vedit-templates/**,assets/templates/**
+:RESOURCES: cargo-manifest
 :END:
 先以一套讲解模板打样：~template.json~、~template.concat~、~assets/~（含中文字体与许可）、~poster.jpg~，并实现首次启动从随包目录播种到配置目录 ~templates/~。
 **** Acceptance Criteria
@@ -126,13 +128,21 @@ Recorded at: 2026-12-06T01:39:53.806Z
 :END:
 vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f9b）：新增 --concat-project <工程目录>，直接读 project.concat 的 items（start/len 单位为 1/705600000 秒，出处 crates/concat-doc/src/time.rs:59）按泳道 order=i/v 计算相邻 clip 的接缝作为切点，存在工程切点时停用场景检测；报告 JSON 增加 source{kind,concatProject,cutsSource} 与 concatCuts，Markdown 增加来源行。实测：headless 经 concat-cli api 建工程、导入两段 4s 素材、addClipsInSequence、导出 out.mp4（8.000s, 1920x1080 h264+aac）；对 out.mp4 运行体检得到 cut @ 4s 一条转场条带，cutsSource=concat-project、cutsDetected=0，首帧非黑屏、R128=-21.7 LUFS、真峰 -16.8 dBTP、无长静音、0 告警。
 
-** TODO 封面与切片输入契约改造
+** DONE 封面与切片输入契约改造
 :PROPERTIES:
 :ID: 60a8c065-76ba-4fb1-8737-d5ad30bc99f8
 :END:
 把 ~multi-ratio-cover~ 与 ~long-video-clipper~ 的输入从 OpenFilm 工程改为 Concat 成片与工程元数据。
 **** Acceptance Criteria
 两技能各自对 Concat 产物跑通一次，输出比例与尺寸正确；切片结果能被 Concat 导入为片段序列。
+*** Evidence
+**** [PASS] 2026-12-06T01:42:41.031Z multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-covers.mjs 成功，产出...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 16e780f64109c1e922ead6ef313a34b4dd146249410d55f5c8882812f8c085a3
+:RECORDED_AT: 2026-12-06T01:42:41.031Z
+:END:
+multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-covers.mjs 成功，产出 cover-16x9 1920x1080、cover-3x4 1200x1600、cover-4x3 1600x1200，manifest 写入 covers-manifest.json（需先 pnpm install 与 playwright chromium-headless-shell，已就位）。long-video-clipper：新增 scripts/concat-import.mjs（提交 c453c81），经 concat-cli api 的 JSON-RPC 导入媒体并 addClipsInSequence、project.save。实测：两段 4s 素材建工程 qa-import，project.concat 中 items 为 a(0,4s)、b(4s,4s)，导出 qa-import.mp4 时长 8.000s；追加同一段后再跑，items 变三条（0/4/8s）共 12s，说明同名工程是追加而非覆盖。SKILL.md 已补第 4b 节用法。
 
 * TODO M2 中文语音
 :PROPERTIES:
@@ -143,6 +153,7 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO 中文模型 A/B 实验
 :PROPERTIES:
 :ID: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
+:FILES: experiments/model-ab/**
 :END:
 在同一段二十秒中文口播上比较 SenseVoice-small 与 Paraformer 加 FSMN-VAD 加 CT-Punc：口语词保留、标点质量、字级时间戳偏差、模型体积与耗时。
 **** Acceptance Criteria
@@ -151,6 +162,8 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO 模型镜像与清单条目
 :PROPERTIES:
 :ID: 13dfaf70-fb9e-4429-a379-d4d84ef0824c
+:DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74
+:FILES: models/**,docs/model-mirror.md
 :END:
 把选定模型镜像到 fork 的 release 标签，写入 ~models/manifest.toml~ 与引擎侧表（含 sha256），并把镜像基址改到我们自己的标签。
 **** Acceptance Criteria
@@ -159,6 +172,9 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
+:DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c
+:FILES: src/crates/vedit-speech/**,src/crates/concat-speech/src/lib.rs
+:RESOURCES: cargo-manifest
 :END:
 新增 ~src/crates/vedit-speech~ 并在 ~concat-speech~ 单行注册；实现 SenseVoice 推理、词级时间戳解码与标点，复用内置 silero 做切分。
 **** Acceptance Criteria
@@ -167,6 +183,9 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO 气口与静音分析命令
 :PROPERTIES:
 :ID: e04ce820-236e-4fc3-9500-52912d44584c
+:DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79
+:FILES: src/crates/vedit-speech/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/src/contract.rs
+:RESOURCES: api-contract
 :END:
 新增文档与 API 命令产出气口、静音、呼吸候选（源时间起止与建议入出点），并确认 MCP 工具 schema 由类型自动生成。
 **** Acceptance Criteria
@@ -175,6 +194,8 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO 分析面板接入窗口
 :PROPERTIES:
 :ID: 830f2940-ab2e-4280-b5df-2bf66935271a
+:DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
+:FILES: src/crates/concat/src/panes/**
 :END:
 在 ~src/crates/concat/src/panes/~ 新增口播分析面板：选择素材、显示阶段进度、取消与失败重试，界面文案走本地化文件。
 **** Acceptance Criteria
@@ -183,6 +204,8 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 ** TODO Windows 可移植性验证
 :PROPERTIES:
 :ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
+:DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79, e04ce820-236e-4fc3-9500-52912d44584c, 830f2940-ab2e-4280-b5df-2bf66935271a
+:FILES: .github/workflows/build-app.yml
 :END:
 在 fork 的 CI 跑通 macOS 与 Windows 构建目标，并在真机做一次冒烟：打开工程、中文转写、气口应用、导出。
 **** Acceptance Criteria
@@ -197,6 +220,9 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 逐字审片裁剪命令
 :PROPERTIES:
 :ID: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
+:FILES: src/crates/vedit-editorial/**,src/crates/concat-doc/src/commands/mod.rs,src/crates/concat-api/src/contract.rs
+:RESOURCES: api-contract
 :END:
 新增 ~src/crates/vedit-editorial~ 与对应文档命令：由词级锚点生成批量裁剪，同步画面、人声轨与字幕，一次撤销。
 **** Acceptance Criteria
@@ -205,6 +231,9 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 稿件对照
 :PROPERTIES:
 :ID: b5d8b287-8e88-4f7f-9e4c-cebdbbb92283
+:DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:FILES: src/crates/vedit-editorial/**
+:RESOURCES: api-contract
 :END:
 实现录前稿与逐字稿的对照，标出漏说、多说、半句重来与稿中有意重复，不改写原始转写、不编造时码。
 **** Acceptance Criteria
@@ -213,6 +242,9 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 词表校对
 :PROPERTIES:
 :ID: d644c1d5-e177-4bc1-b0c6-c39e3cb03462
+:DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:FILES: src/crates/vedit-editorial/**
+:RESOURCES: api-contract
 :END:
 实现工程级词表与批量应用，只改字幕显示文字；重新同步出现锚点歧义时标注冲突。
 **** Acceptance Criteria
@@ -221,6 +253,9 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 审片反馈 sidecar
 :PROPERTIES:
 :ID: 3ad64844-d537-470e-b98e-605073746f91
+:DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:FILES: src/crates/vedit-editorial/**,src/crates/concat-api/src/contract.rs
+:RESOURCES: api-contract
 :END:
 在工程目录旁新增反馈 sidecar（时间点、问题、可选截图、完成状态），面板与 MCP 双向读写，路径一律经 ~AppDirs~。
 **** Acceptance Criteria
@@ -229,6 +264,8 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 端到端口播验收
 :PROPERTIES:
 :ID: f524296a-94b0-4ea9-a37c-dbeb00c27705
+:DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58, b5d8b287-8e88-4f7f-9e4c-cebdbbb92283, d644c1d5-e177-4bc1-b0c6-c39e3cb03462, 3ad64844-d537-470e-b98e-605073746f91
+:FILES: experiments/e2e/**
 :END:
 用同一段中文口播跑完整链路：转写、气口、逐字裁剪、稿件对照、词表校对、审片反馈、导出，并与 vedit 侧结果对齐比较。
 **** Acceptance Criteria
@@ -243,6 +280,8 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO ducking 可行性验证
 :PROPERTIES:
 :ID: 3fc8636c-d08a-45d1-9f4e-fd2016da52a5
+:FILES: src/crates/vedit-audio/**
+:RESOURCES: cargo-manifest
 :END:
 用 ~vedit-audio~ 计算人声包络并生成 BGM 音量关键帧，与外部预渲染方案比较听感与工作量。
 **** Acceptance Criteria
@@ -251,6 +290,8 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 中文字体与版式进模板
 :PROPERTIES:
 :ID: 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
+:DEPENDS_ON: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
+:FILES: assets/templates/**,src/crates/vedit-templates/**
 :END:
 把其余讲解模板改为模板包形态，字体随包分发并在包内声明许可。
 **** Acceptance Criteria
@@ -259,6 +300,8 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 向上游提交通用能力
 :PROPERTIES:
 :ID: 133242a3-9761-4bbe-ac91-c5928d74ca60
+:DEPENDS_ON: af2278d8-17eb-4656-8e00-90ee953dea79, e04ce820-236e-4fc3-9500-52912d44584c, 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
+:FILES: docs/upstream-prs.md
 :END:
 就中文转写后端、气口分析、逐字裁剪三项分别开 issue 并按贡献条款提交 PR（sign-off、基于 ~main~ 变基）。
 **** Acceptance Criteria
@@ -267,6 +310,8 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 ** TODO 收尾与归档
 :PROPERTIES:
 :ID: 88d0110a-2f95-4db0-bb96-aaa533c6c0f9
+:DEPENDS_ON: f524296a-94b0-4ea9-a37c-dbeb00c27705, 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
+:FILES: openspec/changes/migrate-vedit-features-to-concat/**
 :END:
 整理证据、更新 vedit 侧指针、跑 ~openspec validate~ 与 ~openspec archive~，把未完成项写回未决清单。
 **** Acceptance Criteria
