@@ -1,0 +1,28 @@
+{"concat-project":1,
+"mint":{"0":15},
+"view":{"showing":"tl1","tabs":["tl1"]},
+"fonts":[{"family":"Noto Sans CJK SC","path":"assets/NotoSansCJKsc-Concat.otf"}],
+"media":{
+  "m6":{"path":"assets/background.mp4","name":"要点底图","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080}},
+  "m7":{"name":"主讲人画面","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080},"has_sound":true,"placeholder":true}
+},
+"sequences":{
+  "tl1":{"name":"要点 · 清单","frame":{"width":1920,"height":1080,"rate":{"num":30,"den":1}}}
+},
+"lanes":{
+  "t2":{"sequence":"tl1","order":"i"},
+  "t3":{"sequence":"tl1","order":"r"},
+  "t4":{"sequence":"tl1","order":"v"},
+  "t5":{"sequence":"tl1","order":"x"},
+  "t12":{"sequence":"tl1","order":"y"},
+  "t14":{"sequence":"tl1","order":"z"}
+},
+"items":{
+  "c8":{"lane":"t2","start":0,"len":5644800000,"content":{"media":{"media":"m6"}},"name":"要点底图"},
+  "c9":{"lane":"t3","start":0,"len":5644800000,"content":{"media":{"media":"m7"}},"name":"主讲人画面"},
+  "c10":{"lane":"t4","start":282240000,"len":5080320000,"content":{"title":{"content":"三个要点，一次讲清","font_family":"Noto Sans CJK SC","font_size":0.062,"plate":"#050a1496","plate_padding_x":0.026,"plate_padding_y":0.016,"plate_radius":0.022}},"name":"三个要点，一次讲清","picture":{"offset_y":-0.3}},
+  "c11":{"lane":"t5","start":846720000,"len":4515840000,"content":{"title":{"content":"先说结论","font_family":"Noto Sans CJK SC","font_size":0.048,"color":"#f4f7ff","align":"left","max_width":0.62}},"name":"先说结论","picture":{"offset_x":-0.26,"offset_y":-0.04}},
+  "c13":{"lane":"t12","start":1975680000,"len":3386880000,"content":{"title":{"content":"再讲依据","font_family":"Noto Sans CJK SC","font_size":0.048,"color":"#f4f7ff","align":"left","max_width":0.62}},"name":"再讲依据","picture":{"offset_x":-0.26,"offset_y":0.08}},
+  "c15":{"lane":"t14","start":3104640000,"len":2257920000,"content":{"title":{"content":"最后给例子","font_family":"Noto Sans CJK SC","font_size":0.048,"color":"#f4f7ff","align":"left","max_width":0.62}},"name":"最后给例子","picture":{"offset_x":-0.26,"offset_y":0.2}}
+}
+}

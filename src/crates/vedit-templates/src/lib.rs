@@ -13,8 +13,17 @@
 //! Seeding writes each template to a staging folder and renames it into
 //! place. A failure halfway leaves no half-template in the gallery; the next
 //! launch tries again.
+//!
+//! What a bundle must hold before it seeds is in [`check`]: its own face, a
+//! licence for that face, and titles whose characters the face draws. The
+//! typography shipped in each bundle is declared in [`layout`], and the
+//! checked-in documents are held to that declaration by this crate's tests.
 
 use std::path::{Path, PathBuf};
+
+pub mod check;
+pub mod layout;
+mod sfnt;
 
 /// One file of a bundled template.
 pub struct BundledFile {
@@ -62,6 +71,12 @@ pub fn seed(config: &Path) -> Result<SeedReport, String> {
         .map_err(|error| format!("could not create {}: {error}", library.display()))?;
 
     for template in names() {
+        // A bundle that would seed into something unusable is refused here,
+        // naming the template, rather than opening a person's project on a
+        // face their machine does not have.
+        let files = bundle_files(template);
+        check::check(&files)
+            .map_err(|error| format!("the bundled template {template:?} cannot ship: {error}"))?;
         let destination = library.join(template);
         if destination.exists() {
             report.kept.push(template.to_owned());
@@ -81,6 +96,18 @@ pub fn seed(config: &Path) -> Result<SeedReport, String> {
     std::fs::write(&marker, b"v1\n")
         .map_err(|error| format!("could not write {}: {error}", marker.display()))?;
     Ok(report)
+}
+
+/// One template's files, for the check above.
+fn bundle_files(template: &str) -> Vec<check::BundleFile<'_>> {
+    BUNDLED
+        .iter()
+        .filter(|file| file.template == template)
+        .map(|file| check::BundleFile {
+            path: file.path,
+            bytes: file.bytes,
+        })
+        .collect()
 }
 
 /// The template folders in the order `build.rs` sorted them.
