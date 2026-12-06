@@ -90,6 +90,7 @@ mod wayland_drop {
 use dock::{Dock, SEAT_MIN_GRAB, SEAT_MIN_H, SEAT_MIN_W};
 use host::{Host, Shell};
 use panes::Msg;
+use panes::analysis::AnalysisMsg;
 use panes::captions::CaptionsMsg;
 use panes::export::ExportMsg;
 use panes::media_bin::MediaMsg;
@@ -683,6 +684,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         styles.set_cards(ModelRc::from(models.caption_cards.clone()));
         app.global::<crate::ui::CaptionList>()
             .set_rows(ModelRc::from(models.caption_rows.clone()));
+        app.global::<crate::ui::Analysis>()
+            .set_rows(ModelRc::from(models.analysis_rows.clone()));
     }
 
     // Settings > About's block, gathered once: nothing in it changes while
@@ -2549,6 +2552,29 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_record_voiceover(on_window!(|state| {
         state.handle(Msg::Voiceover(VoiceoverMsg::Toggle));
+    }));
+    editor.on_analysis(on_window!(|state| {
+        state.handle(Msg::Analysis(AnalysisMsg::Toggle));
+    }));
+    // The analysis panel's own answers. Its data and its rows are published
+    // by `Studio::publish`; these are the five things it can be told.
+    let analysis = app.global::<Analysis>();
+    analysis.on_closed(on_window!(|state| {
+        state.handle(Msg::Analysis(AnalysisMsg::Close));
+    }));
+    analysis.on_source_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Analysis(AnalysisMsg::Source(index)));
+    }));
+    analysis.on_run(on_window!(|state| {
+        state.handle(Msg::Analysis(AnalysisMsg::Run));
+    }));
+    analysis.on_cancel(on_window!(|state| {
+        state.handle(Msg::Analysis(AnalysisMsg::Cancel));
+    }));
+    analysis.on_row_clicked(on_window!(|state, index: i32| {
+        if let Ok(index) = usize::try_from(index) {
+            state.handle(Msg::Analysis(AnalysisMsg::Row(index)));
+        }
     }));
     app.on_voiceover_closed(on_window!(|state| {
         state.handle(Msg::Voiceover(VoiceoverMsg::Close));

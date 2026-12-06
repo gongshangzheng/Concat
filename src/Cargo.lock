@@ -1181,6 +1181,8 @@ dependencies = [
  "slint",
  "slint-build",
  "toml",
+ "vedit-audio",
+ "vedit-speech",
  "wayland-backend",
  "wayland-client",
  "wgpu",

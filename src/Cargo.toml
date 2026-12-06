@@ -39,6 +39,9 @@ vedit-templates = { path = "crates/vedit-templates" }
 # ONNX runtime. Building the crate itself - `cargo test -p vedit-speech`, every
 # example - still uses its own defaults, which include them.
 vedit-speech = { path = "crates/vedit-speech", default-features = false }
+# The voice envelope the read-aloud analysis measures a breath with; the
+# window's analysis panel is its consumer.
+vedit-audio = { path = "crates/vedit-audio" }
 
 # float_roundtrip: every number a save writes is read back as the same
 # number. Without it the parser is faster and a last digit off for about

@@ -14,6 +14,7 @@
 //! The panes move here one at a time from the window's controller; the
 //! export sheet is the first, and the shape the rest follow.
 
+pub mod analysis;
 pub mod captions;
 pub mod export;
 pub mod media_bin;
@@ -56,6 +57,8 @@ pub enum Msg {
     Voiceover(voiceover::VoiceoverMsg),
     /// To the library's Audio page.
     Sounds(sounds::SoundsMsg),
+    /// To the read-aloud analysis panel.
+    Analysis(analysis::AnalysisMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -87,6 +90,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))
+        | Msg::Analysis(analysis::AnalysisMsg::Step(..))
         | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. }) => {
             return None;
         }
@@ -132,6 +136,12 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
                     Activity::once(Error, format!("voice: failed: {error}; no sound was made"))
                 }
             });
+        }
+        // The analysis panel keeps its own trail - a run started, what it
+        // found, why it failed, that it was stopped - and says it there, so
+        // the folded activity line is only the start.
+        Msg::Analysis(analysis::AnalysisMsg::Run) => {
+            return Some(Activity::once(Info, "analysis: started".to_owned()));
         }
         Msg::Media(MediaMsg::Import(paths)) => {
             let names: Vec<String> = paths

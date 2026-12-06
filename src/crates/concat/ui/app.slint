@@ -55,6 +55,7 @@ import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
+import { Analysis, AnalysisData, AnalysisPanel, AnalysisRowData } from "dialogs/analysis.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { Editor } from "editor.slint";
 import { PaneKind, Panes } from "workspace/pane-switcher.slint";
@@ -187,6 +188,9 @@ export {
     SpeechSheetData,
     Speech,
     VoiceoverData,
+    Analysis,
+    AnalysisData,
+    AnalysisRowData,
     SoundCardData,
     Sounds,
     VoiceCardData,
@@ -666,6 +670,12 @@ export component App inherits Window {
                     if (!root.sheets-fill || !root.captions.running) { root.captions-closed(); }
                     return accept;
                 }
+                // The analysis panel, under those cards and closing like
+                // the voiceover panel does: its run goes on.
+                if (Analysis.data.open) {
+                    Analysis.closed();
+                    return accept;
+                }
                 // A look being shown over the picture, and nothing above it.
                 if (Editor.library-audition != "") {
                     Editor.library-audition-filter(Editor.library-audition);
@@ -810,6 +820,27 @@ export component App inherits Window {
         gain-changed(db) => { root.voiceover-gain-changed(db); }
         prompt-edited(text) => { root.voiceover-prompt-edited(text); }
         prompt-speed-changed(index) => { root.voiceover-prompt-speed-changed(index); }
+    }
+
+    // The read-aloud analysis panel: a card over the editor like the
+    // voiceover panel's, under the sheets and under the captions and
+    // speech cards, so a candidate clicked moves the playhead with the
+    // timeline still in sight. Escape closes it after them.
+    if !root.on-start: AnalysisPanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        inset-top: root.safe-area-insets.top;
+        inset-right: root.safe-area-insets.right;
+        data: Analysis.data;
+        rows: Analysis.rows;
+
+        closed => { Analysis.closed(); }
+        source-changed(index) => { Analysis.source-changed(index); }
+        run => { Analysis.run(); }
+        cancel => { Analysis.cancel(); }
+        row-clicked(index) => { Analysis.row-clicked(index); }
     }
 
     // Captions and Text to speech: cards floating over the editor on a
