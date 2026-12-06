@@ -384,7 +384,7 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 :END:
 补齐 ducking 与中文版式，整理证据，并把通用能力推回上游。
 
-** DOING ducking 可行性验证
+** DONE ducking 可行性验证
 :PROPERTIES:
 :ID: 3fc8636c-d08a-45d1-9f4e-fd2016da52a5
 :FILES: src/crates/vedit-audio/**
@@ -454,6 +454,13 @@ Herdr outcome: needs-human; status: status blocked
 
   └ src/crates/vedit-audio/src/envelope.rs (+185 -0)
       1
+**** [PASS] 2026-12-06T07:42:03.071Z 5.1 交付（分支 2 提交 96dd1b8b + evidence 提交，合并 77148040）。原型成立：31.6s 素材、20ms 窗/10ms ...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 41bb3484eee98204d1ddef9b03a68667cf05438abcc57e58322ea75df7880212
+:RECORDED_AT: 2026-12-06T07:42:03.071Z
+:END:
+5.1 交付（分支 2 提交 96dd1b8b + evidence 提交，合并 77148040）。原型成立：31.6s 素材、20ms 窗/10ms 跳、3159 帧包络，检出 15 段语音共 19.11s，生成 44 个音量关键帧（45 条编辑合成 1 个 batch，12KB RPC），应用/撤销/重做 44→0→44 且 one_step，分析耗时约 80–96ms。与外部 sidechain 不等价：语音段中位 A −15.01 dB vs B −14.09 dB；17 个停顿峰值 A 中位 −7.10（min −14.98 / max 0.01）vs B 0.00（min −2.42）；RMS 差 4.29 dB、最坏 22.67 dB；perceptually_close=false。release 确已执行：≥1.16s 停顿回到 0 dB，0.17–0.26s 短停顿因 hold 250ms+release 450ms 保持 −15 dB，属设计取舍而非缺陷。另发现导出把 80ms attack 塌成 20.48s 处 11.73 dB 台阶（volume=…:eval=frame 按音频帧求值，asetnsamples=n=64 可恢复斜坡），属上游 concat-media 问题。结论按 design D5 退化：M4 的 ducking 交付改用外部预渲染 BGM，关键帧原型保留但不作默认路径。集成 gate：cargo test -p vedit-audio 17 passed、cargo check -p concat-host Finished 13.82s。Cargo.lock 冲突取主线后由 cargo metadata 和解。
 
 ** TODO 中文字体与版式进模板
 :PROPERTIES:
