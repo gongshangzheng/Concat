@@ -143,3 +143,6 @@ pub use vedit_speech::candidates::Span;
 // Public rather than re-exported at the root: this module's `Summary` shares a
 // name with the cut's, and `vedit_speech::Span` already has the root's.
 pub mod script;
+// Public and not re-exported: `suggest` and `apply` are the word list's own
+// words, and `Fail` here would collide with the cut's at the root.
+pub mod vocab;

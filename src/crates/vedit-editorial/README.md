@@ -96,6 +96,56 @@ material in `experiments/model-ab`: the reference text as the script and the
 transcript `results.json` records for the same twenty seconds, with one edit each
 for the four kinds.
 
+## The word list
+
+The third thing beside the cut and the read-through: the terms this project
+spells its own way, held against what the transcriber wrote. A transcript is a
+machine's reading of a voice and it is wrong in the same places every time — a
+homophone for the word that was meant, a name heard as the word it sounds like —
+and the project, unlike the transcriber, knows how it spells its own names.
+
+```rust
+use vedit_editorial::vocab::{Vocabulary, apply, preselected, suggest};
+
+let vocabulary = Vocabulary::parse("再=在\n转场=转厂\nAI=ai,Ai | case")?;
+let found = suggest(&vocabulary, &transcript, Some(&snapshot))?;   // no command in it
+for index in preselected(&found) {                                // what a person is shown
+    println!("{} -> {} at {:?}", found[index].was, found[index].now, found[index].time);
+}
+let plan = apply(&snapshot, &transcript, &vocabulary, &found, &[0, 2])?;  // what they picked
+let batch = plan.batch();                                         // one Batch: one undo
+```
+
+- **`suggest` is a preview and nothing else.** It produces no `Command`, opens
+  no document and writes nothing. A suggestion carries where the words are in the
+  transcript, when they were said, `was` and `now`, which cue says them, a
+  confidence between zero and one, and one line of why.
+- **The confidence is a reading of the difference, not a score.** The same glyphs
+  written wide and narrow is 0.95, the same letters in another case 0.90, two
+  characters or more 0.85, a replacement that changes the number of characters
+  0.60, and a single character 0.35 — one syllable has a dozen homophones, and a
+  word list cannot tell `在` from `再` in `在处理画面` on its own. `preselected`
+  is where this crate draws its line; a caller with another one filters on the
+  number itself.
+- **Four things are marked instead of applied**: two suggestions over the same
+  characters, the same characters matched by two terms, a replacement that
+  changes the length of a cue whose words are timed, and words no cue says (or a
+  cue that says them twice). `conflict` is why, `preselected` leaves them out,
+  and `apply` refuses one by name even when a caller passes its index.
+- **`apply` changes the subtitles and nothing else**: one `UpdateClip` per cue
+  with `title` as its only patch field, several suggestions on one cue merged
+  into one command, all of them in one `Batch`. The cue keeps its place, its
+  length and its offset; the words keep their times, spread over the same
+  speech; the transcript is read and given back byte for byte.
+- **No new command for it either.** `UpdateClip` says everything a proofread is,
+  and here that matters more than it does for a cut: a command that could also
+  move a cue would be a command that could do something nobody asked for.
+
+The module is `src/vocab/` — `mod.rs` for the list, the suggestions and the
+batch, `place.rs` for finding a cue's words in the transcript, `cue.rs` for
+rewriting a cue without moving the speech under it — and `tests/vocab.rs` runs it
+on 4.1's own `zh-transcribe` take, applied and undone in a real project.
+
 ## The pace a snapshot refuses
 
 A cut turns the transcript's milliseconds into timeline ticks by adding them to
