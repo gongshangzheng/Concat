@@ -1203,6 +1203,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vedit-editorial",
  "vedit-speech",
 ]
 
@@ -7066,6 +7067,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "vedit-editorial"
+version = "0.2.13"
+dependencies = [
+ "concat-doc",
+ "thiserror 2.0.20",
+ "vedit-speech",
 ]
 
 [[package]]
