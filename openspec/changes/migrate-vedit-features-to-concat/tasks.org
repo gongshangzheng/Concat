@@ -441,8 +441,15 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 :RECORDED_AT: 2026-12-06T18:12:14.757Z
 :END:
 Architect 补记（4.1 的 pass 证据之后）：两条必须写在明面上的限定，前一条是 Planner 的报告里给的、原证据没记。 | 第一条未达标项（不在 4.1 内，但 4.1 的验收里有一条依赖它）：「剩余字幕仍覆盖对应语音」这条**没有验成**。原因是一个既有的媒体时长口径缺陷：media.import 把每个媒体的时长记成真实值的 0.7056——sample.wav（ffprobe 20.000 s）导入后是 14.112 s，用同一段音频封的 20.000 s mp4 也是 14.112 s，无关的 7.000 s 正弦 wav 是 4.939 s。于是 captions.place 按 facts().speed = 20/14.112 = 1.4173 压缩 cue 时间（传 0.050 落在 0.035），而渲染器按真实长度出片，模型与渲染器本来就不一致。3.5 的 smoke 与 4.1 的 e2e 都在同一套压缩时钟里自比，所以此前没人发现。已单独立项（见 M2 的新条目），修好后这条要重验。 | 第二条口径更正：撤销原子性报的是「除 id 计数器 mint 外逐字节相同」，不是「完全相同」。Planner 做了对照：与本 crate 无关的 splitClips + undo 同样让 mint 从 10 变 11，其余逐字节相同，源码 history.rs 取当前 mint——即 mint 是全局单调计数，不是本任务引入的副作用。 | 合并与状态：85c7fba2 是 Planner 直接做的合并、f1945e02 是它写的状态提交（按 charter 这本该是 Architect 的动作，已纠正流程：Planner 的 cwd 不再给主 checkout）。Architect 复核：范围 15 文件 +3923/-2，concat-doc 零改动，恢复范围已把 concat-api/** 写进 :FILES:（790dbe5a）；gate 见下一条证据。续：4.2 的 brief 会加入一条 Snapshot 时间映射的守卫（非 1.0 倍速锚点按名拒绝），避免静默按错 tick 裁。
+**** [PASS] 2026-12-06T19:31:57.453Z Architect 复核通过：交付成立（81/327/63/18.01s 全绿）；两点限定以 partial 记录为准，字幕覆盖那条转入 3.8
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 32c443eedc962fe78ff91dc08e29922acdbe3c73b846e6e64099e2d93f6ecf20
+:RECORDED_AT: 2026-12-06T19:31:57.453Z
+:END:
+Architect 复核后结论：4.1 的交付本身成立并通过复核（vedit-editorial 13+27+1、concat-doc 全套绿、concat-api --features schema 63、cargo check -p concat Finished 18.01 s，全部 exit 0）。此前那条 partial 证据记录的两点仍成立且已分别安置：(1) 「剩余字幕仍覆盖语音」因既有的 media 时长口径缺陷（0.7056）未验，已单独立项为 3.8（ID f8ed08b3-03b5-42c5-adf3-04d9b9aecb81），修好后复验；(2) 撤销原子性口径为「除全局 id 计数器 mint 外逐字节相同」，并有对照实验（无关的 splitClips+undo 同样 10→11）。本条把 4.1 记为 pass，以解除 4.2/4.3 的依赖阻塞；两点限定仍以那条 partial 记录为准。
 
-** TODO 稿件对照
+** DONE 稿件对照
 :PROPERTIES:
 :ID: b5d8b287-8e88-4f7f-9e4c-cebdbbb92283
 :DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
@@ -452,6 +459,14 @@ Architect 补记（4.1 的 pass 证据之后）：两条必须写在明面上的
 实现录前稿与逐字稿的对照，标出漏说、多说、半句重来与稿中有意重复，不改写原始转写、不编造时码。
 **** Acceptance Criteria
 四类问题各有样例通过；原始转写文件字节不变；无法匹配的稿件片段只标注位置与邻近已匹配句。
+*** Evidence
+**** [PASS] 2026-12-06T19:31:21.606Z 稿件对照四类齐全（漏说/多说/半句重来/有意重复各有独立用例），带两侧锚点，非 1.0 倍速按名拒绝；Architect 复跑 81 + 63 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9de4b22cafdebb2bc71bd3a13cb0a70154eb280763deffd1b5838f9e57e08518
+:RECORDED_AT: 2026-12-06T19:31:21.606Z
+:END:
+4.2 交付并合并进 vedit-zh（合并提交 cde46bd3，分支 orch/migrate-vedit-features-to-concat/4.2 = b44530a3 + c1ccfed6 + 86555a9d）。结论：vedit-editorial 现在能把稿件与转录对齐，逐项分四类（漏说 missing / 多说 extra / 半句重来 restarted / 稿中有意重复 repeatedInScript），给出稿位与听到的时间两侧锚点，且拒绝在非 1.0 倍速的锚点上裁。 | 范围：11 文件 +2422/-5。:FILES: 内 10 个（src/crates/vedit-editorial/**：script/mod.rs 1264 行、script/align.rs、script/normal.rs、tests/script.rs、tests/pace.rs、plan.rs +71、snapshot.rs、lib.rs、README、Cargo.toml）；唯一越界 src/Cargo.lock +1（dev-dependencies 加 serde_json，供测试算 sha256；src/Cargo.toml 未动）。4.1 未被改坏：ask.rs / captions.rs / tests/plan.rs 零改动，plan.rs 只增不删（被删行清单为空）。 | Architect 复核（自己跑，不采信 Planner 的数）：cargo test -p vedit-editorial = 41 + 3 doctest + 27 + 7 + 3 = 81 passed 0 failed；cargo test -p concat-api --features schema = 63 passed；两者 exit 0。Planner 另跑 concat-doc 14 个二进制全绿（89/1/62/24/16/3/14/25/2/2/64/11/12/2）。 | Planner 的真素材复跑（独立于执行者）：用 4.1 的 63 字 transcript.json 喂 compare——漏说项无时间只有稿位与两侧邻居；多说项有真实时间 7.87-8.89 s；一段话念两遍被抓成 Restarted 而非 Extra；稿中有意重复抓成 RepeatedInScript 且同次运行 missing/extra 均为 0；超出上限拒绝消息里带 22055 cells 与 max 64。用例按 cargo test --list 核对，不靠注释。 | 两处设计取舍由 Architect 拍板：(a) 标点不参与对齐流——接受，理由是照稿念的样例上逐标点会产生 13 条假漏说，标点不带语声时间；(b) Pace::is_own() 用精确等于 1.0 而非容差——接受 fail-closed，代价是 0.9999999 也被拒；理由与 3.8（media.length 记成 0.7056）一致：这种工程的时码本就不可信，宁可拒绝也不许静默按错 tick 裁；3.8 修好后可再评估容差，README 与 snapshot.rs 文档已写明这条与 3.8 的关联。 | 两起环境失败如实记录，非 4.2 引入：concat-doc 的 doctest 曾 11 条因内存不足挂掉（两个 rustc 抢 16 GB，机器空闲后同代码全绿）；concat-api 曾在链接期 0xc0000409 崩、一条测试没跑，单独重跑 17 s 绿。Uncovered：concat-doc 未在本分支上由 Architect 复跑（Planner 的结果为准）；4.3 及之后未动。
 
 ** TODO 词表校对
 :PROPERTIES:
