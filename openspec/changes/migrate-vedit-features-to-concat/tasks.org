@@ -102,7 +102,7 @@ Recorded at: 2026-12-06T01:39:53.664Z
 Recorded at: 2026-12-06T01:39:53.806Z
 上游已覆盖：concat.loudness 即 loudnorm=I={target}:TP=-1.5:LRA=11，参数 target -30..-12 dB 已覆盖交付需求；再加包属重复实现。按 Non-Goal 取消，范围调整经用户确认。
 
-** TODO 模板包打样与首次启动播种
+** DOING 模板包打样与首次启动播种
 :PROPERTIES:
 :ID: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
 :FILES: src/crates/vedit-templates/**,assets/templates/**
