@@ -513,12 +513,14 @@ Architect 复核后结论：4.1 的交付本身成立并通过复核（vedit-edi
 :PROPERTIES:
 :ID: 3ad64844-d537-470e-b98e-605073746f91
 :DEPENDS_ON: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
-:FILES: src/crates/vedit-editorial/**,src/crates/concat-api/src/contract.rs
+:FILES: src/crates/vedit-editorial/**,src/crates/concat-api/**,src/crates/concat-mcp/src/tools.rs
 :RESOURCES: api-contract
 :END:
-在工程目录旁新增反馈 sidecar（时间点、问题、可选截图、完成状态），面板与 MCP 双向读写，路径一律经 ~AppDirs~。
+在工程目录旁新增反馈 sidecar（时间点、问题、可选截图、完成状态），走 Concat API 双向读写，并作为 MCP 工具可被 agent 读写。路径由调用方传入工程目录（该目录本身来自 `AppDirs`），sidecar 文件名与格式由本任务定，不硬编码机器路径。
+
+范围裁定（Architect，2026-12-06）：原验收里的「面板双向读写」不在本任务——面板属 `src/crates/concat/**`，本轮不含，写进 Uncovered 并单独安排；「路径给 AppDirs」由调用方保证（API 只接受工程目录）。
 **** Acceptance Criteria
-重开工程后三条批注可定位与编辑；素材移走后提示重定位；Windows 路径下同样可用。
+API 可新增/读取/修改/标记完成三类批注（时间点、问题、可选截图引用、状态），重开工程后三条批注可定位与编辑；素材移走后能报出哪条批注指向的素材不见了；Windows 路径（含空格与中文目录）下同样可用；`concat --mcp` 的 tools/list 里出现对应工具且参数与 API 一致（一行目录项 + sample）。面板未接入，留 Uncovered。
 
 ** TODO 端到端口播验收
 :PROPERTIES:
