@@ -8,6 +8,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPORT="$ROOT/models/mirror-report.md"
 CACHE="${CONCAT_VEDIT_MODEL_CACHE:-/Volumes/LEGION_PSSD/toolchain/models/concat-vedit}"
 SOURCE="${CONCAT_MODEL_AB_CACHE:-/Volumes/LEGION_PSSD/toolchain/models/modelscope}"
+# The ONNX graphs the engine actually loads. SenseVoice's comes from
+# sherpa-onnx's export (fetched through the manifest's `upstream`); Fa-zh's
+# is produced here, by models/export-fa-zh-onnx.py, because ModelScope
+# publishes that model only as a checkpoint. Both land in this directory
+# before the mirror takes them.
+ONNX="${CONCAT_VEDIT_ONNX_CACHE:-$CACHE/onnx}"
 REPOSITORY="gongshangzheng/Concat"
 RELEASE="models-v1"
 API="https://api.github.com/repos/$REPOSITORY/releases/tags/$RELEASE"
@@ -85,30 +91,39 @@ say "## Local source verification"
 say ""
 while IFS=$'\t' read -r id file bytes sha upstream; do
   case "$id" in
-    sensevoice-small-*)
-      source_dir="$SOURCE/models/iic--SenseVoiceSmall/snapshots/master"
-      ;;
-    fa-zh-*)
-      source_dir="$SOURCE/models/iic--speech_timestamp_prediction-v1-16k-offline/snapshots/v2.0.4"
+    *-model.onnx)
+      # Exported or downloaded ahead of the mirror; see the provenance
+      # section below for which script produced it.
+      source_file="$ONNX/$file"
+      test -f "$source_file" || fail "missing ONNX graph: $source_file (models/export-fa-zh-onnx.py for fa-zh, the row's upstream for sensevoice)"
       ;;
     *)
-      fail "no local source directory for $id"
+      case "$id" in
+        sensevoice-small-*)
+          source_dir="$SOURCE/models/iic--SenseVoiceSmall/snapshots/master"
+          ;;
+        fa-zh-*)
+          source_dir="$SOURCE/models/iic--speech_timestamp_prediction-v1-16k-offline/snapshots/v2.0.4"
+          ;;
+        *)
+          fail "no local source directory for $id"
+          ;;
+      esac
+      case "$id" in
+        *-config.yaml) source_name="config.yaml" ;;
+        *-configuration.json) source_name="configuration.json" ;;
+        *-am.mvn) source_name="am.mvn" ;;
+        *-tokens.json) source_name="tokens.json" ;;
+        *-tokens.model) source_name="chn_jpn_yue_eng_ko_spectok.bpe.model" ;;
+        *-seg-dict) source_name="seg_dict" ;;
+        *) fail "no local source mapping for $id" ;;
+      esac
+      source_file="$source_dir/$source_name"
+      test -f "$source_file" || fail "missing local source: $source_file"
       ;;
   esac
-  case "$id" in
-    *-model.pt) source_name="model.pt" ;;
-    *-config.yaml) source_name="config.yaml" ;;
-    *-configuration.json) source_name="configuration.json" ;;
-    *-am.mvn) source_name="am.mvn" ;;
-    *-tokens.json) source_name="tokens.json" ;;
-    *-tokens.model) source_name="chn_jpn_yue_eng_ko_spectok.bpe.model" ;;
-    *-seg-dict) source_name="seg_dict" ;;
-    *) fail "no local source mapping for $id" ;;
-  esac
-  source_file="$source_dir/$source_name"
-  test -f "$source_file" || fail "missing local source: $source_file"
   actual="$(shasum -a 256 "$source_file" | awk '{print $1}')"
-  test "$actual" = "$sha" || fail "local source digest mismatch for $source_name: $actual"
+  test "$actual" = "$sha" || fail "local source digest mismatch for $id: $actual"
   if [[ -f "$STAGE/$file" ]]; then
     staged="$(shasum -a 256 "$STAGE/$file" | awk '{print $1}')"
   else
@@ -121,6 +136,107 @@ while IFS=$'\t' read -r id file bytes sha upstream; do
   test "$staged" = "$sha" || fail "staged digest mismatch for $file: $staged"
   say "- \`$id\`: verified \`$sha\`"
 done <"$INVENTORY"
+
+say ""
+say "## Where the ONNX graphs come from"
+say ""
+say "The engine runs both models through \`ort\`, which loads ONNX graphs, so the mirror carries graphs rather than the PyTorch checkpoints the models were published as. One is somebody else's export, one is ours:"
+say ""
+say "| Model | Graph | How it was produced |"
+say "| --- | --- | --- |"
+say "| SenseVoiceSmall | \`sensevoice-small-model.onnx\` | sherpa-onnx's own export of the FunASR checkpoint, taken as published (\`k2-fsa\` / \`csukuangfj\`); pinned by commit |"
+say "| Fa-zh | \`fa-zh-model.onnx\` | exported here from \`iic/speech_timestamp_prediction-v1-16k-offline\` (v2.0.4) by \`models/export-fa-zh-onnx.py\` |"
+say ""
+say "Fa-zh has no ONNX export on ModelScope or Hugging Face, so we make one: FunASR's traceable CIF predictor (\`CifPredictorV3Export\`) over the model's own SAN-M encoder, opset 17, one utterance per run. The graph takes LFR-and-CMVN features (\`lfr_m: 7\`, \`lfr_n: 6\`, 80 mel bins, so 560 columns) and the token count the transcript needs, and returns upsampled CIF weights and peaks; \`ts_prediction_lfr6_standard\` turns those into per-character times, as it does in FunASR."
+say ""
+say "    /Volumes/LEGION_PSSD/toolchain/venvs/concat-model-ab/bin/python models/export-fa-zh-onnx.py \\"
+say "        --model-dir <v2.0.4 snapshot> --out $ONNX/fa-zh-model.onnx"
+say ""
+if [[ -f "$ONNX/verify-chinese-onnx.json" ]]; then
+  summary="$(python3 - "$ONNX/verify-chinese-onnx.json" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1]))
+characters = report["characters"]
+times = report["timestamps"]
+tensors = report["aligner_tensors"]
+print(
+    f"- Characters: SenseVoice PyTorch and ONNX agree: {characters['agree']} "
+    f"({characters['count']} content characters)."
+)
+print(
+    f"- Character times: worst start-or-end delta {times['worst_delta_ms']:.1f} ms "
+    f"over {times['count']} characters, tolerance {times['tolerance_ms']:.0f} ms: "
+    f"{times['within_tolerance']}."
+)
+print(
+    f"- Aligner tensors: max |us_alphas| delta {tensors['max_abs_alphas']:.2e}, "
+    f"max |us_peaks| delta {tensors['max_abs_peaks']:.2e}, "
+    f"fire positions identical: {tensors['same_fire_positions']}."
+)
+PY
+  )"
+  say "Numeric check on \`experiments/model-ab/fixtures/sample.wav\`, PyTorch against ONNX (\`models/verify-chinese-onnx.py\`):"
+  say ""
+  say "$summary"
+else
+  say "The PyTorch-against-ONNX check has not been run in this directory; \`models/verify-chinese-onnx.py --onnx-dir $ONNX --out $ONNX/verify-chinese-onnx.json\` writes it."
+fi
+file_size() {
+  stat -f '%z' "$1" 2>/dev/null || stat -c '%s' "$1"
+}
+
+# One connection to GitHub's release host gets tens of kilobytes a second, so
+# a 900 MB graph would take hours and probably be cut. Big assets are fetched
+# as parallel byte ranges into part files and joined afterwards: still a
+# download from the release, still checked against the digest below, and a
+# part resumed is a part not fetched again.
+fetch_range() {
+  local url="$1" dir="$2" index="$3" start="$4" end="$5"
+  local part="$dir/$index"
+  local want=$(( end - start + 1 )) have
+  for attempt in $(seq 1 60); do
+    have=0
+    [[ -f "$part" ]] && have=$(file_size "$part")
+    (( have >= want )) && return 0
+    curl -sSL --fail --http1.1 --connect-timeout 30 \
+      --speed-limit 1024 --speed-time 60 --max-time 1800 \
+      -r "$(( start + have ))-$end" "$url" >>"$part" || sleep 2
+  done
+  return 1
+}
+export -f fetch_range
+export -f file_size
+
+fetch_asset() {
+  local url="$1" out="$2" want="$3"
+  local chunk=$((8 * 1024 * 1024))
+  if (( want <= 2 * chunk )); then
+    curl -L --fail --http1.1 --continue-at - \
+      --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+      --retry 30 --retry-delay 5 --retry-all-errors \
+      -o "$out" "$url"
+    return
+  fi
+  local dir="$out.parts" start=0 index=0 end
+  local -a jobs=()
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  while (( start < want )); do
+    end=$(( start + chunk - 1 ))
+    (( end >= want )) && end=$(( want - 1 ))
+    jobs+=("$index $start $end")
+    start=$(( end + 1 ))
+    index=$(( index + 1 ))
+  done
+  printf '%s\n' "${jobs[@]}" |
+    xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" $2 $3 $4' "$url" "$dir"
+  : >"$out"
+  local i
+  for (( i = 0; i < index; i++ )); do
+    cat "$dir/$i" >>"$out"
+  done
+  rm -rf "$dir"
+}
 
 say ""
 say "## GitHub release"
@@ -167,7 +283,11 @@ if ((${#missing[@]})); then
       --notes "Chinese speech models selected by experiments/model-ab." \
       --latest=false
   fi
-  gh release upload "$RELEASE" "$STAGE"/* --repo "$REPOSITORY" --clobber
+  # Only what is missing or wrong-sized: a 1 GB graph that is already on the
+  # release costs an hour to send again and changes nothing.
+  for asset in "${missing[@]}"; do
+    gh release upload "$RELEASE" "$STAGE/$asset" --repo "$REPOSITORY" --clobber
+  done
   http_code="$(curl -L -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' "$API")"
   [[ "$http_code" == "200" ]] || fail "release query after upload returned HTTP $http_code"
 else
@@ -190,7 +310,7 @@ done <"$INVENTORY"
 
 # A failed transfer leaves a marker and a partial behind. Preserve that
 # attempt; every other invocation starts from an empty download directory.
-if [[ ! -f "$DOWNLOAD/.run" && ! -f "$DOWNLOAD/sensevoice-small-model.pt" ]]; then
+if [[ ! -f "$DOWNLOAD/.run" ]]; then
   rm -rf "$DOWNLOAD"
 fi
 mkdir -p "$DOWNLOAD"
@@ -209,12 +329,9 @@ while IFS=$'\t' read -r id file bytes sha upstream; do
     say "Already verified in this clean run: \`$file\`."
   else
     say "Downloading \`$file\`."
-    curl -L --fail --http1.1 --continue-at - \
-      --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
-      --retry 30 --retry-delay 5 --retry-all-errors \
-      -o "$DOWNLOAD/$file" "$url"
+    fetch_asset "$url" "$DOWNLOAD/$file" "$bytes"
   fi
-  test "$(stat -f '%z' "$DOWNLOAD/$file" 2>/dev/null || stat -c '%s' "$DOWNLOAD/$file")" = "$bytes" ||
+  test "$(file_size "$DOWNLOAD/$file")" = "$bytes" ||
     fail "downloaded size mismatch for $file"
   python3 "$ROOT/scripts/models.py" verify --file "$DOWNLOAD/$file" --sha256 "$sha" |
     tee -a "$REPORT"
