@@ -840,17 +840,23 @@ upstream = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1
 #
 # The A/B experiment in experiments/model-ab selected SenseVoiceSmall for
 # transcription and punctuation and Fa-zh for word-boundary alignment. The
-# weights and the small files their inference code needs are separate rows
-# because the mirror is flat; the engine installs each under `local`.
+# engine runs both through `ort`, so what is mirrored is an ONNX graph, not
+# the PyTorch checkpoint each model was published as: SenseVoice's is
+# sherpa-onnx's own export, Fa-zh's is exported here by
+# `models/export-fa-zh-onnx.py` because nobody publishes one. The graphs and
+# the small files their inference code needs are separate rows because the
+# mirror is flat; the engine installs each under `local`. How each graph was
+# produced, and the PyTorch-against-ONNX numbers, are in
+# `models/mirror-report.md`.
 
 [[model]]
-id = "sensevoice-small-model.pt"
+id = "sensevoice-small-model.onnx"
 family = "vedit"
-file = "sensevoice-small-model.pt"
-bytes = 936291369
-sha256 = "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea"
+file = "sensevoice-small-model.onnx"
+bytes = 937617178
+sha256 = "977016bd9c79f9eb343430b5cc305e07ab64d5212dff41b0dcfa1694bee9a8cb"
 licence = "Apache-2.0"
-upstream = "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/model.pt"
+upstream = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.onnx"
 
 [[model]]
 id = "sensevoice-small-config.yaml"
@@ -898,13 +904,16 @@ licence = "Apache-2.0"
 upstream = "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/chn_jpn_yue_eng_ko_spectok.bpe.model"
 
 [[model]]
-id = "fa-zh-model.pt"
+id = "fa-zh-model.onnx"
 family = "vedit"
-file = "fa-zh-model.pt"
-bytes = 158469618
-sha256 = "f34ede558af831fb504206b25f1c2f27ca2f77753c26c4dd38d03323153b6f73"
+file = "fa-zh-model.onnx"
+bytes = 157819387
+sha256 = "78b0a8c74092d71410d25b5a9589a15d68104730b2015174a0435a3d055bf784"
 licence = "Apache-2.0"
-upstream = "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/model.pt"
+# Exported here from the ModelScope checkpoint, so the only place the bytes
+# exist is our own release; the row's `upstream` is that asset. Re-running
+# models/export-fa-zh-onnx.py reproduces them bit for bit.
+upstream = "https://github.com/gongshangzheng/Concat/releases/download/models-v1/fa-zh-model.onnx"
 
 [[model]]
 id = "fa-zh-config.yaml"
