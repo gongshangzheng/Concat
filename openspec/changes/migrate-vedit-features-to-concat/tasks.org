@@ -311,7 +311,7 @@ Herdr outcome: success; status: status idle
 :RECORDED_AT: 2026-12-06T13:27:17.225Z
 :END:
 3.3 交付（分支 f39eae6b + acb404e6，合并 cf64ab44）。权重：SenseVoice 采用 sherpa-onnx 的现成 ONNX 导出（huggingface csukuangfj/sherpa-onnx-sense-voice…@2365baea，937,617,178 B，sha 977016bd…），Fa-zh 由本仓 torch.onnx.export 导出（157,819,387 B，sha 78b0a8c7…，models/export-fa-zh-onnx.py 可重放）→ 均已进 models-v1。外部核对：用 GitHub 自带 asset digest 比对清单 12 个资产，12/12 ALL MATCH（不依赖本机下载）。数值等价（同一段 20s 中文，sha 8525e2b9…f90db9）：逐字文本 54 字完全一致；SenseVoice logits 337 帧最大绝对差 1.37e-4、argmax 不一致 0；字级时间戳 54 字最坏偏差 0.0 ms（阈值 50 ms）；对齐器 us_alphas 1.41e-6 / us_peaks 8.52e-6、fire 位置一致。集成时守卫测试真的红了（'sensevoice-small-model.pt is not in models/manifest.toml'），因为 vedit-speech/src/bundle.rs 与 concat-host/src/models.rs 的模型表仍是 .pt——两处都不在 3.3 的 :FILES: 内；已按 ONNX bytes/digest 修正两张表与两处硬编码 .pt 的断言（提交 91a08401）。修正后 cargo test -p vedit-speech 14 passed（5+9），cargo check -p concat-host Finished 0.76s。Uncovered（3.3 自述）：两张 1 GB 图的本机干净下载被网络卡住，故本机下载校验未完成——已由外部 digest 比对替代。
-** TODO 中文转写后端接入 concat-speech
+** DONE 中文转写后端接入 concat-speech
 :PROPERTIES:
 :ID: af2278d8-17eb-4656-8e00-90ee953dea79
 :DEPENDS_ON: 4b718257-f6c2-4d4a-9139-8915cf3e3f74, 13dfaf70-fb9e-4429-a379-d4d84ef0824c, a55fab4c-6178-4644-90be-df16f1b20c07
@@ -342,6 +342,13 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+**** [PASS] 2026-12-06T15:07:18.834Z 两个中文 ONNX 图跑通：裸时间 worst 60ms (<=100ms)、融合时间 worst 20ms (<=50ms)、文本 53/54 一致（第37字 dither）、测试 20/3/9 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 17989ea7667d19c0a805a01d58f8d3c4dde2f2fa2f60f2881fdf58909ec3cdb7
+:RECORDED_AT: 2026-12-06T15:07:18.834Z
+:END:
+3.4 交付并已合并进 vedit-zh（合并提交 8e0ad3d1 风格：Merge 3.4: the Chinese graphs run - hear, align, fuse；分支 orch/migrate-vedit-features-to-concat/3.4 = 1f3038a9 + a43da1f5）。 | 范围：13 个文件 +3007/-65，全部在 :FILES: 内（vedit-speech/** 新增 frontend/ctc/session/aligner/sha256.rs、examples/zh-transcribe 与 front-compare、tests/session.rs，改 lib.rs/bundle.rs/README.md/Cargo.toml；src/Cargo.lock 一行）。experiments/**、models/**、concat-doc/**、concat-api/**、concat-host/**、src/crates/concat/** 零改动；concat-speech/src/lib.rs 未动（接缝在 vedit-speech 内部，Models::transcript 即公开入口）。 | Windows 实测（profile quick，MSVC 14.50.35717，CARGO_BUILD_JOBS=4，模型 D:\models\vedit\speech-bundle）：端到端 examples/zh-transcribe --verify（Planner 独立复跑 exit 0）：12 文件 sha256 全对 3.385 s；cold open (both graphs) 2.666 s；text 54 spoken chars / 9 punctuation / 呃x2 / 那个x1，与 A/B 记录 filler 3/3 与标点 9 一致；bare_vs_ab 54/54 逐字按位置比 worst 60.0 ms（第 14 字，线 100 ms）；fused_vs_reference 54 字全在 50 ms 内 worst 20.0 ms（线 50 ms）；timings: cold open 2.666 s / bare SenseVoice 1.275 s / whole chain 0.902 s / hot run 0.722 s（冷热两行齐全）。 | 唯一文本差异：第 37 字本实现为在、A/B 记录为再（docs/model-mirror.md 记的 dither 差异）；实现按位置比时间，该字仍参与两条时间验收。缺模型时 error 点名 the fa-zh model is not installed ... missing 6 of its files (model.onnx ...)；错字节时点名文件并给出两个 sha256。前处理与 FunASR 逐列对比：fbank 1.1e-3、LFR+CMVN 1.6e-4，1998 帧 / 333 行完全一致。 | 测试（Planner 在合并后的 vedit-zh 上复跑）：cargo test --profile quick -p vedit-speech = 20 passed / 3 passed + 1 ignored / 9 passed，0 failed；cargo check --profile quick -p concat-api -p concat = Finished in 1m 26s，exit 0。 | 偏差声明：本次 worker 由 hc 启动，orch 的 spawn 与 lease 层未参与（本机 orch worktree store 的 isRemoteAbsolutePath 把每个 Windows 盘符路径判成远端，无法登记本地 managed worktree；复现材料 D:\concat-deps\orch-windows-repro.md）；worktree 与分支仍用 orch 命名，:FILES: 审计由 Planner 手工完成。未验证：concat-speech/UI 接入、长音频切窗（整段前向，30 min 外推约 3 GB logits）、clippy、--profile app。
 
 ** TODO 气口与静音分析命令
 :PROPERTIES:
