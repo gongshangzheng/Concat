@@ -75,16 +75,6 @@
 //!
 //! # The read-through
 //!
-//! Beside the cut sits the other half of reviewing a read-aloud: the script
-//! the person read from, held against what the transcript says was heard.
-//! [`script::compare`] names what the voice skipped, what it said that the
-//! script did not, the halves said twice, and the phrases the script repeats on
-//! purpose - which are a parallel clause and not a stutter, so they are
-//! reported as exactly that. It moves nothing and writes nothing: a finding is
-//! a place and a sentence index, and where a finding is about the script the
-//! crate refuses to give it a time, because words nobody said do not have one.
-//! # The read-through
-//!
 //! Beside the cut sits the other half of reviewing a read-aloud: the script the
 //! person read from, held against what the transcript says was heard.
 //! [`script::compare`] names what the voice skipped ([`Kind::Missing`]), what it
