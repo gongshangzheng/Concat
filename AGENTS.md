@@ -1,0 +1,117 @@
+# Concat (vedit fork) — working notes
+
+This repository is a fork of `jub0t/Concat` that carries the vedit review workflow
+(Chinese speech, editorial cuts, template bundles). Upstream is a fast-moving
+single-vendor project: everything here is written so that merging `upstream/main`
+stays routine.
+
+## Language
+
+Code comments, commit messages, and this file are in English. The OpenSpec change
+artifacts under `openspec/` are in Chinese, per the project schema's `context`.
+
+## Build environment
+
+The Rust toolchain lives on the external volume, not in `$HOME/.cargo`:
+
+```sh
+source .cargo-env.sh          # RUSTUP_HOME, CARGO_HOME, PATH, SKIA_BINARIES_URL
+```
+
+- Toolchain is whatever `src/rust-toolchain.toml` pins (currently 1.95.0); the
+  external rustup already has it.
+- `SKIA_BINARIES_URL` points at a local mirror
+  (`/Volumes/LEGION_PSSD/toolchain/mirror/skia/`). The prebuilt archive resets
+  mid-download on this network (`curl error 56`), and the source fallback needs
+  `chromium.googlesource.com`, which is unreachable here.
+- Do **not** `source /Volumes/LEGION_PSSD/toolchain/env.sh`: it hardcodes
+  `CARGO_TARGET_DIR` to the torcho-core tree, which would scatter this repo's
+  artifacts into another project's target directory.
+
+### Profiles and memory
+
+The machine has 16 GB. `cargo build -p concat` runs ten rustc processes by
+default and pushes the box into swap; a cold build spent 35 minutes with one
+rustc at 17 % CPU. Always cap the job count:
+
+```sh
+CARGO_BUILD_JOBS=4 cargo check --profile quick -p <crate>
+```
+
+`quick` is the everyday profile (opt-level 1, LTO off). `app` is the shipping
+binary (fat LTO, panic=abort) — build it only when a runnable app is needed.
+
+## Gates
+
+`scripts/orch-gate.sh build|typecheck|verify` is what `orch integrate` runs. It
+asks `cargo metadata` which crates the merged branch actually brought, so a gate
+never names a crate that only exists on another branch, and it uses `cargo check`
+rather than codegen: a merge gate answers "did this break the tree", not "ship it".
+
+A merge-triggered gate takes about five minutes warm. Anything above fifteen
+minutes means swap or a target-lock collision, not a slow test.
+
+## Integration preconditions
+
+`orch integrate` refuses a dirty integration worktree and cannot resolve three
+things that come up every time:
+
+1. **The change's own state files.** `openspec/changes/<change>/tasks.org` and
+   `task-graph.json` are rewritten by every run, so they conflict on every merge
+   and each earlier integration write-back dirties the tree for the next one.
+   Commit them before integrating; on conflict take this side (the integration
+   re-records evidence itself).
+2. **`src/Cargo.lock`.** Every new workspace member touches it, so two task
+   branches always conflict. Take this side, then let `cargo metadata` reconcile.
+3. **`git rerere`.** With `rerere.enabled=true`, git prints
+   `Recorded preimage for …` while merging, and `orch integrate` reads that as the
+   merge's failure reason and abandons the merge. Merge with
+   `git -c rerere.enabled=false merge …`, or leave rerere off in this checkout.
+
+When a merge has to be finished by hand (the two cases above), run the gates
+yourself, then `openspec task start` / `task evidence` / `task done` for that task.
+
+## Dispatching workers
+
+- `orch run <change> --parallel N --allow-busy`. `--allow-busy` is required while
+  the peer gate cannot see every machine it knows about (`hc ls` shows a remote
+  host unreachable).
+- Workers land in `~/code/.worktrees/<repo>/` by default (from
+  `~/.pi/agent/pi-worktree.json`). Do not override it per dispatch; two roots make
+  closeout and `workspace list` disagree.
+- **A worker that finishes cleanly sends no message.** Only `blocked (permission)`
+  events arrive by themselves. If `orch run` exits 27 (`needs_human`) while a
+  worker keeps running, watch the terminal with `hc wait`, or the finish goes
+  unnoticed.
+- **Workers do not commit unless the task says so**, and they must not run
+  `task done` (the planner owns OpenSpec state). Both belong in the task body, not
+  in chat: `3.2` left its report and evidence uncommitted even after being told.
+- Codex asks for approval on every new command prefix. `~/.codex/config.toml`
+  carries `approval_policy = "never"` with `workspace-write` and writable roots for
+  `/Volumes/LEGION_PSSD/toolchain`, the worktree root, and this checkout. Codex has
+  no per-project approval policy — `[projects."…"]` only accepts `trust_level`.
+
+## Upstream
+
+- `upstream` is `jub0t/Concat`; `main` mirrors it, `vedit-zh` is our line.
+- Merge `upstream/main` weekly with `--no-ff`; upstream takes ~8 commits a day.
+- `scripts/check-upstream-drift.sh` fails when a registration point
+  (`src/Cargo.toml`, `concat-api/src/contract.rs`, `concat-doc/src/commands/mod.rs`,
+  `concat/src/panes/mod.rs`, `models/manifest.toml`) has grown a real edit instead
+  of a one-line append. Our own logic belongs in `src/crates/vedit-*` crates.
+- Effect packages under `src/crates/concat-effects/packages/` need no registration:
+  `build.rs` scans the directory.
+
+## Models
+
+Models are mirrored to this fork's own release (`models-v1`) and referenced from
+`models/manifest.toml`; `models/mirror.sh` fills the mirror and
+`models/mirror-report.md` records the digests. Downloads land under
+`/Volumes/LEGION_PSSD/toolchain/models/`. Never use `/private/tmp` for builds,
+venvs, or downloads: macOS clears it, and this machine has already lost artifacts
+and a running daemon socket that way.
+
+## Licensing
+
+Concat is AGPL-3.0; our fork inherits it. MIT code may be folded in, never the
+reverse. Distributing a binary triggers the source-availability obligation.
