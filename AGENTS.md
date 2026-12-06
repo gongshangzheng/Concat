@@ -80,6 +80,10 @@ When a merge still has to be finished by hand, run the gates yourself, then
 - Workers land in `~/code/.worktrees/<repo>/` by default (from
   `~/.pi/agent/pi-worktree.json`). Do not override it per dispatch; two roots make
   closeout and `workspace list` disagree.
+- **`orch run` may return before the worker starts.** With a pi worker it can
+  exit `success` within seconds, having read an empty screen, and write
+  `blocked` evidence because the report contract was "missing"; the worker keeps
+  running. Watch `hc ls`/`hc read` (or `hc wait`) and integrate by hand.
 - **A worker that finishes cleanly sends no message.** Only `blocked (permission)`
   events arrive by themselves. If `orch run` exits 27 (`needs_human`) while a
   worker keeps running, watch the terminal with `hc wait`, or the finish goes
