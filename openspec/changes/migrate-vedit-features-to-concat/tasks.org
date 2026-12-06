@@ -485,7 +485,7 @@ Herdr outcome: needs-human; status: status blocked
 :END:
 5.1 交付（分支 2 提交 96dd1b8b + evidence 提交，合并 77148040）。原型成立：31.6s 素材、20ms 窗/10ms 跳、3159 帧包络，检出 15 段语音共 19.11s，生成 44 个音量关键帧（45 条编辑合成 1 个 batch，12KB RPC），应用/撤销/重做 44→0→44 且 one_step，分析耗时约 80–96ms。与外部 sidechain 不等价：语音段中位 A −15.01 dB vs B −14.09 dB；17 个停顿峰值 A 中位 −7.10（min −14.98 / max 0.01）vs B 0.00（min −2.42）；RMS 差 4.29 dB、最坏 22.67 dB；perceptually_close=false。release 确已执行：≥1.16s 停顿回到 0 dB，0.17–0.26s 短停顿因 hold 250ms+release 450ms 保持 −15 dB，属设计取舍而非缺陷。另发现导出把 80ms attack 塌成 20.48s 处 11.73 dB 台阶（volume=…:eval=frame 按音频帧求值，asetnsamples=n=64 可恢复斜坡），属上游 concat-media 问题。结论按 design D5 退化：M4 的 ducking 交付改用外部预渲染 BGM，关键帧原型保留但不作默认路径。集成 gate：cargo test -p vedit-audio 17 passed、cargo check -p concat-host Finished 13.82s。Cargo.lock 冲突取主线后由 cargo metadata 和解。
 
-** DOING 中文字体与版式进模板
+** DONE 中文字体与版式进模板
 :PROPERTIES:
 :ID: 3eab7787-c9ca-4d01-9a6a-b2105aaff92b
 :DEPENDS_ON: 2df7028e-56a2-4769-9f1d-54ccae7e2d86
@@ -519,6 +519,13 @@ Herdr outcome: success; status: status idle
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ~/.worktrees/concat/orch-migrate-vedit-features-to-concat-5.2 (orch/migrate-vedit-features-to-concat/5.2)
 0.0%/1.0M (auto)                                                                                                                                                  opencode-go/deepseek-v4.1-flash • high
+**** [PASS] 2026-12-06T11:26:02.298Z 5.2 交付（分支 20095ab3，合并 d941eec3）。新增 vedit-templates 的中文版式能力：layout.rs 410 行、ch...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e6b6da2fe84aa49c9cb8024c549b2259b9e564424ea64e5aa7ec6e2862a8c420
+:RECORDED_AT: 2026-12-06T11:26:02.298Z
+:END:
+5.2 交付（分支 20095ab3，合并 d941eec3）。新增 vedit-templates 的中文版式能力：layout.rs 410 行、check.rs 352 行（字体与槽位校验）、sfnt.rs 330 行（TrueType 表解析与 CJK 度量）、tests/bundles.rs 278 行，并新增模板包 dashi-points-zh（template.json/template.concat/assets/background.mp4/poster.jpg），把 examples/make_sample.rs 换成 make_templates.rs（19 文件 +1704/-192）。集成 gate：cargo test -p vedit-templates --profile quick 11 passed + 14 passed（两组）0 failed；cargo check -p concat-host Finished 16.63s。合并无冲突（scripts/orch-premerge.sh 首次实战）。
 
 ** TODO 向上游提交通用能力
 :PROPERTIES:
