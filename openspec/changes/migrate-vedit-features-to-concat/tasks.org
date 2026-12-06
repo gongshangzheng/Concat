@@ -315,7 +315,7 @@ Herdr outcome: success; status: status idle
 
 接推理的落点（2026-12-06 核实）：vedit-speech 目前只依赖 serde/serde_json/thiserror，没有 ort。本仓的惯例是不直接用 ort，而是用 concat-infer（它 re-export 了 ort，Windows 侧的 ORT 探针就是 cargo test -p concat-infer）。照 concat-speech/src/parakeet.rs 的范式：Session::builder → run(inputs) → 输出张量。SenseVoice 的输入要先按 bundle 里的 am.mvn 做特征归一，输出经 vedit_speech::sensevoice::Raw 解析，再与 Fa-zh 的逐字时间走 transcript::fuse 融合——这条链路已由 vedit-speech 的 14 个测试覆盖，缺的只是 Session 那一步。
 **** Acceptance Criteria
-~cargo test -p vedit-speech~ 通过；样例素材转写含口语词与标点，字级时间戳与人工标注偏差不超过一百毫秒；缺模型时失败并点名模型。
+~cargo test -p vedit-speech~ 通过；对 ~experiments/model-ab/fixtures/sample.wav~（sha256 8525e2b9…f90db9）的转写逐字文本与 A/B 实验记录一致、口语词（呃/那个/就是说）保留、标点存在；字级时间戳与实验记录的时间戳逐字偏差不超过 100 ms（参考来自 A/B 那一次运行，不是本次实现的输出，避免自证）；缺模型时按 ~Fail::Missing~ 点名模型与缺失文件，不 panic、不返回空转写；推理全程本地，不经网络（用离线开关或断网验证）。
 *** Evidence
 **** [BLOCKED] 2026-12-06T10:55:00.548Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
 :PROPERTIES:

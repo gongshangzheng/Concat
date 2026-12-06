@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "a99200b67adef78d9352a31fa1732dc64d760def89ce1f194e76b05e43c64141",
+  "sourceSha256": "1a72e5d2175acecb05f5555bbabc79c838ca32f8d07991aac6aed23269a17a2f",
   "nodes": [
     {
       "taskId": "0c2169a2-0b34-4f08-a111-a56208864dda",
@@ -730,12 +730,11 @@
         "reason": "entry_blocked",
         "undeliveredChildIds": [],
         "evidence": {
-          "criteriaSha256": "c7d33893e3c78be4467eed5818f99f380aedb4cd0db8b48578ecebfee543b62c",
-          "status": "latest_not_pass",
+          "criteriaSha256": "17989ea7667d19c0a805a01d58f8d3c4dde2f2fa2f60f2881fdf58909ec3cdb7",
+          "status": "stale_evidence",
           "validPass": false,
           "recordCount": 1,
           "latestResult": "blocked",
-          "latestMatchingResult": "blocked",
           "latestCriteriaSha256": "c7d33893e3c78be4467eed5818f99f380aedb4cd0db8b48578ecebfee543b62c",
           "latestRecordedAt": "2026-12-06T10:55:00.548Z"
         }
