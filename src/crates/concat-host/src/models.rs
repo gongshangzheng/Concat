@@ -33,7 +33,7 @@ use concat_core::Halt;
 use crate::net::Cause;
 
 /// The repository the mirror lives on.
-pub const REPO: &str = "jub0t/Concat";
+pub const REPO: &str = "gongshangzheng/Concat";
 
 /// The release every model is mirrored on.
 ///
@@ -46,6 +46,143 @@ pub const RELEASE: &str = "models-v1";
 pub fn mirror(file: &str) -> String {
     format!("https://github.com/{REPO}/releases/download/{RELEASE}/{file}")
 }
+
+/// One file in a model bundle. A Chinese speech model is more than its
+/// weights: the tokenizer, frontend statistics and model configuration are
+/// downloaded beside it and installed under [`Self::local`] so the inference
+/// code sees the same directory layout the A/B experiment tested.
+#[derive(Clone, Copy, Debug)]
+pub struct ChineseSpeechModel {
+    /// The flat name on the mirror.
+    pub id: &'static str,
+    /// The model this file belongs to.
+    pub model: &'static str,
+    /// The name the file has in the installed model directory.
+    pub local: &'static str,
+    /// Where the mirror was filled from, and the fallback source.
+    pub upstream: &'static str,
+    /// Its size, for a progress bar.
+    pub bytes: u64,
+    /// What a finished download must hash to.
+    pub sha256: &'static str,
+    /// The licence the model comes under.
+    pub licence: &'static str,
+}
+
+/// The two models selected by `experiments/model-ab`: SenseVoiceSmall for
+/// transcription and punctuation, and Fa-zh for word-boundary alignment.
+/// Their rows are the engine half of the matching `vedit` rows in
+/// `models/manifest.toml`.
+pub const CHINESE_SPEECH_MODELS: [ChineseSpeechModel; 12] = [
+    ChineseSpeechModel {
+        id: "sensevoice-small-model.pt",
+        model: "sensevoice-small",
+        local: "model.pt",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/model.pt",
+        bytes: 936_291_369,
+        sha256: "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "sensevoice-small-config.yaml",
+        model: "sensevoice-small",
+        local: "config.yaml",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/config.yaml",
+        bytes: 1_855,
+        sha256: "f71e239ba36705564b5bf2d2ffd07eece07b8e3f2bbf6d2c99d8df856339ac19",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "sensevoice-small-configuration.json",
+        model: "sensevoice-small",
+        local: "configuration.json",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/configuration.json",
+        bytes: 396,
+        sha256: "02810a7f8e9e8aee10370a265f7e799728ce25b4c00cdbf4602b303ee395a38e",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "sensevoice-small-am.mvn",
+        model: "sensevoice-small",
+        local: "am.mvn",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/am.mvn",
+        bytes: 11_203,
+        sha256: "29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "sensevoice-small-tokens.json",
+        model: "sensevoice-small",
+        local: "tokens.json",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/tokens.json",
+        bytes: 352_064,
+        sha256: "a2594fc1474e78973149cba8cd1f603ebed8c39c7decb470631f66e70ce58e97",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "sensevoice-small-tokens.model",
+        model: "sensevoice-small",
+        local: "chn_jpn_yue_eng_ko_spectok.bpe.model",
+        upstream: "https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/chn_jpn_yue_eng_ko_spectok.bpe.model",
+        bytes: 377_341,
+        sha256: "aa87f86064c3730d799ddf7af3c04659151102cba548bce325cf06ba4da4e6a8",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-model.pt",
+        model: "fa-zh",
+        local: "model.pt",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/model.pt",
+        bytes: 158_469_618,
+        sha256: "f34ede558af831fb504206b25f1c2f27ca2f77753c26c4dd38d03323153b6f73",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-config.yaml",
+        model: "fa-zh",
+        local: "config.yaml",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/config.yaml",
+        bytes: 2_455,
+        sha256: "bf673207f2a2e2263403d64adec49666166c047dc74bc03153b0e7882f8d09b4",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-configuration.json",
+        model: "fa-zh",
+        local: "configuration.json",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/configuration.json",
+        bytes: 448,
+        sha256: "fbb37220a629e1eb5468c8486fcd5f5650bc0817b28551530e5485db41662c73",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-am.mvn",
+        model: "fa-zh",
+        local: "am.mvn",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/am.mvn",
+        bytes: 11_203,
+        sha256: "29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-tokens.json",
+        model: "fa-zh",
+        local: "tokens.json",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/tokens.json",
+        bytes: 93_676,
+        sha256: "2b20c2b12572d682afff84ce1c8d560f67b8b32a4c1f21567411d141ed352127",
+        licence: "Apache-2.0",
+    },
+    ChineseSpeechModel {
+        id: "fa-zh-seg-dict",
+        model: "fa-zh",
+        local: "seg_dict",
+        upstream: "https://modelscope.cn/models/iic/speech_timestamp_prediction-v1-16k-offline/resolve/v2.0.4/seg_dict",
+        bytes: 8_287_834,
+        sha256: "59a2ef803a3f1648ad03a2e1480db1c1ee0c0d7dc4ef4dbd16cea33944329022",
+        licence: "Apache-2.0",
+    },
+];
 
 /// The Audio page's Concat sounds: the list of them, read the first time
 /// the shelf is asked for and never at startup. The schema, and where the
