@@ -155,3 +155,20 @@ Windows 的构建与启动验证检的是「这套代码在 Windows 上能不能
 - 同理，PATH 里只有 ~orch.cmd~ 时会话启动会报 ~spawnSync orch ENOENT~。
 
 这两条该报给上游或记进我们的未决清单；在修好之前，Windows 侧的 orch 派发必须带上面两个环境变量。
+
+** 2026-12-06 Windows 侧 orch 派发的第三个缺陷
+
+lamaison 上 `orch run` 两个驱动都派不出去：
+
+- ~herdr~：~hc~ 启动 ~pi~ 失败，因为 Windows 上 ~pi~ 只有 ~.CMD~ 垫片，而 orch 把整份任务书当成**一个带换行的 argv** 传入，批处理接不了。
+- ~plain~：~dist/drivers/plain.js~ 里 ~LEGACY_WORKER_COMMAND~ 硬编码成 ~codex~，本机没有 codex。
+
+根治方向是原生 ~pi.exe~ 垫片（只把垫片目录临时前置到 PATH，不动全局）。若垫片不成，退路是保留 orch 的全部闸门（managed worktree、`:FILES:` 审计、分支、integrate），只把 worker 启动换成 ~hc~；这种情况必须在文档里写明「orch 的 spawn 层未验证」，避免后人误以为是 ~orch run~ 跑通的。
+
+** 2026-12-06 Windows 构建的实测口径
+
+- ~cargo build --profile quick -p concat~ 在真机 ~Finished in 1m12s~，exe 237 MB。
+- 起窗判据用日志行 ~start done in 1.49 s · the window is up~（~%LOCALAPPDATA%\app.concat.editor\logs~），不是看进程存活。
+- ONNX Runtime 是**装载期**依赖：~onnxruntime.dll~ 从 exe 同目录加载，是 ~copy-dylibs~ 造的符号链接，指向本地 NuGet 布局的 1.28.0；与 PATH 无关。因此清单要按 1.28.0 记，并注明来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载。
+- 但「窗口起来」不证明 ORT ABI 兼容：~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28.0 不一致，只有在真正推理时才会暴露。3.7 标 done 之前必须有一条载入 ort 的最小验证。
+- FFmpeg 的 7 个 DLL 只从 PATH 解析，而 ~build-env.ps1~ 的 PATH 拼接缺陷会让直接启动报 ~0xC0000135~（DLL not found）。这一条对复现比 build 通过更重要。
