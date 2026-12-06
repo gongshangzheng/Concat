@@ -255,6 +255,14 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .idempotent(),
         method(
+            "speech_candidates",
+            "Find the gaps a read-aloud can be cut on",
+            "Reports where a spoken clip can be cut without losing a word: silences between sentences, pauses inside one, and - when an energy envelope is passed - breaths. Each candidate carries the source span and the in/out points to cut at, never crossing a sentence. Takes the transcript's per-character times and, optionally, an envelope of dBFS points; changes nothing.",
+            "speech.candidates",
+            Raw,
+        )
+        .reading(),
+        method(
             "edit_apply",
             "Apply an edit",
             "Applies any one edit command to an open project, as one undoable step. `command` is an object tagged by `op` - every edit the window can make is one, with the same limits and refusals; the typed tools below are the common ones. `{\"op\": \"batch\", \"commands\": [...]}` applies several commands as one atomic, undoable step: all land or none does, and `createdId` is the last id minted inside. A refusal comes back as the sentence the window would show, with nothing changed. Returns the project summary; a command that creates something puts its id in `createdId`.",
@@ -1015,6 +1023,21 @@ mod tests {
                 json!({ "location": "/tmp", "name": "Cut", "video": { "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 } }),
             ),
             ("project_open", json!({ "path": "/tmp/Cut" })),
+            (
+                "speech_candidates",
+                json!({
+                    "path": "/tmp/Cut",
+                    "clipId": "c1",
+                    "transcript": {
+                        "timing": "fuse",
+                        "source": "sample",
+                        "chars": [
+                            { "ch": "你", "startMs": 0.0, "endMs": 180.0 },
+                            { "ch": "好", "startMs": 180.0, "endMs": 360.0 }
+                        ]
+                    }
+                }),
+            ),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
             ("timeline_read", json!({ "path": "/tmp/Cut" })),
