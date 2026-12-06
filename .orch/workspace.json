@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "paths": [
+    {
+      "path": "src/target",
+      "mode": "link",
+      "source": "src/target"
+    }
+  ],
+  "integration": {
+    "buildCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo build --profile quick -p concat'",
+    "typecheckCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo check --profile quick -p concat-host -p vedit-templates'",
+    "verifyCommand": "bash -lc 'source .cargo-env.sh && cd src && cargo test --profile quick -p concat-host --test templates_bundled_fonts'",
+    "tester": {
+      "enabled": false,
+      "profile": "tester",
+      "testPatterns": [
+        "src/crates/vedit-*/tests/**"
+      ]
+    }
+  }
+}
