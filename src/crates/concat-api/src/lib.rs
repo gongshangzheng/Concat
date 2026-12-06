@@ -300,7 +300,12 @@ impl Api {
     /// An API over this machine's app directories, reporting its jobs
     /// through `events`.
     pub fn new(events: EventSink) -> Result<Api, String> {
-        Ok(Api::with_dirs(AppDirs::locate()?, events))
+        let dirs = AppDirs::locate()?;
+        // The first launch of a build that carries template bundles puts
+        // them in the library before `template.list` can ask; see
+        // concat-host's templates.rs.
+        concat_host::templates::seed_bundled(&dirs.config);
+        Ok(Api::with_dirs(dirs, events))
     }
 
     /// An API over the given directories: a test's scratch, or an embedder

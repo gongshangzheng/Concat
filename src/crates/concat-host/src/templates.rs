@@ -97,6 +97,14 @@ pub fn templates_dir(config: &Path) -> PathBuf {
     config.join("templates")
 }
 
+/// Copies the templates this build carries into the person's library, once.
+pub fn seed_bundled(config: &Path) {
+    match vedit_templates::seed(config) {
+        Ok(report) => log::info!("templates: seeded {:?}", report.seeded),
+        Err(error) => log::warn!("templates: not seeded: {error}"),
+    }
+}
+
 /// Packs the given document into a new template bundle, in `frame`.
 ///
 /// `project_path` is where the document's media paths currently resolve; it
@@ -307,6 +315,7 @@ pub fn instantiate(
     let bundle = PathBuf::from(template);
     let info = read_info(&bundle)?;
     let document = read_document(&bundle)?;
+    vedit_templates::check_bundled_fonts(&bundle, &document.fonts)?;
 
     let unfilled = info
         .slots

@@ -29,6 +29,8 @@ concat-worker = { path = "crates/concat-worker" }
 concat-doc = { path = "crates/concat-doc" }
 concat-import = { path = "crates/concat-import" }
 concat = { path = "crates/concat" }
+# The explainer template bundles Concat ships; see concat-host's templates.rs.
+vedit-templates = { path = "crates/vedit-templates" }
 
 # float_roundtrip: every number a save writes is read back as the same
 # number. Without it the parser is faster and a last digit off for about

@@ -1,0 +1,24 @@
+{"concat-project":1,
+"mint":{"0":11},
+"view":{"showing":"tl1","tabs":["tl1"]},
+"fonts":[{"family":"Noto Sans CJK SC","path":"assets/NotoSansCJKsc-Concat.otf"}],
+"media":{
+  "m6":{"path":"assets/background.mp4","name":"讲解底图","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080}},
+  "m7":{"name":"主讲人画面","length":5644800000,"rate":{"num":30,"den":1},"size":{"width":1920,"height":1080},"has_sound":true,"placeholder":true}
+},
+"sequences":{
+  "tl1":{"name":"讲解 · 打样","frame":{"width":1920,"height":1080,"rate":{"num":30,"den":1}}}
+},
+"lanes":{
+  "t2":{"sequence":"tl1","order":"i"},
+  "t3":{"sequence":"tl1","order":"r"},
+  "t4":{"sequence":"tl1","order":"v"},
+  "t5":{"sequence":"tl1","order":"x"}
+},
+"items":{
+  "c8":{"lane":"t2","start":0,"len":5644800000,"content":{"media":{"media":"m6"}},"name":"讲解底图"},
+  "c9":{"lane":"t3","start":0,"len":5644800000,"content":{"media":{"media":"m7"}},"name":"主讲人画面"},
+  "c10":{"lane":"t4","start":352800000,"len":3245760000,"content":{"title":{"content":"三步讲清一个概念","font_family":"Noto Sans CJK SC","font_size":0.082,"plate":"#050a1496","plate_padding_x":0.026,"plate_padding_y":0.016,"plate_radius":0.022}},"name":"三步讲清一个概念","picture":{"offset_y":-0.18}},
+  "c11":{"lane":"t4","start":3739680000,"len":1693440000,"content":{"title":{"content":"把复杂的事讲简单","font_family":"Noto Sans CJK SC","font_size":0.045,"font_weight":500,"color":"#d0dcee"}},"name":"把复杂的事讲简单","picture":{"offset_y":0.18}}
+}
+}
