@@ -306,10 +306,19 @@ keeps working with ORT's folder off `PATH` (it is beside the exe), so
 A note for anyone driving the OpenSpec/orch workflow from Windows, because both
 tools resolve differently there:
 
-- **openspec** must be reached through Node:
-  `OPENSPEC_BIN=node` and `OPENSPEC_CLI_ARGS=["<repo>\node_modules\openspec\build\cli\index.js"]`
-  (or wherever `openspec.js` lives). Left to itself, orch spawns `openspec`,
-  which is a `.cmd` shim, and gets `spawn ENOENT`.
+- **openspec** must be reached through Node, with the paths it was measured
+  with on this machine:
+
+  ```
+  OPENSPEC_BIN=node
+  OPENSPEC_CLI_ARGS=[C:\Users\xinyu\AppData\Roaming\npm\node_modules\@fission-ai\openspec\bin\openspec.js]
+  ```
+
+  Left to itself, orch spawns `openspec`, which is a `.cmd` shim, and gets
+  `spawn ENOENT`. A global npm install exposes openspec as
+  `openspec.cmd` / `openspec.ps1` under the npm prefix; nothing under
+  `D:\DevCache` (the Rust toolchain's `CARGO_HOME` / `RUSTUP_HOME`) has
+  anything to do with it.
 - **pi** ships only `.CMD`/`.ps1` shims, and `hc`/`orch` refuse to hand a batch
   file an argument containing a line break (`is a batch file: it can't take an
   argument with a line break`). A native `pi.exe` shim breaks the tie:
@@ -366,7 +375,30 @@ plan, not a measurement. Run it on the fork with `Build app` (workflow_dispatch,
 `ref: <branch>`) and read the `windows-x86_64`, `macos-arm64` and
 `macos-x86_64` jobs.
 
-## 10. Not verified
+## 10. How this was produced
+
+Two different dispatch paths produced this page, and they are worth keeping
+apart when this is re-run:
+
+- **The measurements** (the 4m 02s `check`, the 1m 12s `build`, the two launch
+  smokes, the ONNX Runtime probe) were taken by an executor working in the main
+  checkout `D:\code\concat`, at commit `96370c57`. At that time neither of
+  orch's two drivers worked on Windows, so it was started by hand with
+  `hc run` rather than by `orch run`; its raw record is `D:\concat-deps`
+  (`exec-3.7-results.md`, the build logs, the app log), outside the repository.
+- **This document** was written by an executor that `orch` dispatched:
+  `orch run migrate-vedit-features-to-concat --task
+  id:7feb814f-b136-49d5-8b8b-925d0e5bd415 --driver herdr --headless`, in the
+  worktree `C:\Users\xinyu\.worktrees\concat\orch-migrate-vedit-features-to-concat-3.7`,
+  on branch `orch/migrate-vedit-features-to-concat/3.7`, as commit `6f6411e4`
+  (this section's revision is a later commit on the same branch). It re-read
+  the measurements rather than repeating them; no build was run for it.
+
+The distinction matters because only the second path is reproducible from the
+repository: the first one's scripts and logs live in `D:\concat-deps`, which is
+not committed.
+
+## 11. Not verified
 
 Stated plainly, so nobody reads more into the results above than they say:
 
