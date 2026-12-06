@@ -398,13 +398,13 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 :END:
 Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建：cargo check --profile quick -p concat Finished 4m02s；cargo build --profile quick -p concat Finished 1m12s；产物 src\target\quick\concat.exe 237464064 B。起窗判据用日志行而非进程存活：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 中 '12:30:30.388 INFO start done in 1.49 s · the window is up'，窗口标题 Concat，存活 16.9s 后正常关闭。ONNX Runtime：onnxruntime.dll 是装载期依赖，从 exe 同目录加载，该文件为 copy-dylibs 造的符号链接 → D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B），与 PATH 无关；ABI 探针 cargo test -p concat-infer 2 passed，仓库外探针 ort::init().commit()==true、Session::builder() ok、commit_from_memory(非模型) 返回 ORT 自身 protobuf 报错。另一实测：FFmpeg 的 7 个 DLL 只从 PATH 解析，PATH 未修时启动报 0xC0000135，修好后 2.24s 起窗。orch integrate --dry-run 审计 changed_files 仅 docs/windows-build.md，out_of_scope=0。文档 docs/windows-build.md 286 行覆盖工具链损坏修复（rustup toolchain install --force）、FFmpeg PATH 陷阱、ORT 版本与来源、以及四个 Windows 独占缺陷（openspec 需 OPENSPEC_BIN=node + OPENSPEC_CLI_ARGS；pi 需原生 exe 垫片；plain 驱动硬编码 codex；managed worktree 首启卡在 pi 的 Trust 提示）。Uncovered 如实记录：CI 未触发、本机无有效 ONNX 模型故 Session/Run 未走通、无中文素材故打开/转写/气口/导出四步未测、app profile 与安装包未构建、Vulkan 未装。
 
-* TODO M3 编辑语义
+* DOING M3 编辑语义
 :PROPERTIES:
 :ID: 0bcd7add-b327-4096-926d-c58f6faba5ac
 :END:
 在转写与气口之上建立审片语义：逐字裁剪、稿件对照、词表校对与审片反馈。这一阶段的产物决定中文口播是否真的比 vedit 好用。
 
-** TODO 逐字审片裁剪命令
+** DONE 逐字审片裁剪命令
 :PROPERTIES:
 :ID: 9f34eb7e-e4fb-4d6d-8a48-336d18543c58
 :DEPENDS_ON: e04ce820-236e-4fc3-9500-52912d44584c
@@ -414,6 +414,14 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 新增 ~src/crates/vedit-editorial~ 与对应文档命令：由词级锚点生成批量裁剪，同步画面、人声轨与字幕，一次撤销。
 **** Acceptance Criteria
 ~cargo test -p vedit-editorial~ 覆盖删除单字、删除跨句区间、锚点失效三种情形；应用后相邻词完整；一步撤销全还原；锚点失效整批拒绝。
+*** Evidence
+**** [PASS] 2026-12-06T17:56:46.350Z 逐字裁剪以一份 Batch 交付：画面/人声/字幕同步、一次 undo、复跑测试 41/63/89 全绿；e2e 删第一句 20.000s→10.400s
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 32c443eedc962fe78ff91dc08e29922acdbe3c73b846e6e64099e2d93f6ecf20
+:RECORDED_AT: 2026-12-06T17:56:46.350Z
+:END:
+4.1 交付并已合并进 vedit-zh（合并提交 85c7fba2）。结论：vedit-editorial 把「删掉这些字/这些气口/除这些字之外」变成一份 Vec<Command>，用一个 Batch 同时剪画面、人声轨与字幕，一次事务一次 undo；concat-doc 的命令集一个变体都没加（复用 Batch/TrimClip/SplitClips/RemoveClips），编辑器.cut 是同步只读规划，回复里的 batch 原样交给 edit.apply。 | 范围：15 个文件 +3923/-2。:FILES: 内：src/crates/vedit-editorial/**（Cargo.toml、README、src/{lib,plan,ask,snapshot,captions}.rs、tests/plan.rs）、concat-doc/src/commands/mod.rs（未改语义，仅按需）、concat-api/src/contract.rs（+5）。越界（已记账）：concat-api/src/{lib.rs,message.rs,editorial_tests.rs}、concat-api/Cargo.toml、src/Cargo.toml 一行成员、src/Cargo.lock +10 —— 理由同 3.5：方法体与请求类型放不进 contract.rs。 | 本机实测（Planner 独立复跑，合并后的 vedit-zh）：cargo test -p vedit-editorial = 13 + 27 + 1 doctest = 41 passed 0 failed；cargo test -p concat-api --features schema = 63 passed；cargo test -p concat-doc = 89 passed；cargo check -p concat -p concat-cli = exit 0。executor 另做了真实素材 e2e：用 sample.wav 转录建工程，删第一句 = 计划 removed 9.600 s，导出 20.000 s → 10.400 s（差 9.600 s，一帧 0.033 s 内）；字幕被删句子的字串消失、剩余 3 条 cue 逐条覆盖各自语音；画面与人声各两段且起止相同；undo 一次后文档与 project.concat 除 id 计数器 mint（14→16，模型规则：id 永不重用，用不含裁剪的普通 splitClips 可复现同样 diff）外逐字节相同。新增关键用例：one_character_is_taken_out_of_the_picture_the_voice_and_the_caption_and_undone_in_one_step、a_cut_that_runs_out_of_one_sentence_and_into_the_next_is_one_span、an_anchor_the_snapshot_does_not_hold_is_refused_by_name。 | 环境记账：4.1 合并后第一次 gate 变红（ED/API/CHECK=101），报错落在 serde_json-1.0.151 自己的源码里（unresolved import self::fmt::Write、Error 未实现 Display/Debug），与本次改动无关；原样重跑一次即 ED=0 API=0 DOC=0 CHECK=0（ed 34.67s、api 1m30s）。这类「一次红、重跑绿」的构建抖动已在本机出现过三次（cc-rs/cl.exe 退出码 2、本次 serde_json），结论：单次红不足以判定合并损坏，须重跑确认。未验证：窗口 --profile app；无 editorial.cut 的 MCP 工具（concat-mcp 工具清单是手写表，不在 :FILES:）；linkage 打开时按名拒绝而非支持；只量了 30 fps；未跑整树 cargo test --workspace。偏差声明：本次 worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
 
 ** TODO 稿件对照
 :PROPERTIES:
