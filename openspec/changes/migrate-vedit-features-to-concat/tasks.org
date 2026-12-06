@@ -174,7 +174,7 @@ vedit .agents/skills/video-delivery-qa 已改为吃 Concat 产物（提交 f201f
 :END:
 multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-covers.mjs 成功，产出 cover-16x9 1920x1080、cover-3x4 1200x1600、cover-4x3 1600x1200，manifest 写入 covers-manifest.json（需先 pnpm install 与 playwright chromium-headless-shell，已就位）。long-video-clipper：新增 scripts/concat-import.mjs（提交 c453c81），经 concat-cli api 的 JSON-RPC 导入媒体并 addClipsInSequence、project.save。实测：两段 4s 素材建工程 qa-import，project.concat 中 items 为 a(0,4s)、b(4s,4s)，导出 qa-import.mp4 时长 8.000s；追加同一段后再跑，items 变三条（0/4/8s）共 12s，说明同名工程是追加而非覆盖。SKILL.md 已补第 4b 节用法。
 
-* DOING M2 中文语音
+* DONE M2 中文语音
 :PROPERTIES:
 :ID: 16496a73-b5a2-49d2-9dc5-77f393d2727b
 :END:
@@ -406,13 +406,13 @@ CI 两个目标绿；真机记录版本、素材与四步操作结果；发现�
 :END:
 Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建：cargo check --profile quick -p concat Finished 4m02s；cargo build --profile quick -p concat Finished 1m12s；产物 src\target\quick\concat.exe 237464064 B。起窗判据用日志行而非进程存活：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 中 '12:30:30.388 INFO start done in 1.49 s · the window is up'，窗口标题 Concat，存活 16.9s 后正常关闭。ONNX Runtime：onnxruntime.dll 是装载期依赖，从 exe 同目录加载，该文件为 copy-dylibs 造的符号链接 → D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B），与 PATH 无关；ABI 探针 cargo test -p concat-infer 2 passed，仓库外探针 ort::init().commit()==true、Session::builder() ok、commit_from_memory(非模型) 返回 ORT 自身 protobuf 报错。另一实测：FFmpeg 的 7 个 DLL 只从 PATH 解析，PATH 未修时启动报 0xC0000135，修好后 2.24s 起窗。orch integrate --dry-run 审计 changed_files 仅 docs/windows-build.md，out_of_scope=0。文档 docs/windows-build.md 286 行覆盖工具链损坏修复（rustup toolchain install --force）、FFmpeg PATH 陷阱、ORT 版本与来源、以及四个 Windows 独占缺陷（openspec 需 OPENSPEC_BIN=node + OPENSPEC_CLI_ARGS；pi 需原生 exe 垫片；plain 驱动硬编码 codex；managed worktree 首启卡在 pi 的 Trust 提示）。Uncovered 如实记录：CI 未触发、本机无有效 ONNX 模型故 Session/Run 未走通、无中文素材故打开/转写/气口/导出四步未测、app profile 与安装包未构建、Vulkan 未装。
 
-** TODO 媒体时长口径：导入时长与真实时长不一致
+** DONE 时间单位钉死：tick 不是纳秒（所谓「导入时长 0.7056」的清算）
 :PROPERTIES:
 :ID: f8ed08b3-03b5-42c5-adf3-04d9b9aecb81
 :FILES: src/crates/concat-media/**,src/crates/concat-host/src/**,src/crates/vedit-editorial/src/snapshot.rs
 :END:
 
-** 结论：前提不成立（"0.7056 时长"是把 tick 当纳秒读的幻影）；交付单位回归测试并修正错写的事实
+结论：前提不成立（"0.7056 时长"是把 tick 当纳秒读的幻影）；交付单位回归测试并修正错写的事实。
 
 2026-12-06 从 4.1 的验收里冒出来的"导入时长是真实值的 0.7056"经 3.8 复查后**不成立**：`0.7056 = 705 600 000 / 10^9`，是把 concat-doc 的 tick 当成纳秒读造成的。实测三组数字（真 ffprobe）：sample.wav / 20 s mp4 / 20 s mov 的 ffprobe 与 `media.probe` 都是 20.000000 s，文档里记的 `media.length = 14 112 000 000` tick，按 `TICKS_PER_SECOND = 705 600 000` 读就是 20.000000 s；7 s 正弦 wav 同様。渲染侧 `concat-export/src/flatten.rs` 用同一个 `TICKS_PER_SECOND`——全树没有第二套时钟，模型与渲染器从来是同一把尺。所以 4.1 里那些 0.035 / 6.936 / 12.747 是把 tick 除以 10^9 得到的（正确读法 0.050 / 9.830 / 18.065 s），`captions.place` 没有压缩任何东西。
 
@@ -423,6 +423,14 @@ Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，3
 依然未验（留 Uncovered）：4.1 与 3.5 那两条时间覆盖的**完整 e2e 重跑**（本任务只证明了它们在同一把尺上成立），以及 `concat-host --lib` 里一条既有的 `logs::tests` 竞态失败（A/B 对照证明与本变更无关）。
 **** Acceptance Criteria
 跨 wav / mp4 / mov 的单位回归测试存在且通过；`media.probe` 与 ffprobe 相差 ≤1 帧；`media.length` 与 `TICKS_PER_SECOND` 的换算在测试里钉死；`vedit-editorial` 的 81 条测试在修正文档后仍全绿。
+*** Evidence
+**** [PASS] 2026-12-06T20:03:40.388Z 0.7056 实为 tick 当纳秒读；交付单位回归测试 3 passed，修正 4.2 假文档，81 条全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 36b2a6357234472b793022ef3bfef620f0ad3582462e3d118cbfe6202ee23ff8
+:RECORDED_AT: 2026-12-06T20:03:40.388Z
+:END:
+3.8 结论：立项前提不成立——0.7056 是把 concat-doc 的 tick 当纳秒读造成的幻影，文档时钟一直是真实 20.000 s（14 112 000 000 tick / TICKS_PER_SECOND 705 600 000），渲染侧 flatten.rs 用同一个 TICKS_PER_SECOND，全树没有第二套时钟。交付：concat-host/src/media_duration_tests.rs（256 行 3 用例，跨 wav/mp4/mov）+ lib.rs 两行注册，生产代码零改动；反向自检（期望改成纳秒口径会红在 left: 14112000000 / right: 20000000000）。第二个提交只改 vedit-editorial/src/snapshot.rs 模块文档（+14/-6，全为 //! 注释行），把 4.2 写死的 0.7056 假事实换成 tick 的故事，Pace::is_own() 的 fail-closed 保留。Architect 复核：media_duration_tests 3 passed / vedit-editorial 81 passed，均 exit 0。未验：4.1 与 3.5 的时间覆盖 e2e 未重跑（只证明同一把尺）；concat-host --lib 的 logs::tests 竞态失败为既有（A/B 208/1/4 同一条）。合并提交 059c293d。
 
 * DOING M3 编辑语义
 :PROPERTIES:
