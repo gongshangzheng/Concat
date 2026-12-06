@@ -1,0 +1,4 @@
+network probes
+000 https://modelscope.cn
+000 https://hf-mirror.com
+000 https://pypi.tuna.tsinghua.edu.cn/simple
