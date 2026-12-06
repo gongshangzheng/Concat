@@ -158,6 +158,14 @@ multi-ratio-cover：对 Concat 导出成片（8.000s, 1920x1080）跑 generate-c
 在同一段二十秒中文口播上比较 SenseVoice-small 与 Paraformer 加 FSMN-VAD 加 CT-Punc：口语词保留、标点质量、字级时间戳偏差、模型体积与耗时。
 **** Acceptance Criteria
 实验脚本与结果表入仓；给出选型结论并回写 design 的 D4；结论含三项指标的实测数值。
+*** Evidence
+**** [PASS] 2026-12-06T03:13:13.850Z SenseVoice 选型完成，标点 0.727、时间戳 MAE 173.3ms、体积 896.5MiB
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3822e9e5eef57b89a7854e2237516d6335e5beb333bdc1148eda37c674f3e059
+:RECORDED_AT: 2026-12-06T03:13:13.850Z
+:END:
+同一段 20 秒中文口播（macOS Tingting TTS，16 kHz 单声道）上完成 A/B：SenseVoice-small 与 Paraformer+FSMN-VAD+CT-Punc 的口语词保留均为 3/3；标点 F1 分别为 0.727/0.636；字级时间戳 MAE 分别为 173.3/127.1 ms（P95 320/280 ms）；模型体积 896.5/1134.4 MiB；热推理中位耗时 3.98/10.13 s。结论为转写与标点用 SenseVoice-small，逐字边界再用 Fa-zh 强制对齐精修。实验脚本、结果表与修正记录见 experiments/model-ab/，D4 已回写。提交 89a8b81e02358a4e5f66b11dbd022f1adae7e3de。
 
 ** TODO 模型镜像与清单条目
 :PROPERTIES:
