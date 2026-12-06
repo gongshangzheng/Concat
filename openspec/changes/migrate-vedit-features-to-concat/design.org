@@ -180,3 +180,16 @@ lamaison 上 `orch run` 两个驱动都派不出去：
 新增隐患：worker 在 managed worktree **首次启动**时，pi 会弹交互式 `Trust project folder?`，orch 不会替它回答，worker 静默卡住。批量派发时必须由人应答（`hc keys <terminal> enter`），否则整批假死。
 
 3.7 的结论口径确定为「窗口可起 + ORT 运行时 ABI 可调用」，并注明真机没有有效 ONNX 模型，`Session/Run` 未走通，真正推理归 3.3 交付后验。ORT 探针证据：仓库外 `ort-probe` 里 `ort::init().commit() == true`、`Session::builder()` 成功、`commit_from_memory` 喂非模型时返回 ORT 自己的 protobuf 报错——证明 dll 被调用到 ABI 层，而不只是解析了 import 表。
+
+** 2026-12-06 ONNX 导出与数值等价（3.3 的实测）
+
+权重格式是这条链路真正的前置条件：~models-v1~ 原先镜像的是 ModelScope 的 PyTorch ~model.pt~，而引擎经 ~ort~ 只吃 ONNX。导出后做了逐帧逐字的等价核对（同一段 20 秒中文 TTS 口播，sha256 ~8525e2b9…f90db9~）：
+
+- 文本：PyTorch 与 ONNX 逐字相同，54 字，agree=true
+- SenseVoice logits：337 帧，最大绝对差 ~1.37e-4~，argmax 不一致 0 处
+- 字级时间戳：54 字逐字对比，最坏差 **0.0 ms**，阈值 50 ms
+- 对齐器张量：~us_alphas~ 最大差 1.41e-6，~us_peaks~ 8.52e-6，fire 位置完全一致
+
+结论：ONNX 导出与 PyTorch 前向在该素材上等价，可以直接作为引擎侧权重。这条比"模型能跑"强得多——它排除了导出图中静默精度损失的可能。
+
+清单按 Windows 侧的实测补充：~onnxruntime.dll~ 是装载期依赖，Windows 上以 exe 同目录符号链接指向本地布局的 1.28.0，来源是 ~ORT_LIB_LOCATION~ 而非 ort-sys 自下载；~ort-sys~ 2.0.0-rc.13 期望的版本可能与 1.28 不一致，因此"窗口能起"不构成 ORT 可用的证明，必须有一条载入 ort 的最小验证（3.7 已做，见其 evidence）。

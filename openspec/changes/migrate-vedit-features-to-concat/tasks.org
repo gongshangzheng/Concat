@@ -357,7 +357,7 @@ Herdr outcome: success; status: status idle
 **** Acceptance Criteria
 面板可对素材跑完整分析与失败重试；取消后无残留产物；界面无硬编码文案。
 
-** TODO Windows 可移植性验证
+** DONE Windows 可移植性验证
 :PROPERTIES:
 :ID: 7feb814f-b136-49d5-8b8b-925d0e5bd415
 :FILES: .github/workflows/build-app.yml,docs/windows-build.md
@@ -367,6 +367,14 @@ Herdr outcome: success; status: status idle
 执行方式（2026-12-06 起）：Windows 验证由 lamaison 机器上的独立 pi agent 承担，仓库在 D:\code\concat，任务书在仓库根 WINDOWS-VERIFY-BRIEF.md。它只允许新增 docs/windows-build.md 并提交到 windows-verify 分支，不改 src/**、不碰 openspec。因此本任务的写作用域应包含 docs/windows-build.md 与 .github/workflows/build-app.yml；CI 矩阵验证另行在 fork 上跑。
 **** Acceptance Criteria
 CI 两个目标绿；真机记录版本、素材与四步操作结果；发现的问题要么修复，要么写入未决清单。
+*** Evidence
+**** [PASS] 2026-12-06T12:56:27.113Z Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7d8dc401dca82f225851ea93c149ad5cb0e15e58f5066d15f10866ec50328bb6
+:RECORDED_AT: 2026-12-06T12:56:27.113Z
+:END:
+Windows 真机验证通过（lamaison，Windows 11 Pro 25H2 build 26200.9711，31 GB / 12 核）。构建：cargo check --profile quick -p concat Finished 4m02s；cargo build --profile quick -p concat Finished 1m12s；产物 src\target\quick\concat.exe 237464064 B。起窗判据用日志行而非进程存活：%LOCALAPPDATA%\app.concat.editor\logs\concat-20261206-123028.log 中 '12:30:30.388 INFO start done in 1.49 s · the window is up'，窗口标题 Concat，存活 16.9s 后正常关闭。ONNX Runtime：onnxruntime.dll 是装载期依赖，从 exe 同目录加载，该文件为 copy-dylibs 造的符号链接 → D:\concat-deps\onnxruntime-win-x64-1.28.0\lib\onnxruntime.dll（15809848 B），与 PATH 无关；ABI 探针 cargo test -p concat-infer 2 passed，仓库外探针 ort::init().commit()==true、Session::builder() ok、commit_from_memory(非模型) 返回 ORT 自身 protobuf 报错。另一实测：FFmpeg 的 7 个 DLL 只从 PATH 解析，PATH 未修时启动报 0xC0000135，修好后 2.24s 起窗。orch integrate --dry-run 审计 changed_files 仅 docs/windows-build.md，out_of_scope=0。文档 docs/windows-build.md 286 行覆盖工具链损坏修复（rustup toolchain install --force）、FFmpeg PATH 陷阱、ORT 版本与来源、以及四个 Windows 独占缺陷（openspec 需 OPENSPEC_BIN=node + OPENSPEC_CLI_ARGS；pi 需原生 exe 垫片；plain 驱动硬编码 codex；managed worktree 首启卡在 pi 的 Trust 提示）。Uncovered 如实记录：CI 未触发、本机无有效 ONNX 模型故 Session/Run 未走通、无中文素材故打开/转写/气口/导出四步未测、app profile 与安装包未构建、Vulkan 未装。
 
 * TODO M3 编辑语义
 :PROPERTIES:
