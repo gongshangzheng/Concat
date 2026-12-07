@@ -57,11 +57,22 @@ bash these scripts are tested against. Run the gates with Git Bash explicitly:
 
 `*.sh text eol=lf` only governs the checkout side, so it does not reach files
 already sitting in a working tree: on a checkout made before that rule existed,
-`git checkout -- '*.sh'` is what rewrites them, and until it is run the very
-defect the rule prevents is still there - a CRLF script breaks the inline `awk`
-programs inside it, under `set -e` the gate dies with no output and exit 1. That
-happened once to a merge gate; a gate that is red for a checkout reason is worse
-than a slow one, because it teaches everyone to re-run it.
+`git checkout -- '*.sh'` is what rewrites them. Two different things make a
+gate die without saying why, and they are worth telling apart:
+
+- A CRLF script run by the **WSL bash** on PATH stops at parse time
+  (`$'
+': command not found`, exit 2) - the inline `awk` programs are what
+  breaks first once `set -e` is in play. `eol=lf` is the fix.
+- **Git Bash cannot be started from a non-console child shell.** In a detached
+  background job the call fails with exit 1 and *no output at all*, down to
+  `bash.exe -c "echo hi"`; `Start-Process` gets it running but its redirected
+  stdout comes back empty. So the drift guard is run in a foreground shell (it
+  takes about a second) or through `hc run`, never from inside a background
+  job's shell.
+
+A gate that is red for a reason it cannot name is worse than a slow one: it
+teaches everyone to re-run it instead of reading it.
 
 ## Integration preconditions
 
