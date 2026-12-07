@@ -567,6 +567,100 @@ pub enum Request {
         patch: Option<ReviewNotePatch>,
     },
 
+    /// The script against the recording: what the read-through says the voice
+    /// skipped, what the voice said that the script does not, the halves begun
+    /// again, and the phrases the script repeats on purpose.
+    ///
+    /// A read-only question, like `speech.candidates` and `editorial.cut`: the
+    /// answer is a report and nothing is written, so there is no undo step to
+    /// make and no document that can be left half changed. `script` is the
+    /// read-through copy as plain text - one paragraph or many, line breaks and
+    /// punctuation and all - and `transcript` is what was heard, character by
+    /// character timed.
+    ///
+    /// The two texts are lined up by character, not by word: Chinese has no
+    /// spaces to split on. Before they are, the whitespace is dropped from both
+    /// and full-width is read as half-width, and nothing else about the text is
+    /// rewritten - no homophone is repaired and no character guessed at - so a
+    /// finding is always quoted back as it was typed. Punctuation is kept in the
+    /// quote and left out of the alignment, because a comma a writer typed is not
+    /// a comma a voice made.
+    ///
+    /// **A finding about the script has no time of its own.** Words nobody said
+    /// have no milliseconds, and inventing one would put a cut in the wrong
+    /// place: a `missing` item carries its place in the script and the two
+    /// stretches that did match either side of it, with the times those were
+    /// heard at, and its `time` is absent. Every other kind was heard, twice or
+    /// once, and carries its own.
+    ///
+    /// The request names a clip because the report's times are on that clip's
+    /// clock, and because the clip's pace is what makes a millisecond of the
+    /// recording a millisecond of the timeline: a clip that does not play at 1×
+    /// is refused by name rather than compared against a clock that moved.
+    #[serde(rename = "script.compare")]
+    ScriptCompare {
+        /// The project folder.
+        path: String,
+        /// The clip the transcript was made from: the clip the report's times are
+        /// counted from, and the clip whose pace the comparison is valid at.
+        clip_id: String,
+        /// What was heard, with the time of every character.
+        transcript: TranscriptInput,
+        /// The script the voice read from, as typed: every line, every comma.
+        script: String,
+        /// The thresholds the comparison is judged by, over the defaults field by
+        /// field; the reply says which values actually applied.
+        #[serde(default)]
+        limits: Option<ScriptLimitsChange>,
+    },
+
+    /// The places a project's word list thinks the transcript spelled wrong: a
+    /// homophone for the word that was meant, a name heard as the word it sounds
+    /// like, an acronym typed in the wrong case.
+    ///
+    /// `vocabulary` is the list as text, one term to a line - the one shape this
+    /// method takes, and exactly what a word list file holds: `correct=variant,variant`,
+    /// `#` beginning a comment, a blank line for nothing, and `| case` on a term
+    /// whose letters' case is part of the word. A line that is not a term, or one
+    /// that spells a word the list already spells, is refused by name with its
+    /// line number, and nothing is suggested from a list that was not accepted.
+    ///
+    /// A read-only question too: no command is made and nothing is written. Every
+    /// suggestion carries where it is in the transcript, when it was said, what is
+    /// written there now and what the list would write instead, how sure the list
+    /// is and why - and `preselected`, which says whether this build would tick
+    /// its box: only an unmarked suggestion at or above the crate's own confidence
+    /// is ticked, so a one-character hit is offered at 0.35 and left to a person.
+    ///
+    /// `path` and `clipId` name the timeline the answer is made against, and that
+    /// timeline's snapshot is always read: the clip has to be one of the
+    /// project's and to play at 1×, because the times are the recording's and a
+    /// subtitle rewrite aimed at a clip that moved under them lands on the wrong
+    /// words. `snapshot` says what the suggestions are placed against: with it, a
+    /// suggestion a cue says is given that cue and its characters, and one no cue
+    /// says - or one a cue says twice - is marked as a conflict rather than left
+    /// to look applicable; without it the words are previewed alone, `cue` is
+    /// absent on every one of them, and nothing is marked for the lack of a
+    /// timeline to place them in.
+    #[serde(rename = "vocab.suggest")]
+    VocabSuggest {
+        /// The project folder.
+        path: String,
+        /// The clip the transcript was made from: the clip the suggestions' times
+        /// are counted from, and the clip whose pace the answer is valid at.
+        clip_id: String,
+        /// What was heard, with the time of every character.
+        transcript: TranscriptInput,
+        /// The word list, as text: one term to a line, as a word list file has
+        /// them.
+        vocabulary: String,
+        /// Whether to place every suggestion in the timeline's cues: `true` for a
+        /// subtitle proofread, `false` for a preview of the words alone; `false`
+        /// when absent.
+        #[serde(default)]
+        snapshot: bool,
+    },
+
     /// Holds the picture a video or image clip shows at `time`: the clip
     /// is split there and the still laid between its halves, the rest of
     /// its lane moved on by the hold - one undo step. A video's frame is
@@ -936,6 +1030,10 @@ pub enum Reply {
     /// [`Request::ReviewNotes`]: every note as it stands, the one that changed,
     /// and the notes whose material has gone.
     Review(ReviewReport),
+    /// [`Request::ScriptCompare`]: the read-through, stretch by stretch.
+    Script(Box<ScriptReport>),
+    /// [`Request::VocabSuggest`]: what the word list would rewrite, and where.
+    Vocabulary(Box<VocabularySuggestions>),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -1964,7 +2062,7 @@ pub struct SourceIdentity {
     pub source_start: f64,
 }
 
-/// How the times handed to a [`CandidatesReport`] were measured.
+/// How the times handed to a report were measured.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2186,6 +2284,290 @@ pub struct EditorialLaneRole {
     pub track_id: String,
     /// What it was to the cut: `picture`, `voice`, `caption` or `other`.
     pub role: String,
+}
+
+// ----- the read-through and the word list ----------------------------------
+
+/// The six thresholds a comparison is judged by, for
+/// [`Request::ScriptCompare`], over the defaults where a field is given: a
+/// field left out keeps the default, and the reply reports the value that
+/// actually applied rather than the one asked for.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptLimitsChange {
+    /// How far the script and the voice may fall out of step, on both sides at
+    /// once, and still be the same words read slightly off; 1 when absent. At 2
+    /// a different word said in the place of another is absorbed as a misread
+    /// character, and a real skip and a real addition disappear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_gap_chars: Option<usize>,
+    /// How long a repeat must be, in characters, to be a clause begun again
+    /// rather than a word said twice by accident; 3 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_min_chars: Option<usize>,
+    /// The longest silence between two attempts at the same half, in
+    /// milliseconds; 800 when absent. The same words after a longer pause are
+    /// two mentions, not a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_max_gap_ms: Option<f64>,
+    /// The shortest phrase, in characters, a repeat of which counts as a
+    /// deliberate repetition rather than a stutter; 3 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_min_chars: Option<usize>,
+    /// How far apart in the script two copies of a phrase may be, in script
+    /// characters, and still be one deliberate repetition; 40 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_window_chars: Option<usize>,
+    /// The largest alignment table a comparison will build, in cells; 25 000 000
+    /// when absent. Two thousand characters against two thousand is four
+    /// million cells and runs in milliseconds; twenty thousand against twenty
+    /// thousand is four hundred million and is refused rather than run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cells: Option<usize>,
+}
+
+/// The thresholds that applied to a comparison.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptLimitsInfo {
+    /// How far the two texts may fall out of step and still be the same words.
+    pub merge_gap_chars: usize,
+    /// How long a repeat must be to be a clause begun again.
+    pub restart_min_chars: usize,
+    /// The longest silence between two attempts at the same half.
+    pub restart_max_gap_ms: f64,
+    /// The shortest phrase a deliberate repetition has.
+    pub repeat_min_chars: usize,
+    /// How far apart in the script two copies of a deliberate phrase may be.
+    pub repeat_window_chars: usize,
+    /// The largest alignment table it was allowed to build.
+    pub max_cells: usize,
+}
+
+/// What a stretch of the read-through is, for [`ScriptItem::kind`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptItemKind {
+    /// 对上了: the script has these words and the voice said them. Not a finding.
+    Matched,
+    /// 漏说: the script has these words and the voice does not.
+    Missing,
+    /// 多说: the voice has these words and the script does not - a slip, a
+    /// filler, a sentence read off the cuff.
+    Extra,
+    /// 半句重来: half a clause said, abandoned, and begun again.
+    Restarted,
+    /// 稿中有意重复: the script says the same words twice on purpose - a parallel
+    /// clause - and the voice said them twice too. Never a [`ScriptItemKind::Extra`].
+    #[serde(rename = "repeated")]
+    RepeatedInScript,
+}
+
+/// A stretch that did match, which a finding beside it points at: the two
+/// spans and when they were heard.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptAnchor {
+    /// The stretch in the script, counting its characters with the whitespace
+    /// left out.
+    pub script: CharacterRange,
+    /// The same stretch in the transcript's `chars`.
+    pub heard: CharacterRange,
+    /// When it was heard: from the first character's start to the last one's
+    /// end, in milliseconds from the start of the clip's sound.
+    pub time: SpanInfo,
+}
+
+/// One stretch of the read-through, in reading order.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptItem {
+    /// What it is.
+    pub kind: ScriptItemKind,
+    /// Where it is in the script; absent for an `extra`, which the script does
+    /// not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<CharacterRange>,
+    /// Where it is in the transcript; absent for a `missing`, which was never
+    /// heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<CharacterRange>,
+    /// When it was heard, in milliseconds; absent for a `missing`, and never
+    /// invented for one - words nobody said have no time, and a cut built on a
+    /// guess would land in the wrong place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<SpanInfo>,
+    /// The script it covers, quoted as the script has it; absent for an
+    /// `extra`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_text: Option<String>,
+    /// The words it covers, quoted as the transcript has them; absent for a
+    /// `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_text: Option<String>,
+    /// The last stretch before it that did match, when there is one: where a
+    /// person puts the playhead to listen to what went wrong here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near_before: Option<ScriptAnchor>,
+    /// The first stretch after it that did match, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near_after: Option<ScriptAnchor>,
+    /// Every place it was heard more than once: for `restarted`, every attempt,
+    /// the one in `heard` last; for `repeated`, one span per copy of the phrase,
+    /// the first copy first. Empty for every other kind.
+    #[serde(default)]
+    pub again: Vec<CharacterRange>,
+}
+
+/// What a comparison found, in the terms a person reads it in: the counts a
+/// program reads first, then one line per finding, then one line per note about
+/// the comparison itself.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptSummary {
+    /// How many stretches were read as written.
+    pub matched: usize,
+    /// How many characters those stretches cover in the script.
+    pub matched_chars: usize,
+    /// How many stretches the voice skipped.
+    pub missing: usize,
+    /// How many stretches were said without the script.
+    pub extra: usize,
+    /// How many attempts at a half were a second go at it.
+    pub restarted: usize,
+    /// How many phrases the script repeats on purpose.
+    pub repeated: usize,
+    /// One line per finding, in reading order.
+    pub lines: Vec<String>,
+    /// One line per note about the comparison: what was compared, what was not,
+    /// and the thresholds it was judged by.
+    pub notes: Vec<String>,
+}
+
+/// What a [`ScriptReport`] was made from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptIdentity {
+    /// The clip the transcript was made from.
+    pub clip_id: String,
+    /// The transcript it was compared against.
+    pub transcript: TranscriptIdentity,
+    /// How many characters the script has, its whitespace left out: the spans in
+    /// the items count these.
+    pub script_chars: usize,
+    /// The `ScriptLimitsChange` fields the request set, in the order the reply's
+    /// `limits` spells them. Empty when every value is a default.
+    pub limits_overridden: Vec<String>,
+    /// The timeline the comparison was anchored on, lane by lane and clip by
+    /// clip, as `track:role[clip@start+len]`. Two reports made against the same
+    /// string were made against the same clips in the same places.
+    pub snapshot: String,
+}
+
+/// [`Request::ScriptCompare`]'s reply: the read-through, stretch by stretch,
+/// with the summary that counts it and the identity of what it was made from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptReport {
+    /// Every stretch, in the order of the reading.
+    pub items: Vec<ScriptItem>,
+    /// The same, in a person's terms.
+    pub summary: ScriptSummary,
+    /// The thresholds the comparison was judged by.
+    pub limits: ScriptLimitsInfo,
+    /// What it was made from.
+    pub identity: ScriptIdentity,
+}
+
+/// The cue a suggestion sits in, and which of its characters.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabularyCue {
+    /// The caption cue: a text clip on a caption lane.
+    pub clip_id: String,
+    /// Which of its characters, counting from zero, whitespace included.
+    pub from: usize,
+    /// One past the last of them.
+    pub to: usize,
+}
+
+/// One place the word list thinks the transcript is wrong: everything a person
+/// needs in order to decide, and nothing that has happened.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabularySuggestion {
+    /// Which term of the list this is, counting from zero.
+    pub term: usize,
+    /// The characters of the transcript's `chars` that were heard wrongly.
+    pub heard: CharacterRange,
+    /// When they were said, in milliseconds from the start of the clip's sound.
+    pub time: SpanInfo,
+    /// What the transcript says there now.
+    pub was: String,
+    /// What the list would write instead.
+    pub now: String,
+    /// The cue that says them, when the request asked for the cues and one does;
+    /// absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue: Option<VocabularyCue>,
+    /// How sure the list is, from zero to one: 0.95 for the same glyphs wide and
+    /// narrow, 0.90 for the same letters in another case, 0.85 for two
+    /// characters or more, 0.60 for a replacement that changes the length of the
+    /// words, and 0.35 for one character.
+    pub confidence: f64,
+    /// Whether this build would tick its box: unmarked, and at or above the
+    /// crate's own line. A marked suggestion is never preselected.
+    pub preselected: bool,
+    /// Why this one is for a person and not for a batch; absent is the ordinary
+    /// case. Never applied by a batch while it is marked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
+    /// One line, for a person: what is wrong and why the list thinks so.
+    pub why: String,
+}
+
+/// What a [`VocabularySuggestions`] was made from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabularyIdentity {
+    /// The clip the transcript was made from.
+    pub clip_id: String,
+    /// The transcript the list was held against.
+    pub transcript: TranscriptIdentity,
+    /// How many terms the list holds; a suggestion's `term` counts these.
+    pub terms: usize,
+    /// Whether the request asked for the suggestions to be placed in the
+    /// timeline's cues.
+    pub snapshot: bool,
+    /// The timeline the suggestions were placed against, lane by lane and clip by
+    /// clip, in the same form `script.compare` gives it.
+    pub timeline: String,
+}
+
+/// [`Request::VocabSuggest`]'s reply: what the list would rewrite, where, and
+/// which of them a caller may tick for it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabularySuggestions {
+    /// One per place the list thinks is wrong, in the order of the words.
+    pub suggestions: Vec<VocabularySuggestion>,
+    /// The indices of the suggestions this build would tick, which is what a
+    /// caller that wants the ordinary case selects.
+    pub preselected: Vec<usize>,
+    /// What it was made from.
+    pub identity: VocabularyIdentity,
 }
 
 /// A note a caller is adding: where on the timeline it was written, what is
