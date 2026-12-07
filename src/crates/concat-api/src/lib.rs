@@ -40,6 +40,8 @@ mod project_close_tests;
 mod review_tests;
 pub mod rpc;
 #[cfg(test)]
+mod script_vocab_tests;
+#[cfg(test)]
 mod speech_candidates_tests;
 pub mod wire;
 
@@ -663,6 +665,32 @@ impl Api {
             } => Ok(Reply::Review(
                 self.review_notes(&path, &op, note, id, patch)?,
             )),
+            Request::ScriptCompare {
+                path,
+                clip_id,
+                transcript,
+                script,
+                limits,
+            } => Ok(Reply::Script(Box::new(self.script_compare(
+                &path,
+                &clip_id,
+                &transcript,
+                &script,
+                limits,
+            )?))),
+            Request::VocabSuggest {
+                path,
+                clip_id,
+                transcript,
+                vocabulary,
+                snapshot,
+            } => Ok(Reply::Vocabulary(Box::new(self.vocab_suggest(
+                &path,
+                &clip_id,
+                &transcript,
+                &vocabulary,
+                snapshot,
+            )?))),
             Request::ClipsFreeze {
                 path,
                 clip_id,
@@ -2024,31 +2052,7 @@ impl Api {
         };
         // The timeline itself, as one line: two calls made against the same line
         // were made against the same clips in the same places.
-        let snapshot_id = snapshot
-            .lanes
-            .iter()
-            .map(|entry| {
-                let clips: Vec<String> = entry
-                    .clips
-                    .iter()
-                    .map(|clip| {
-                        format!(
-                            "{}@{:.3}+{:.3}",
-                            clip.item,
-                            clip.start.display_seconds(),
-                            clip.len.dur().display_seconds()
-                        )
-                    })
-                    .collect();
-                format!(
-                    "{}:{}[{}]",
-                    entry.lane,
-                    role_name(entry.role),
-                    clips.join(",")
-                )
-            })
-            .collect::<Vec<String>>()
-            .join("; ");
+        let snapshot_id = snapshot_line(&snapshot);
 
         Ok(message::EditorialPlan {
             batch,
@@ -2113,6 +2117,131 @@ impl Api {
                     last_ms: transcript.chars.last().map_or(0.0, |char| char.end_ms),
                 },
                 snapshot: snapshot_id,
+            },
+        })
+    }
+
+    /// [`Request::ScriptCompare`]: the script a person read from, held against
+    /// what was heard.
+    ///
+    /// A read-only question, and the third of the three: nothing is written, no
+    /// command is made, and the transcript is only read, so what a caller
+    /// serialises afterwards is the bytes it sent. What can be refused is
+    /// refused before the comparison runs, in the crate's own sentence - the
+    /// anchor is not a clip of this project, it does not play at its own pace, or
+    /// the two texts are too long to align in one pass - and never by comparing
+    /// anyway and reporting a guess.
+    fn script_compare(
+        &self,
+        path: &str,
+        clip_id: &str,
+        transcript: &message::TranscriptInput,
+        script: &str,
+        limits: Option<message::ScriptLimitsChange>,
+    ) -> Result<message::ScriptReport, ApiError> {
+        let session = self.session(path)?;
+        let document = session.document();
+        let snapshot = anchored(&document, clip_id)?;
+        let declared = (transcript.timing.clone(), transcript.source.clone());
+        let heard = transcript_of(transcript)?;
+        let (effective, overridden) = script_limits(limits.as_ref());
+        let report = vedit_editorial::script::compare(script, &heard, effective)
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+        Ok(message::ScriptReport {
+            items: report
+                .items
+                .iter()
+                .map(|item| script_item(item, script, &heard))
+                .collect(),
+            summary: message::ScriptSummary {
+                matched: report.summary.matched,
+                matched_chars: report.summary.matched_chars,
+                missing: report.summary.missing,
+                extra: report.summary.extra,
+                restarted: report.summary.restarted,
+                repeated: report.summary.repeated,
+                lines: report.summary.lines.clone(),
+                notes: report.summary.notes.clone(),
+            },
+            limits: message::ScriptLimitsInfo {
+                merge_gap_chars: effective.merge_gap_chars,
+                restart_min_chars: effective.restart_min_chars,
+                restart_max_gap_ms: effective.restart_max_gap_ms,
+                repeat_min_chars: effective.repeat_min_chars,
+                repeat_window_chars: effective.repeat_window_chars,
+                max_cells: effective.max_cells,
+            },
+            identity: message::ScriptIdentity {
+                clip_id: clip_id.to_owned(),
+                transcript: transcript_identity(&declared, &heard),
+                script_chars: vedit_editorial::script::chars_of(script).len(),
+                limits_overridden: overridden,
+                snapshot: snapshot_line(&snapshot),
+            },
+        })
+    }
+
+    /// [`Request::VocabSuggest`]: the places a project's word list thinks the
+    /// transcript spelled wrong.
+    ///
+    /// A read-only question like the two above it: no command, no undo step, no
+    /// file written. The list is read first - a line that is not a term, or a
+    /// spelling the list already has, is refused with its line number before
+    /// anything is looked up - and the timeline is read for the two things that
+    /// make an answer trustworthy: the anchor has to be a clip of this project,
+    /// and it has to play at its own pace, because the suggestions' times are the
+    /// recording's and a cue's words are the timeline's. The cues themselves are
+    /// read only when the caller asked for them (`snapshot`), which is the
+    /// difference between a proofread and a preview of the words.
+    fn vocab_suggest(
+        &self,
+        path: &str,
+        clip_id: &str,
+        transcript: &message::TranscriptInput,
+        vocabulary: &str,
+        snapshot: bool,
+    ) -> Result<message::VocabularySuggestions, ApiError> {
+        use vedit_editorial::vocab;
+
+        let session = self.session(path)?;
+        let document = session.document();
+        let timeline = anchored(&document, clip_id)?;
+        let declared = (transcript.timing.clone(), transcript.source.clone());
+        let heard = transcript_of(transcript)?;
+        let list = vocab::Vocabulary::parse(vocabulary)
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+        let found = vocab::suggest(&list, &heard, snapshot.then_some(&timeline))
+            .map_err(|fail| ApiError::invalid(fail.to_string()))?;
+        Ok(message::VocabularySuggestions {
+            suggestions: found
+                .iter()
+                .map(|suggestion| message::VocabularySuggestion {
+                    term: suggestion.term,
+                    heard: character_range(suggestion.heard),
+                    time: message::SpanInfo {
+                        start_ms: suggestion.time.0,
+                        end_ms: suggestion.time.1,
+                    },
+                    was: suggestion.was.clone(),
+                    now: suggestion.now.clone(),
+                    cue: suggestion.cue.map(|at| message::VocabularyCue {
+                        clip_id: at.item.to_string(),
+                        from: at.from,
+                        to: at.to,
+                    }),
+                    confidence: suggestion.confidence,
+                    preselected: suggestion.is_preselected(),
+                    conflict: suggestion.conflict.clone(),
+                    why: suggestion.why.clone(),
+                })
+                .collect(),
+            preselected: vocab::preselected(&found),
+            identity: message::VocabularyIdentity {
+                clip_id: clip_id.to_owned(),
+                transcript: transcript_identity(&declared, &heard),
+                terms: list.len(),
+                snapshot,
+                timeline: snapshot_line(&timeline),
             },
         })
     }
@@ -2781,6 +2910,161 @@ fn role_name(role: vedit_editorial::Role) -> &'static str {
         vedit_editorial::Role::Caption => "caption",
         vedit_editorial::Role::Other => "other",
     }
+}
+
+/// The timeline a snapshot was taken of, as one line: two answers made against
+/// the same line were made against the same clips in the same places, and any
+/// edit that moves a clip changes it.
+fn snapshot_line(snapshot: &vedit_editorial::Snapshot) -> String {
+    snapshot
+        .lanes
+        .iter()
+        .map(|entry| {
+            let clips: Vec<String> = entry
+                .clips
+                .iter()
+                .map(|clip| {
+                    format!(
+                        "{}@{:.3}+{:.3}",
+                        clip.item,
+                        clip.start.display_seconds(),
+                        clip.len.dur().display_seconds()
+                    )
+                })
+                .collect();
+            format!(
+                "{}:{}[{}]",
+                entry.lane,
+                role_name(entry.role),
+                clips.join(",")
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("; ")
+}
+
+/// The snapshot a transcript-anchored question is asked against: the timeline
+/// the anchor clip is on, with the anchor itself checked the way
+/// `editorial.cut` checks it.
+///
+/// The clip has to be one of the project's and it has to play at its own pace:
+/// a transcript's milliseconds are the timeline's ticks only at 1×, and a report
+/// made against a clip that moved under them names times that are not where the
+/// words are. Nothing here plans a cut, so no lane is named - a linked timeline
+/// is not this call's business, and it is not refused.
+fn anchored(document: &Model, clip_id: &str) -> Result<vedit_editorial::Snapshot, ApiError> {
+    let no_clip = || ApiError::invalid(format!("no clip {clip_id} on the timeline"));
+    let anchor: ItemId = clip_id.parse().map_err(|_| no_clip())?;
+    let Some(item) = document.items.get(anchor) else {
+        return Err(no_clip());
+    };
+    let Some(home) = document.lanes.get(item.lane) else {
+        return Err(no_clip());
+    };
+    vedit_editorial::Snapshot::of(document, home.sequence, anchor, &[])
+        .map_err(|fail| ApiError::invalid(fail.to_string()))
+}
+
+/// The transcript a report was made from, as a reply's identity spells it.
+fn transcript_identity(
+    declared: &(String, String),
+    transcript: &vedit_speech::Transcript,
+) -> message::TranscriptIdentity {
+    message::TranscriptIdentity {
+        timing: declared.0.clone(),
+        source: declared.1.clone(),
+        chars: transcript.chars.len(),
+        sentences: transcript.sentences.len(),
+        first_ms: transcript.chars.first().map_or(0.0, |char| char.start_ms),
+        last_ms: transcript.chars.last().map_or(0.0, |char| char.end_ms),
+    }
+}
+
+/// A run of characters, whichever text counted them.
+fn character_range(span: (usize, usize)) -> message::CharacterRange {
+    message::CharacterRange {
+        from: span.0,
+        to: span.1,
+    }
+}
+
+/// One stretch of a read-through, as the reply spells it.
+fn script_item(
+    item: &vedit_editorial::script::Item,
+    script: &str,
+    heard: &vedit_speech::Transcript,
+) -> message::ScriptItem {
+    use vedit_editorial::script::Kind;
+
+    message::ScriptItem {
+        kind: match item.kind {
+            Kind::Matched => message::ScriptItemKind::Matched,
+            Kind::Missing => message::ScriptItemKind::Missing,
+            Kind::Extra => message::ScriptItemKind::Extra,
+            Kind::Restarted => message::ScriptItemKind::Restarted,
+            Kind::RepeatedInScript => message::ScriptItemKind::RepeatedInScript,
+        },
+        script: item.script.map(character_range),
+        heard: item.heard.map(character_range),
+        time: item
+            .time
+            .map(|(start_ms, end_ms)| message::SpanInfo { start_ms, end_ms }),
+        script_text: item.script_text(script),
+        heard_text: item.heard_text(heard),
+        near_before: item.near_before.map(script_anchor),
+        near_after: item.near_after.map(script_anchor),
+        again: item.again.iter().copied().map(character_range).collect(),
+    }
+}
+
+/// A matched stretch either side of a finding.
+fn script_anchor(anchor: vedit_editorial::script::Anchor) -> message::ScriptAnchor {
+    message::ScriptAnchor {
+        script: character_range(anchor.script),
+        heard: character_range(anchor.heard),
+        time: message::SpanInfo {
+            start_ms: anchor.time.0,
+            end_ms: anchor.time.1,
+        },
+    }
+}
+
+/// The thresholds a `script.compare` asks for: the defaults with the fields it
+/// set folded in, and the names of the fields it set, in the order the reply
+/// spells them.
+fn script_limits(
+    change: Option<&message::ScriptLimitsChange>,
+) -> (vedit_editorial::script::Limits, Vec<String>) {
+    let mut settled = vedit_editorial::script::Limits::default();
+    let mut overridden: Vec<String> = Vec::new();
+    let Some(change) = change else {
+        return (settled, overridden);
+    };
+    if let Some(value) = change.merge_gap_chars {
+        settled.merge_gap_chars = value;
+        overridden.push("mergeGapChars".to_owned());
+    }
+    if let Some(value) = change.restart_min_chars {
+        settled.restart_min_chars = value;
+        overridden.push("restartMinChars".to_owned());
+    }
+    if let Some(value) = change.restart_max_gap_ms {
+        settled.restart_max_gap_ms = value;
+        overridden.push("restartMaxGapMs".to_owned());
+    }
+    if let Some(value) = change.repeat_min_chars {
+        settled.repeat_min_chars = value;
+        overridden.push("repeatMinChars".to_owned());
+    }
+    if let Some(value) = change.repeat_window_chars {
+        settled.repeat_window_chars = value;
+        overridden.push("repeatWindowChars".to_owned());
+    }
+    if let Some(value) = change.max_cells {
+        settled.max_cells = value;
+        overridden.push("maxCells".to_owned());
+    }
+    (settled, overridden)
 }
 
 fn span_info(span: vedit_speech::Span) -> message::SpanInfo {
