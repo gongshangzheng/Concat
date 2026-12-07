@@ -68,7 +68,7 @@
 //!
 //! | field | default | what it decides |
 //! |---|---|---|
-//! | `merge_gap_chars` | 2 | how far the two may fall out of step and still be the same words read slightly off: a character of the script and a character of the transcript left over side by side is a misread, and is kept inside the stretch it happened in. A remainder on one side only is never absorbed - that is a word skipped or a word added, which is the whole point |
+//! | `merge_gap_chars` | 1 | how far the two may fall out of step and still be the same words read slightly off: one character of the script and one of the transcript left over side by side is a misread and is kept inside the stretch it happened in. Two is a different word said in its place, and the reviewer is entitled to see it - the 4.1 `zh-transcribe` take against a hand-written script shows why: at two, a script's `的三个要点` against the voice's `那个` was absorbed as one misread character, and a real skip and a real addition vanished. A remainder on one side only is never absorbed either - that is a word skipped or a word added, which is the whole point |
 //! | `restart_min_chars` | 3 | how long a repeat must be to be a clause begun again rather than a word said twice by accident (`这个这个`) |
 //! | `restart_max_gap_ms` | 800 | the silence a person leaves while realising they have lost the thread; the same words after a longer pause are two mentions, not a restart |
 //! | `repeat_min_chars` | 3 | the shortest phrase a script repeats on purpose; shorter than this, the prose cannot tell a parallel clause from a doubled character |
@@ -198,7 +198,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            merge_gap_chars: 2,
+            merge_gap_chars: 1,
             restart_min_chars: 3,
             restart_max_gap_ms: 800.0,
             repeat_min_chars: 3,
