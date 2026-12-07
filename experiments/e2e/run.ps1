@@ -946,6 +946,10 @@ function Get-DeletedChars {
 function Measure-Captions {
     param($Transcript, $Before, $After, $Windows, [double] $FrameMs, [string] $Where)
 
+    # Counted before anything else looks at it: `-Before` is the cues as they
+    # were, and a loop below uses `$earlier` rather than `$before` so the
+    # parameter is not shadowed by case alone.
+    $beforeCount = @($Before).Count
     $chars = @($Transcript.chars)
     $hay = @($chars | ForEach-Object { "$($_.ch)" })
     $deleted = Get-DeletedChars -Transcript $Transcript -Windows $Windows
@@ -985,7 +989,13 @@ function Measure-Captions {
             continue
         }
         $matched++
-        $deviation = 0.0
+        # The cue has to hold the whole run: its [start, end) has to begin at or
+        # before the run's first character and end at or after its last. An
+        # interior character starting after the cue's own start says nothing
+        # about whether the cue covers what it says, so the run is measured as
+        # a run and not character by character.
+        $runFrom = [double]::MaxValue
+        $runTo = [double]::MinValue
         foreach ($index in 0..($needle.Count - 1)) {
             $at = $bestAt + $index
             if ($deleted[$at]) {
@@ -995,8 +1005,12 @@ function Measure-Captions {
             }
             $from = [double]$chars[$at].startMs - (Get-RemovedBeforeMs -Windows $Windows -Ms ([double]$chars[$at].startMs))
             $to = [double]$chars[$at].endMs - (Get-RemovedBeforeMs -Windows $Windows -Ms ([double]$chars[$at].endMs))
-            $hung = [Math]::Max([Math]::Max($from - $cueStart, $to - $cueEnd), 0.0)
-            if ($hung -gt $deviation) { $deviation = $hung }
+            if ($from -lt $runFrom) { $runFrom = $from }
+            if ($to -gt $runTo) { $runTo = $to }
+        }
+        $deviation = 0.0
+        if ($runFrom -ne [double]::MaxValue) {
+            $deviation = [Math]::Max([Math]::Max($runFrom - $cueStart, $runTo - $cueEnd), 0.0)
         }
         if ($deviation -gt $FrameMs) {
             $breakdown.Add(("cue {0} {1} {2:F3}-{3:F3} s does not hold its speech: {4} ms" -f
@@ -1011,18 +1025,18 @@ function Measure-Captions {
     $overlaps = 0
     $pairs = New-Object System.Collections.Generic.List[string]
     for ($index = 1; $index -lt $ordered.Count; $index++) {
-        $before = $ordered[$index - 1]
+        $earlier = $ordered[$index - 1]
         $now = $ordered[$index]
-        if ([double]$now.start -lt ([double]$before.end - 0.001)) {
+        if ([double]$now.start -lt ([double]$earlier.end - 0.001)) {
             $overlaps++
             $pairs.Add(("{0} {1:F3}-{2:F3} s overlaps {3} {4:F3}-{5:F3} s" -f
-                    $before.id, [double]$before.start, [double]$before.end, $now.id, [double]$now.start, [double]$now.end))
+                    $earlier.id, [double]$earlier.start, [double]$earlier.end, $now.id, [double]$now.start, [double]$now.end))
         }
     }
 
     return [pscustomobject]@{
         Where        = $Where
-        Before       = @($Before).Count
+        Before       = $beforeCount
         After        = @($After).Count
         Matched      = $matched
         Deleted      = $taken.Count
@@ -1512,7 +1526,10 @@ try {
         if (-not $shortClip) {
             $script:CaptionWhy = 'the wrapped clip is not on the timeline, so there is nothing to place captions over'
         } else {
-            $script:CaptionSegments = @(New-CaptionSegments -Transcript $shortTranscript -PerCue $script:CueChars)
+            # No @() here: New-CaptionSegments hands back its array whole (a
+            # `return ,` keeps one segment from unrolling), and wrapping that
+            # again sends `segments: [[{...}]]`, which the API refuses.
+            $script:CaptionSegments = New-CaptionSegments -Transcript $shortTranscript -PerCue $script:CueChars
             if ($script:CaptionSegments.Count -eq 0) {
                 $script:CaptionWhy = 'the short transcript has no character to place'
             } else {
@@ -2167,6 +2184,13 @@ try {
         # time: the clip whose end is furthest along is trimmed back to the instant
         # -Seconds falls on, and a clip that ends entirely beyond it is taken out
         # whole - trimming it to nothing is not a thing a clip can do.
+        #
+        # A trim that comes off short is not the end of the loop. Trimming the clip
+        # whose end is furthest can uncover a shorter clip that was already past
+        # -Seconds - a caption cue the cut re-timed no longer follows the picture it
+        # was placed over, so shortening that picture does not take the cue with it.
+        # The next pass then finds the cue, and a clip that gives up nothing at all
+        # is taken out whole.
         $trimAttempts = 0
         $removals = 0
         $timeline = 0.0
@@ -2213,10 +2237,23 @@ try {
                 }) -TimeoutMs ($TimeoutSec * 1000)
             $trimAttempts++
             if (Test-ApiError $trimmed) { $problems.Add('trimClip: ' + (Format-ErrorReply $trimmed)); break }
-            if (($timeline - (Get-TimelineSeconds $trimmed.result.project)) -lt ($over - 0.001)) {
-                $problems.Add(("trimClip of {0} took {1} s off, and {2} s were asked for (a clip is not trimmed below one frame)" -f
-                        $last.id, (Format-Seconds ($timeline - (Get-TimelineSeconds $trimmed.result.project))), (Format-Seconds $over)))
-                break
+            $shrank = $timeline - (Get-TimelineSeconds $trimmed.result.project)
+            if ($shrank -lt ($over - 0.001)) {
+                # Less came off the timeline than came off the clip: another clip
+                # still ends further along, and the next pass has its name.
+                Write-Note ("export: trimming {0} (lane {1}) by {2} s moved the timeline by {3} s, because a clip that ends further along holds it" -f
+                    $last.id, $last.lane, (Format-Seconds $over), (Format-Seconds $shrank))
+                if ($shrank -gt 0.001) { continue }
+                # A clip that gives up nothing at all is not trimmed below one
+                # frame, so it comes out whole instead.
+                $removed = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{
+                        path    = $shortProject
+                        command = [ordered]@{ op = 'removeClips'; clipIds = @($last.id); ripple = $false }
+                    }) -TimeoutMs ($TimeoutSec * 1000)
+                $removals++
+                if (Test-ApiError $removed) { $problems.Add('removeClips: ' + (Format-ErrorReply $removed)); break }
+                $trimmed = $removed
+                continue
             }
         }
         Write-Note ("export: the timeline is {0} s after {1} tail trim(s) and {2} whole clip(s) taken out" -f (Format-Seconds $timeline), $trimAttempts, $removals)
