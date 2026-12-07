@@ -1,0 +1,67 @@
+#+TITLE: Proposal — 让审片动作真的能被按下
+
+* Why
+
+上一轮（~migrate-vedit-features-to-concat~）把中文口播的编辑语义落进了 Concat：逐字裁剪、稿件对照、词表校对、审片反馈四件事都有了库函数，逐字裁剪与审片反馈还有 API 与 MCP。问题是这条本该连起来的动作链今天只有两头能碰到：
+
+- ~concat-api/src/contract.rs~ 里有 ~editorial.cut~、~review.notes~、~speech.candidates~，**没有** ~script.compare~，**没有** ~vocab.suggest~。稿件对照（4.2）与词表校对（4.3）停在库函数层，外部调用不到。
+- ~concat-mcp~ 的工具清单里**没有** ~editorial.cut~（4.1 的交付物 API 可调、agent 不可见），~script.compare~ 与 ~vocab.suggest~ 两边都没有。
+- 4.4 的审片反馈只有 API 与 MCP，窗口里没有入口；4.1 的逐字裁剪也只有 API，面板里选中气口候选之后没有地方按下去。
+
+结果是一种很具体的挫败：一个人打开窗口，能分析、能看到候选，然后必须离开窗口去写 JSON-RPC 才能剪那一刀。本变更把这条链接通，并且不新增算法——能落地的都是把已有库函数接到 api → mcp → 面板。
+
+同时清掉三条验证债，它们便宜但堵的都是验收洞：~planner-4.1-transcript.json~ 这份 fixture 至今没有一个常驻用例读它；4.1 的「剩余字幕仍覆盖语音」在 3.8（tick/纳秒口径）之后没重跑过完整 e2e，只有 partial 证据；编辑过的工程（带特效、标题、中文口播）的 Windows 导出实测还写着「只跑了 fixture 单片段」。
+
+* What Changes
+
+** 三个面各补一段，不新造能力
+
+- API 面：~script.compare~ 与 ~vocab.suggest~ 两个方法进 ~concat-api~，回包类型用 ~vedit-editorial~ 已有的返回结构（~script::Report~、~vocab::Suggestion~），时间与错误码沿用 ~editorial.cut~ 的口径。
+- MCP 面：~editorial_cut~、~script_compare~、~vocab_suggest~ 三个工具进 ~concat-mcp~ 的工具目录，参数 schema 由 API 的请求类型生成，不手抄。
+- 面板面：审片反馈的读/写入口（~review.json~ sidecar）与「选中即裁」按钮接进窗口，裁剪走 4.1 已经验过的 Batch 一次撤销语义，不新增编辑原语。
+
+** 三条验证债各补一次实测
+
+- 逐字稿 fixture 有常驻用例，反向自检会红。
+- 端到端脚本加一条字幕轨与一步 ~captions~ 判据，把「剩余字幕仍覆盖语音」跑成常驻判据。
+- 带标题、特效与中文口播的工程在 Windows 上导出一次，数字进 ~docs/windows-build.md~。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- ~specs/concat-editorial-review/spec.org~ — 现有四条能力（逐字裁剪、稿件对照、词表校对、审片反馈）行为不变，新增「它们从哪几个面可达」的要求：API、MCP、窗口入口。这是可达性要求，不是新语义。
+
+* Non-Goals
+
+- 不新增编辑原语，不改 ~concat-doc~ 的命令集。裁剪仍然是 ~Batch~ 里的 ~TrimClip~ / ~SplitClips~ / ~RemoveClips~。
+- 不改 ~vedit-editorial~ 的公开签名与判定口径（4.2 的 ~Pace::is_own()~、4.3 的 ~MIN_CONFIDENCE~、4.4 的 sidecar 格式都保持原样）。
+- 不改上游模块的形状：注册点只加就位行，逻辑留在 ~src/crates/vedit-*~。
+- 不做上游每周合并（~upstream/main~ 的 ~--no-ff~ 同步是独立动作）。
+- 不解决首跑分析后进程常驻约 19 线程 / 1.1 GB 的问题（要动 Studio/host，超出审片面）。
+- 不补 ~app~ profile 的 ~panic = "abort"~ 边界（~analysis.rs~ 的 ~guarded()~ 只在会 unwind 的 ~quick~/~dev~ 构建里有效）。
+
+* Impact
+
+** 影响的系统与接口
+
+- ~src/crates/concat-api/~：两个新方法（请求类型、回包类型、分发、契约测试）。
+- ~src/crates/concat-mcp/~：工具目录三条、样本三条、~docs/MCP.md~ 的表。
+- ~src/crates/concat/~：审片反馈面板、分析面板的候选勾选与裁剪按钮、~locales/*.json~（27 个）。
+- ~src/crates/vedit-editorial/tests/~：fixture 的常驻用例（生产代码零改动）。
+- ~experiments/e2e/~：字幕轨与 ~captions~ 判据。
+- ~scripts/~、~docs/windows-build.md~：编辑过工程的导出实测。
+
+** 验证方式
+
+每个任务由 Planner 独立复跑闸门（~cargo check~ / ~cargo test --profile quick~，Windows 上 ~CARGO_BUILD_JOBS=2~），不采信执行者自述。需要真机的三条（面板、e2e、导出）以日志行与 ~ffprobe~ 输出为准，不以「脚本退出 0」代替判据。
+
+** 已知风险
+
+- ~scripts/check-upstream-drift.sh~ 在当前基线 ~09e37b06~ 上**已经是红的**：~models/manifest.toml~ 相对 ~origin/main~ 是 +125/-0（3.2 起逐个模型追加的条目）。本变更按「不更坏」验收，见 design.org 的 D5。
+- 16 GB 的机器上六个 worktree 各自冷构建是 20–40 分钟量级，且 ~quick~ 的 ~target~ 单份接近 17 GB；派发按三路一批，~CARGO_BUILD_JOBS=2~。
+- ~orch~ 在本机 Windows 上无法登记 managed worktree（~D:\concat-deps\orch-windows-repro.md~），所以执行者用 ~git worktree add~ + ~hc run~ 派发，报告必须写明 orch 的 spawn/lease 层未被验证。

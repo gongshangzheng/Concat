@@ -1,0 +1,138 @@
+#+TITLE: Design — 让审片动作真的能被按下
+
+* 目标与约束
+
+目标只有一个：一个人（或一个 agent）在窗口里就能把「逐字裁剪 / 稿件对照 / 词表校对 / 审片反馈」这四件事按下，而且按下去的效果与上一轮 API 上验过的一致。四个面今天各自成立，缺的是接口。
+
+约束按来源分三层，冲突时上面的赢：
+
+1. 架构决策（~D:\concat-deps\architect-brief-next.md~）：不新增算法、不改上游模块形状、注册点只加就位行、Planner 独立复跑闸门。
+2. 仓库规矩（~AGENTS.md~）：逻辑放 ~src/crates/vedit-*~；~quick~ 是日常 profile；~CARGO_BUILD_JOBS~ 要压；~app~ profile 只在真要跑起来的窗口才建。
+3. 本变更自身的边界：不改 ~concat-doc~ 的命令集，不改 ~vedit-editorial~ 的判定口径，不把 ~review.json~ 塞进 ~project.concat~。
+
+* 决策
+
+** D1 API 面：两个方法，形状照抄 ~editorial.cut~
+
+~script.compare~ 与 ~vocab.suggest~ 的请求都沿用 ~editorial.cut~ 已经立住的三件套：~path~（工程目录）、~clipId~（逐字稿覆盖的片段）、~transcript~（~TranscriptInput~）。理由不是省事，而是这三样是「这份逐字稿说的是哪个片段」的完整答案；换一套字段会让调用方为同一件事写两份参数。
+
+- ~script.compare~ 多一个 ~script~（稿件原文，含换行与标点）与可选的 ~limits~（~script::Limits~ 的六个阈值，缺省用库默认）。稿件是有意重复、还是念错，取决于这些阈值，所以它们必须在外面能改。
+- ~vocab.suggest~ 多一个词表输入（行文本，照 ~Vocabulary::parse~ 的格式）与可选 ~snapshot~ 意图：给了 ~path~ 就当有快照，cue 归属与冲突标注照 4.3 的判定。词表的传输形态只选一种（行文本），在 ~message.rs~ 的文档里写清，不做第二种「更结构化」的并行表达。
+
+回包类型在 ~message.rs~ 里重立（~ScriptReport~、~VocabularySuggestions~），与 ~EditorialPlan~ 的做法一致：库类型不外泄到 wire，wire 上的每个字段都有文档。错误码不新造——~vedit_editorial::Fail~ 的句子原样进 ~ApiError::invalid~，与 4.1 同一条路。
+
+时间口径不变：API 面向外一律秒（~f64~），tick（~TICKS_PER_SECOND = 705 600 000~）只在 ~concat-doc~ 里。
+
+** D2 MCP 面：只加目录行，schema 从请求类型来
+
+~concat-mcp~ 的工具表是手写的（~tools.rs~ 的 ~catalogue()~），但每个工具的参数 schema 是由 ~schemas.method("…")~ 从 API 的请求类型生成的。所以「加一个工具」= 一行 ~method(...)~ + 一条 ~samples()~ + 一行文档，**不是**手抄一份参数表。手抄会让工具与 API 悄悄分叉，这正是本次要消灭的东西。
+
+三个工具都是只读（~.reading()~）：~editorial_cut~ 只规划不落刀（回包是一份 batch，要 ~edit_apply~ 才改文档），~script_compare~ 与 ~vocab_suggest~ 一行文档都不写。这个「只读」标注是给 agent 看的，写错比不写更糟。
+
+** D3 面板走库函数，不走窗口的 HTTP 口
+
+窗口自己有文档与撤销栈，它的自动化服务（~concat_api::Api~ 跑在 ~concat_server~ 里）是给外部调用方的。~analysis.rs~ 已经是这个范式：面板直接调 ~vedit_speech~，不绕 API。审片反馈与选中即裁照同一范式：
+
+- ~review.json~ 的读/写直接调 ~vedit_editorial::review~（~Review::parse~ / ~to_text~ / ~add~ / ~patch~ / ~status~），落盘方式与 API 侧一致（一次 ~fs::write~ 写整份 sidecar）。
+- 选中即裁直接调 ~vedit_editorial::plan()~，把 ~Plan::commands~ 包成一条 ~Command::Batch~ 交给 ~studio.apply~——~captions.rs~ 就是这么做的。
+
+代价是 ~concat~ 多一个 ~vedit-editorial~ 依赖（~src/crates/concat/Cargo.toml~ 一行，~vedit-editorial~ 早已是 workspace 成员）。收益是没有第三个「同一件事的另一条实现路径」：面板、API、MCP 三处用的是同一份库代码与同一套拒绝理由。
+
+** D4 选中即裁：一次 Batch 一条撤销，且不偷偷关 linkage
+
+~editorial::plan~ 在时间线连动打开时按名拒绝（每条 lane 它自己定位，连动的 lane 会被 ripple 再推一次）。面板**不**替用户关 linkage：那会多出一步可撤销的编辑，「一次撤销」的语义就破了。做法是照实把拒绝的句子显示出来，让人自己关。
+
+裁剪的撤销粒度固定：~plan.commands~ 一条 ~Batch~ → 一次 ~edit.undo~ 全回来。判据也因此固定：两次 undo 才回到原长，就是批量没做成一个事务，算不合格。
+
+** D5 上游漂移守门的现状与处置
+
+~scripts/check-upstream-drift.sh~ 在基线 ~09e37b06~ 上是红的，且不是本轮造成的：
+
+| 注册点 | 相对 ~origin/main~ | 阈值 | 状态 |
+| --- | --- | --- | --- |
+| ~src/Cargo.toml~ | +18/-0 | 20 | 绿（余 2 行） |
+| ~src/crates/concat-api/src/contract.rs~ | +6/-3 | 20 | 绿 |
+| ~src/crates/concat-doc/src/commands/mod.rs~ | 未改 | 20 | 绿 |
+| ~src/crates/concat/src/panes/mod.rs~ | +10/-0 | 20 | 绿 |
+| ~models/manifest.toml~ | +125/-0 | 20 | **红**（3.2 起逐个模型追加的条目） |
+
+~models/manifest.toml~ 是数据注册表，一个模型一个块，本来就长不出「一行」，所以 20 行阈值对它没有意义；但改守门脚本是一次治理决定，不该由任务顺手做。本轮据此定两条：
+
+1. 验收判据写「不更坏」：四个**代码**注册点保持绿（~contract.rs~ +2、~panes/mod.rs~ +1 之后仍在阈值内），~models/manifest.toml~ 与 ~src/Cargo.toml~ 本轮**零改动**（~src/Cargo.toml~ 只剩 2 行余量，任何任务都不许动它）。
+2. 处置留给 Architect：要么给数据文件单独一条规则（按条目数而非行数），要么把该文件从注册点列表里拿掉并在 design 里写清理由。两条都不在本变更的任何 :FILES: 内。
+
+已确认基线上其余四个注册点的行数是绿的（~bash scripts/check-upstream-drift.sh~，本机 git bash 在 ~D:\Programs\Git\bin\bash.exe~，基线回落到 ~origin/main~，因为本检出没有 ~upstream~ 远端）。
+
+** D6 验证债：三条都做成常驻判据，不是「再跑一次」
+
+- fixture 的常驻用例：~planner-4.1-transcript.json~ 至今只被 4.3 的 ~tests/vocab.rs~ 用来做「仓库副本 == Planner 那份」的字节校验。本变更加一个真读它的用例（63 字、2 句、9 标点、拿它跑 compare 与 suggest），符合「别的机器也能跑真素材」这个立它时的理由。
+- 字幕覆盖：4.1 的「剩余字幕仍覆盖语音」在 3.8 之前是假时长（0.7056），3.8 之后没重跑过完整 e2e；4.5 那次的工程没有字幕轨，所以这条根本没跑到。做法是给 e2e 的短素材工程加一条字幕轨与一步 ~captions~，判据为「每条 cue 覆盖它所含字的语音时间（容差 1 帧）、被删字的文字不出现在任何 cue、剩余 cue 不重叠」，并把反向自检（挪一条 cue 的 end）做成开关。
+- 编辑过工程的导出：~docs/windows-build.md~ 的「Not verified」写着导出只跑了无文字、无特效、无中文口播的 fixture 单片段。做成一个可重放的脚本（建工程 → 放 clip → 中文标题 → 一条真实效果包 → 一次裁剪 → 导出），并用 ~clips_bounds~ / ~preview.frame~ 的像素差说「标题与特效确实进了成片」，不只信 ~export.done~ 的自报。
+
+** D7 本轮不做的三件事
+
+- 首跑分析后进程常驻约 19 线程 / 1.1 GB：要动 Studio/host 的生命周期，超出审片面。
+- ~app~ profile 的 ~panic = "abort"~：~analysis.rs~ 的 ~guarded()~ 会在 ~app~ 构建里消失，这是它解决的问题的边界，不是缺陷。
+- ~upstream/main~ 的每周 ~--no-ff~ 合并：独立动作，混进来会让本轮的门禁读数没有意义。
+
+* 组件与数据流
+
+** 三个面共用一份库代码
+
+#+begin_src
+逐字稿(TranscriptInput)
+        │
+        ├── concat-api  script.compare  ──┐
+        │                vocab.suggest  ──┤  vedit_editorial::{compare, vocab::suggest}
+        │                editorial.cut  ──┤  vedit_editorial::plan
+        │                review.notes   ──┘  vedit_editorial::review
+        │
+        ├── concat-mcp  三个只读工具（schema 由 API 请求类型生成）
+        │
+        └── concat 面板 分析面板：勾候选 → plan() → Command::Batch → studio.apply
+                        审片面板：review.json 的读/写
+#+end_src
+
+** 一次「选中即裁」经过的东西
+
+1. 面板拿本次分析的 ~Transcript~、候选清单与文档快照组一个 ~vedit_editorial::Request~（~Selection::Candidates { indices }~）。
+2. ~plan()~ 回一份 ~Plan~：~commands~（Batch 里的一条或几条 ~TrimClip~ / ~SplitClips~ / ~RemoveClips~）、~summary~（~removed~、~before~、~after~、每条 lane 的 ~LaneCut~、字幕的 ~CaptionChange~）。
+3. 面板把 ~commands~ 包成一条 ~Command::Batch~ 交给 ~studio.apply~：一次可撤销的编辑，和 ~captions.rs~ 加字幕走的是同一条路。
+4. 失败（linkage 打开、锚点失效）时 ~plan()~ 返回 ~Fail~，面板显示它的句子，文档一个字不动。
+
+* 里程碑映射
+
+- M1 三种入口：1.1 API 面、1.2 MCP 面（依赖 1.1 的方法名先存在）、1.3 面板面（与 1.1/1.2 并行，互不写同一文件）。
+- M2 验证债：2.1 fixture 常驻用例、2.2 字幕覆盖 e2e、2.3 编辑过工程的 Windows 导出。三条互不共享文件，可与 M1 并行。
+- M3 收口：3.1 合并与归档，由 Architect 执行。
+
+* 验证策略
+
+- 每个任务收回后由 Planner 复跑闸门：~. D:\concat-deps\build-env.ps1~、~$env:CARGO_BUILD_JOBS=2~、工作区根 ~D:\code\concat\src~、~cargo check/test --profile quick~。不采信执行者的自述数字。
+- 需要真机的三条（面板、e2e、导出）以日志行、~ffprobe~ 输出、截图为证；「脚本退出 0」不是判据。
+- 反向自检是硬要求：每条新判据都要有一个「改坏了它会红」的实测（fixture 改一个 endMs、cue 的 end 挪 200 ms、把注册点改成两行以上）。
+- 每个任务收回后先写 ~openspec task evidence~，再 ~task done~；顺序反了按未验处理。
+
+* 风险
+
+- 六个 worktree 各自冷构建：16 GB 机器上按三路一批派发，~CARGO_BUILD_JOBS=2~；~quick~ 的 ~target~ 单份接近 17 GB，~D:~ 余量约 236 GB，够但不宽裕。
+- 面板任务同时动 ~panes/mod.rs~（注册点，+1 行）、~locales/*.json~（27 个文件）与 ~src/crates/concat/Cargo.toml~：它与另外五个任务的写作用域不相交，因此不与任何分支抢文件；一旦被拆成两个任务，~locales~ 会撞在一起，这就是它不再拆的理由。
+- ~concat-api~ 的契约测试要求每个 ~Request~ 变体都有 ~reply_schema~：漏一行就红，这是好事，别图省事放宽它。
+- ~models/manifest.toml~ 与 ~src/Cargo.toml~ 的漂移余量见 D5：本轮任何任务都不许动这两个文件。
+- ~orch~ 无法在 Windows 上登记 managed worktree（~D:\concat-deps\orch-windows-repro.md~）：派发走 ~git worktree add~ + ~hc run~，报告里必须写明 orch 的 spawn/lease 层未被验证，:FILES: 审计由 Planner 手工做。
+
+* 未决项
+
+- 漂移守门对数据注册表该怎么写（D5）：留给 Architect 定，本轮只保证不更坏。
+- 审片反馈面板的截图附件：4.4 的 ~screenshot~ 是「工程目录内的相对路径」，面板是否提供「截当前帧存进去」的一步，取决于这一轮的面板空间；不做也不算未达标，但要如实写进 Uncovered。
+- 稿件与词表的输入在 MCP 上是否需要一个「从文件读」的参数：目前一律传字符串，长稿会撑大请求。先这样，等出现真的长稿再说。
+
+* 范围调整记录
+
+** 2026-12-07 面板不拆成两个任务
+
+审片反馈入口与「选中即裁」按钮本来可以各派一个执行者。不拆的理由是它们要同时改 ~panes/mod.rs~ 的注册行、~ui/~ 下的挂载点与 27 个 ~locales/*.json~：并行就会在每一批 locale 文件的相邻行上冲突，而合并由 Architect 手工做，冲突成本高于串行的等待。因此合成一个任务（1.3），并在 brief 里写清它同时要交两件事。
+
+** 2026-12-07 MCP 面依赖 API 面，且不与 vedit-zh 对齐起分支
+
+1.2 的 worktree 从 1.1 的分支 tip 起，不从 ~vedit-zh~ 起：~concat-mcp~ 的参数 schema 是从 API 的请求类型生成的，~script.compare~ / ~vocab.suggest~ 的方法名不存在时，工具目录里那两行连 schema 都取不到。合并顺序因此固定为先 1.1 后 1.2。

@@ -1,0 +1,213 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO M1 三种入口让审片动作按得下去
+:PROPERTIES:
+:ID: 1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11
+:END:
+四个面今天各自成立，缺的是接口。这一阶段不新增算法，只把已经验过的库函数接到 api → mcp → 面板，并且保持「一次 Batch 一次撤销」的语义不变。
+
+** TODO 稿件对照与词表校对的 API 面
+:PROPERTIES:
+:ID: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31
+:FILES: src/crates/concat-api/**
+:RESOURCES: api-contract
+:END:
+
+现场（2026-12-07 在 09e37b06 上核实）：~concat-api/src/contract.rs~ 的 reply_schema 里已经有 ~speech.candidates~（第 108 行）、~editorial.cut~（第 109 行）、~review.notes~（第 110 行）三条分发；~script.compare~ 与 ~vocab.suggest~ 没有。库函数是齐的：~vedit_editorial::compare(script, &Transcript, Limits) -> Result<Report, Fail>~ 与 ~vedit_editorial::vocab::suggest(&Vocabulary, &Transcript, Option<&Snapshot>) -> Result<Vec<Suggestion>, Fail>~。本轮只把它们抬到 API 上，不动 ~vedit-editorial~ 的签名与判定。
+
+四件事，缺一不可。
+
+一是 ~message.rs~ 加两个 ~Request~ 变体，serde 名分别是 ~script.compare~ 与 ~vocab.suggest~，字段沿用 ~editorial.cut~ 的 ~path~ / ~clipId~ / ~transcript~ 三件套：~script.compare~ 再加 ~script~（稿件原文，含换行与标点）与可选 ~limits~；~vocab.suggest~ 再加词表（行文本，照 ~Vocabulary::parse~ 的格式，只选这一种形态）与可选 ~snapshot~ 意图。字段文档写清楚「有 path 就有快照」这类规则，别让调用方猜。
+
+二是 ~message.rs~ 加两个 ~Reply~ 变体，类型在 ~message.rs~ 里重立（~ScriptReport~、~VocabularySuggestions~），照 ~EditorialPlan~ 的做法：库类型不外泄到 wire，wire 上每个字段都有文档。~vedit_editorial::Fail~ 的句子原样进 ~ApiError::invalid~，不新造错误码、不改 ~editorial.cut~ 已有的口径。
+
+三是 ~lib.rs~ 两处处理函数：~TranscriptInput~ 经既有的 ~transcript_of()~ 转成 ~vedit_speech::Transcript~；需要快照时照 ~editorial.cut~ 那一段用 ~Snapshot::of~，非 1.0 倍速按名拒绝，不许静默按错 tick 读。
+
+四是 ~contract.rs~ 加两行分发，「"script.compare" => of::<ScriptReport>(generator),」与「"vocab.suggest" => of::<VocabularySuggestions>(generator),」。这是注册点，只加这两行，不改写周围的行，也不要顺手重排。
+
+契约测试必须一起交：~concat-api~ 现有的契约测试要求每个 ~Request~ 变体都有 ~reply_schema~，漏一条就红；另外加一组用例（新文件或并进 ~editorial_tests.rs~，两处都行，但与现有风格一致）。
+
+不许做的事：不动 ~src/Cargo.toml~（它相对 ~origin/main~ 已经 +18/-0，阈值 20，只剩 2 行余量）；不动 ~models/manifest.toml~；不改 ~concat-mcp~（那是任务 1.2）。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 到自己的分支并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+~cargo test --profile quick -p concat-api --features schema~ 全绿；~cargo run -p concat -- --schema~ 的输出里 ~script.compare~ 与 ~vocab.suggest~ 两个方法名都在，且回包 schema 不是空对象。
+
+用 ~concat-cli api~ 真跑一遍（不是只跑测试）：拿 63 字那份逐字稿，~script.compare~ 回的四类里至少漏说与多说各有条目，且漏说项只带稿位与两侧已匹配句的时间、没有自己的时间；~vocab.suggest~ 回至少一条命中，~confidence~ 与 ~preselected~ 与 4.3 的口径一致（低置信的不预选）。
+
+失败路径点名而不静默：非 1.0 倍速的锚点、超过 ~max_cells~ 的输入、坏掉的词表行，三种都回 ~Fail~ 的句子原文，不是 panic、不是空结果、不是部分建议。
+
+~bash scripts/check-upstream-drift.sh~（本机 git bash 在 ~D:\Programs\Git\bin\bash.exe~）的 ~contract.rs~ 一行仍在阈值内（加完应是 +8/-3 上下，20 以内），且 ~models/manifest.toml~ 与 ~src/Cargo.toml~ 的读数与本轮开始时完全相同。
+
+** TODO 审片动作的 MCP 工具面
+:PROPERTIES:
+:ID: 5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42
+:DEPENDS_ON: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31
+:FILES: src/crates/concat-mcp/**,docs/MCP.md
+:RESOURCES: api-contract
+:END:
+
+起分支的方式很关键：这个 worktree 从任务 1.1 的分支 tip 起，不从 ~vedit-zh~ 起。理由是 ~concat-mcp~ 的参数 schema 由 ~schemas.method("…")~ 从 API 的请求类型生成，~script.compare~ / ~vocab.suggest~ 的方法名不存在时，那两行工具连 schema 都取不到。合并顺序因此固定为先 1.1 后 1.2，报告里要写清基线是哪个分支的哪个 sha。
+
+要加的是一条 ~method(...)~ 目录项、一条 ~samples()~ 样本、一行 ~docs/MCP.md~ 表格，三个工具各一份：~editorial_cut~（第四个交付物，4.1 的 ~editorial.cut~ 至今 agent 看不见）、~script_compare~、~vocab_suggest~。三个都是只读，用 ~.reading()~ 标注：~editorial_cut~ 只规划不落刀，回包是一份 batch，要 ~edit_apply~ 才改文档；另外两个一行都不写。这个标注是给 agent 看的，写错比不写更糟。
+
+参数 schema 一律由 API 生成，不许手抄一份 ~inputSchema~，也不许在工具描述里复述参数取值表——描述写「它做什么、单位、拒绝什么」，字段约束交给 schema。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+~cargo test --profile quick -p concat-mcp~ 全绿，包含 ~every_tool_has_a_schema_and_a_sample_and_names_are_unique~ 与新工具的名字。
+
+headless 探针实测：spawn ~concat-mcp.exe~，~tools/list~ 里 ~editorial_cut~、~script_compare~、~vocab_suggest~ 三个都在，且每个工具的 ~inputSchema~ 与 ~concat --schema~ 里同方法参数的 JSON 逐字段相同（用脚本比对，不靠肉眼；原始回复留档，几百 KB 也行）。
+
+三个工具的 ~readOnlyHint~ 为真；~editorial_cut~ 的描述里明确写着「回包是一份 batch，交给 edit_apply 才改文档」。
+
+~docs/MCP.md~ 的工具表里三个名字与实际 ~tools/list~ 一致，且表格里不再出现 API 没有的工具名。
+
+** TODO 审片反馈入口与选中即裁面板
+:PROPERTIES:
+:ID: 6e9f3c24-af55-408d-d7cb-33e2fa419d53
+:FILES: src/crates/concat/**
+:END:
+
+一个任务交两件事，因为它们要改同一批注册点与同一批 locale 文件；拆开并行会在 27 个 ~locales/*.json~ 的相邻行上撞车（见 design.org 的范围调整记录）。
+
+第一件是审片反馈的窗口入口。~review.json~ 是工程目录下的一个 sidecar（4.4 定的），窗口里直接调 ~vedit_editorial::review~（~Review::parse~ / ~to_text~ / ~add~ / ~update~ / ~set_status~ / ~sorted~ / ~missing~），与 ~analysis.rs~ 直接调 ~vedit_speech~ 是同一个范式，不绕窗口自己的 HTTP 口。落盘照 API 侧的做法一次写整份（~std::fs::write(path, review.to_text())~），不要另造一套。列表按 ~at~ 排序；新增用当前播放头当 ~at~；可改问题文本、可标完成与重开；缺素材的条目按 ~missing~ 的原文点名，~Missing.now~ 有就显示、没有就照实不显示，不许编。
+
+第二件是「选中即裁」。分析面板现在点候选行只挪播放头（~row-clicked~），加勾选与一个按钮：把选中的候选下标组一个 ~vedit_editorial::Request~（~Selection::Candidates { indices }~），~plan()~ 回的 ~Plan::commands~ 包成一条 ~Command::Batch~ 交给 ~studio.apply~——~captions.rs~ 加字幕就是这么做的，照抄这条路。不新增编辑原语，不自己 split/trim，不改 ~concat-doc~。
+
+连动打开时 ~plan()~ 会按名拒绝：面板不许替用户关 linkage（那会多出一步可撤销的编辑，「一次撤销」就破了），把拒绝的句子配上一条本地化提示显示出来。
+
+失败一律不落半成品：~plan()~ 返回 ~Fail~ 时文档一个字不动，面板不许显示「裁完了」而时间线没变。
+
+i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照现有口径补齐；宁可留英文也不要留空串。~concat/Cargo.toml~ 的 ~vedit-editorial~ 依赖是本任务 :FILES: 内唯一允许动的清单文件。
+
+不许做的事：不动 ~src/Cargo.toml~（只剩 2 行余量）、不动 ~models/manifest.toml~、不动 ~concat-api~ 与 ~concat-mcp~（那是别人的写作用域）、不新增 ~concat-doc~ 命令。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写，真机日志行与截图路径一起给。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+~cargo check --profile quick -p concat~ exit 0；~cargo fmt --check~ 干净；~python scripts/locales.py --check~ 报 0 missing 0 stale。
+
+真机起窗取证（日志行为证，不以进程存活代替）：加一条批注 → 关工程重开 → 批注还在且能跳到它的时间点；标完成后重开仍是完成；删掉素材后那条批注按 ~missing~ 的原文点名。
+
+勾两条气口候选 → 按一次裁剪按钮 → 时间线缩短等于 ~Plan::summary.removed~（±1 帧）→ **按一次** undo 回到原长度（两次才回来即不合格），且画面、人声、字幕三条 lane 的起止一致。
+
+连动打开时按裁剪按钮：面板显示拒绝原文、时间线长度不变、没有多出可撤销的步骤。
+
+界面无硬编码文案；若某处照实透出 API 的拒绝原文，在 evidence 里点名这一处是刻意的例外。
+
+* TODO M2 清掉三条验证债
+:PROPERTIES:
+:ID: 7fa04d35-b066-419e-e8dc-44f30b52ae64
+:END:
+三条都便宜，堵的都是验收洞：一个没人读的 fixture、一条只有 partial 证据的验收、一条诚实写着「没测过」的导出路径。这一阶段不改生产语义。
+
+** TODO 逐字稿 fixture 的常驻用例
+:PROPERTIES:
+:ID: 80b15e46-c177-42af-f9ed-55041c63bf75
+:FILES: src/crates/vedit-editorial/tests/**
+:END:
+
+~src/crates/vedit-editorial/tests/fixtures/planner-4.1-transcript.json~（3049 B，63 字 2 句 9 标点）至今没有一个常驻用例读它：4.3 只在 ~tests/vocab.rs~ 里用它做「仓库副本 == Planner 那份」的字节校验并写了 provenance。它立起来的理由是「别的机器也能跑真素材」，那就得有人真跑。
+
+加一个用例，读它并用它，至少三条断言：解析出 63 个 char、2 句、9 个标点，与文件里的值逐项相等（不是数一数就过）；拿它跑 ~compare~ 断言到具体条目（哪一类、稿位区间、两侧锚点时间）；拿它跑 ~vocab::suggest~ 断言命中数与置信度。行尾归一按 4.4 的做法做（根 ~.gitattributes~ 是 ~* text=auto~，检出后多一个 CR），不要在测试里假设字节相同。
+
+不新建 fixture、不改 ~vedit-editorial/src/**~、不改判定口径。这个用例要能在任何干净检出上通过，不依赖 Planner 目录里的那一份。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+~cargo test --profile quick -p vedit-editorial~ 全绿，新用例在 ~cargo test --list~ 里能按名字看到（不靠注释证明存在）。
+
+反向自检：把 fixture 里一个字的 ~endMs~ 改 200 ms，用例必须红并打出是哪个字（改完还原，工作区干净）。
+
+用例在任何干净检出上能过：行尾只做归一不吞差异，两个平台的行尾都写得进判据。
+
+生产代码零改动（~git diff --stat~ 里只有 ~tests/~ 下的文件）。
+
+** TODO 字幕随裁剪重计时的端到端复跑
+:PROPERTIES:
+:ID: 91c26f57-d288-43b0-8afe-66152d74c086
+:FILES: experiments/e2e/**
+:END:
+
+4.1 的验收里「剩余字幕仍覆盖语音」一直是 partial：3.8 之前是 0.7056 的假时长把 cue 压短了，3.8 把单位钉死之后没重跑过完整 e2e；4.5 那次 e2e 的工程根本没有字幕轨（它自己的 Uncovered 写着），所以这条从头到尾没跑到过。
+
+把它跑成常驻判据。在 ~experiments/e2e/run.ps1~ 的短素材工程上：先 ~captions.place~ 用同一份逐字稿落 cue，再跑 ~editorial.cut~ 与 ~edit.apply~，然后新增一步 ~captions~ 判据。判据三条：裁剪后每条 cue 的 ~[start,end)~ 覆盖它所含字的语音时间（在裁剪后的时间轴上，容差 1 帧 33.3 ms）；被删的字不出现在任何 cue 的文字里；剩余 cue 条数减少且两两不重叠。
+
+已有的五步（~material~ / ~transcribe~ / ~candidates~ / ~cut~ / ~export~）判据一律不动，别顺手改人家已经验过的口径。全链路一次跑完 ~exit 0~、~skipped=0~。
+
+反向自检做成开关：把某条 cue 的 end 往前挪 200 ms，~captions~ 步必须 FAIL；这条自检不进默认路径。
+
+交付物：脚本改动、~README.md~ 判据表加一行、一份新的 ~report-<日期>.md~（数字照实写，不许只贴「全部通过」）。交付方式：~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+~experiments/e2e/run.ps1~ 一次跑完 ~exit 0~、~[RESULT] stated=PASS skipped=0~，六步全 PASS（原有五步 + ~captions~），~steps.json~ 里每步带判据与实测值。
+
+~captions~ 这一步的判据是真判据：给出 cue 条数前后、每条 cue 与其所含字时间的最大偏差（毫秒）、被删字是否残留在任何 cue 里（必须是 0 处）、cue 两两重叠数（必须是 0）。
+
+反向自检实测：一条 cue 的 end 挪 200 ms 后重跑，~captions~ 步 FAIL 并指出是哪条 cue、差多少毫秒；自检开关关掉后复绿。
+
+~README.md~ 的判据表里有 ~captions~ 一行，报告里写清这一步之前为什么没跑到（4.5 的工程无字幕轨）。
+
+** TODO 编辑过工程的 Windows 导出实测
+:PROPERTIES:
+:ID: a2d37068-e399-44c1-9b0f-77263e85d197
+:FILES: scripts/**,docs/windows-build.md
+:END:
+
+~docs/windows-build.md~ 的「Not verified」里有一条诚实的欠账：导出只跑了 ~--smoke-export~ 的 fixture 单片段（无文字、无特效、无中文口播），「编辑过工程的导出路径没量过」。本任务把它量了，并把文档里的欠账换成实测数字。
+
+做一个可重放的脚本（新建 ~scripts/windows-edited-export.ps1~，或扩展 ~scripts/ci/smoke-windows.ps1~，二选一并在文档里写清入口与理由）。流程：建工程 → 导入 20 s 的包裹素材（带中文口播的声音）→ 放到时间线 → 加一条中文标题 → 加一条真实效果包（~catalogue.list~ 里存在的那一个，别编 id）→ 做一次裁剪（~trimClip~ 或 ~editorial.cut~，二选一并记下为什么）→ ~export.run~ 等到 done → ~ffprobe~ 校验。
+
+判据不止「文件存在」：时长与工程一致（±1 帧）、分辨率与工程一致、~h264~/~yuv420p~、字节数 > 100 KB、同一台机器跑两次逐字节相同。「标题与特效确实进了成片」要用 ~clips_bounds~ 或 ~preview.frame~ 与导出首帧做像素对比来说话，不许只凭 ~export.done~ 的自报。
+
+脚本要有 ~-Help~、preflight（缺 FFmpeg DLL 时报 ~0xC0000135~ 并给修复命令）、与 ~run.ps1~ 同一套退出码（0 全过 / 1 有失败 / 2 只是未覆盖）。大文件不进仓库。
+
+文档更新只改 ~docs/windows-build.md~：把「Not verified」里那条改成实测（版本、素材、参数、数字），把仍然没覆盖的（自签安装包、~app~ profile 等）留着，并删掉正文里已经过时的说法。不要顺手重写整页。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写，日志行与 ~ffprobe~ 输出原文一起给。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+脚本在真机上跑完一次：~exit 0~，每一步一条带判据与实测值的日志行，导出文件的字节数与 sha256、时长、分辨率、codec 如实打印。
+
+编辑过的工程真的有编辑：工程里能查到那条中文标题与那条效果包（~project.document~ 或 ~timeline_read~ 的原文为证），且导出成片与不加标题/特效的那一版有可度量的画面差异。
+
+两次运行逐字节相同（同一台机器、同一组参数），或如实写明为什么不同（时间戳元数据之类要指名）。
+
+~docs/windows-build.md~ 里不再有「编辑过工程的导出没量过」这类过时说法；仍然是未验的项照实留着。
+
+* TODO M3 收口
+:PROPERTIES:
+:ID: b3e48179-f4aa-45d2-ac10-88374f96e2a8
+:END:
+
+** TODO 合并与归档
+:PROPERTIES:
+:ID: c4f5928a-05bb-46e3-bd21-99485a07f3b9
+:DEPENDS_ON: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31, 5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42, 6e9f3c24-af55-408d-d7cb-33e2fa419d53, 80b15e46-c177-42af-f9ed-55041c63bf75, 91c26f57-d288-43b0-8afe-66152d74c086, a2d37068-e399-44c1-9b0f-77263e85d197
+:FILES: openspec/changes/connect-editorial-actions/**
+:END:
+
+由 Architect 执行，不由 Planner 代做：合并六个任务分支进 ~vedit-zh~（顺序上 1.1 必须先于 1.2）、复跑合并后的闸门、写归档说明 ~archive.md~、把未完成项写回未决清单。Planner 的交付到此为止是六个任务的 evidence 加一份 merge request（分支名、提交 sha、复跑结果、Uncovered）。
+
+合并前置按 ~AGENTS.md~ 的三条：本变更自己的状态文件先提交（合并时取主线一侧）、~src/Cargo.lock~ 冲突取主线后让 ~cargo metadata~ 对账、同一 checkout 上关掉 ~git rerere~。
+
+**** Acceptance Criteria
+
+六个任务分支全部合并进 ~vedit-zh~，合并后闸门（~cargo check --profile quick~ 与各 crate 的 ~cargo test~）由 Architect 自己复跑并记数字。
+
+~archive.md~ 按里程碑写清每个任务的合并提交、关键数字与未覆盖项；~openspec archive~ 成功，~openspec list~ 回到空。
+
+漂移守门的处置（design.org D5）在这里落定：要么给数据注册表单独一条规则，要么把 ~models/manifest.toml~ 移出注册点列表并写清理由，要么如实记录「仍红且原因已知」。
