@@ -1182,6 +1182,7 @@ dependencies = [
  "slint-build",
  "toml",
  "vedit-audio",
+ "vedit-editorial",
  "vedit-speech",
  "wayland-backend",
  "wayland-client",

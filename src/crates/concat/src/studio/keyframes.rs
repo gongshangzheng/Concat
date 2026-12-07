@@ -2106,6 +2106,19 @@ impl Studio {
         sync(&models.analysis_rows, self.analysis.rows());
         app.global::<crate::ui::Analysis>()
             .set_data(self.analysis.data(self));
+        // The review notes: the file's notes, in time order, and the field
+        // beside them. Both are read here rather than remembered anywhere
+        // else, so what is on screen is what `review.json` says.
+        sync(
+            &models.review_rows,
+            if self.review.is_open() {
+                self.review.rows()
+            } else {
+                Vec::new()
+            },
+        );
+        app.global::<crate::ui::Review>()
+            .set_data(self.review.data());
         editor.set_analysis_open(self.analysis.is_open());
         editor.set_recording(self.voiceover.recording());
         editor.set_captions_open(self.captions.open || self.captions.shown);
@@ -2586,6 +2599,10 @@ impl Studio {
                     true,
                 ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
+                // The review notes: the sidecar's own card, opened from here
+                // as the speech sheet is, since it is not a tool on the
+                // timeline but something read beside it.
+                row("review", t("review.title"), Glyph::Bug, "", true),
                 row(
                     "clear-cache",
                     t("studio.clearProjectCache"),

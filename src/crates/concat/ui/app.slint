@@ -56,6 +56,7 @@ import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
 import { Analysis, AnalysisData, AnalysisPanel, AnalysisRowData } from "dialogs/analysis.slint";
+import { Review, ReviewData, ReviewPanel, ReviewRowData } from "dialogs/review.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { Editor } from "editor.slint";
 import { PaneKind, Panes } from "workspace/pane-switcher.slint";
@@ -191,6 +192,9 @@ export {
     Analysis,
     AnalysisData,
     AnalysisRowData,
+    Review,
+    ReviewData,
+    ReviewRowData,
     SoundCardData,
     Sounds,
     VoiceCardData,
@@ -676,6 +680,12 @@ export component App inherits Window {
                     Analysis.closed();
                     return accept;
                 }
+                // The review notes, beside it and closing the same way: a
+                // note half written stays in the field, as a sheet's does.
+                if (Review.data.open) {
+                    Review.closed();
+                    return accept;
+                }
                 // A look being shown over the picture, and nothing above it.
                 if (Editor.library-audition != "") {
                     Editor.library-audition-filter(Editor.library-audition);
@@ -841,6 +851,31 @@ export component App inherits Window {
         run => { Analysis.run(); }
         cancel => { Analysis.cancel(); }
         row-clicked(index) => { Analysis.row-clicked(index); }
+        picked(index) => { Analysis.picked(index); }
+        cut => { Analysis.cut(); }
+    }
+
+    // The review notes: a card over the editor like the analysis panel's, and
+    // beside it, so what a person watching the cut writes down is written at
+    // the playhead in front of the timeline rather than in a sheet over it.
+    if !root.on-start: ReviewPanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        inset-top: root.safe-area-insets.top;
+        inset-right: root.safe-area-insets.right;
+        data: Review.data;
+        rows: Review.rows;
+
+        closed => { Review.closed(); }
+        text-edited(text) => { Review.text-edited(text); }
+        add => { Review.add(); }
+        select(index) => { Review.select(index); }
+        clear => { Review.clear(); }
+        save => { Review.save(); }
+        status => { Review.status(); }
+        remove => { Review.remove(); }
     }
 
     // Captions and Text to speech: cards floating over the editor on a

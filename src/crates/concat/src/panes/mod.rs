@@ -22,6 +22,7 @@ pub mod monitor;
 pub mod pace;
 pub mod project;
 pub mod relink;
+pub mod review;
 pub mod server_edit;
 pub mod settings;
 pub mod sounds;
@@ -59,6 +60,8 @@ pub enum Msg {
     Sounds(sounds::SoundsMsg),
     /// To the read-aloud analysis panel.
     Analysis(analysis::AnalysisMsg),
+    /// To the review notes panel.
+    Review(review::ReviewMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -139,7 +142,12 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         }
         // The analysis panel keeps its own trail - a run started, what it
         // found, why it failed, that it was stopped - and says it there, so
-        // the folded activity line is only the start.
+        // the folded activity line is only the start. The review notes say
+        // theirs where the note is written, changed or removed, in the words
+        // of the note; the field's own keystrokes are not the story.
+        Msg::Review(
+            review::ReviewMsg::Text(_) | review::ReviewMsg::Select(_) | review::ReviewMsg::Clear,
+        ) => return None,
         Msg::Analysis(analysis::AnalysisMsg::Run) => {
             return Some(Activity::once(Info, "analysis: started".to_owned()));
         }

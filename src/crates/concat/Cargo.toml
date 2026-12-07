@@ -121,6 +121,10 @@ concat-text.workspace = true
 # what opens the two ONNX graphs in-process, which is what the panel does.
 vedit-speech = { workspace = true, features = ["graphs"] }
 vedit-audio.workspace = true
+# The review notes' sidecar (`review.json`): its format, its ids and its
+# judgement of what has gone missing. Called in-process, as the models above
+# are, and never through the API's own socket.
+vedit-editorial.workspace = true
 
 # Remembered preferences, as a small JSON file in the config directory.
 serde = { version = "1", features = ["derive"] }

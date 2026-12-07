@@ -552,6 +552,11 @@ impl Studio {
                 pane.update(msg, self);
                 self.analysis = pane;
             }
+            crate::panes::Msg::Review(msg) => {
+                let mut pane = std::mem::take(&mut self.review);
+                pane.update(msg, self);
+                self.review = pane;
+            }
             crate::panes::Msg::Sounds(msg) => {
                 let mut pane = std::mem::take(&mut self.sounds);
                 pane.update(msg, self);
