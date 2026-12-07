@@ -286,6 +286,7 @@ concat.exe --smoke        -> start done in 1.02 s, the window is up; smoke ok   
 concat.exe                -> alive after 40 s, main window title "Concat"        (killed)
 concat.exe --whisper-cpu  -> whisper runs on AMD Ryzen 5 9600X 6-Core Processor  exit 0
 concat.exe --schema       -> the API contract as JSON                            exit 0
+concat.exe --smoke-export <clip> -> a 2 s film written, 64720 bytes              exit 0
 ```
 
 `--smoke` is the one that answers "does the window come up": it runs the
@@ -311,6 +312,29 @@ Expect one warning in every run: `fontdb: Failed to load a font face 0 from
 Windows ships; nothing in the window is drawn with it and it does not fail
 the run.
 
+`--smoke-export` goes past start-up to a finished file: it makes a project of
+the fixture clip (`src/crates/concat-media/fixtures/picture-starts-late.mov`),
+takes it through the Export sheet's own messages and writes the result. Run on
+this machine with that clip, it exited 0 in 7.2 s and ended `run ended
+cleanly`, having said:
+
+```
+INFO  export  1920x1080 24.000 fps · h264 · 8000 kbps · 1 clips
+INFO  export  encoding with h264_nvenc (hardware)
+INFO  export  drawing on NVIDIA GeForce RTX 5060 Ti (DiscreteGpu, Dx12)
+INFO  export  done in 1.72 s · 48 frames at 27.9 fps
+INFO  smoke   export finished in 2.6 s · .../Untitled project.mp4 · 64720 bytes
+```
+
+`ffprobe` on what it wrote agrees: h264 1920x1080, 48 frames, 2.000 s, aac
+1.920 s. So the whole chain runs here - software h264 decode, D3D12
+compositing on the card, NVENC for the encode and Media Foundation's AAC
+(`aac_mf`) for the sound. The file landed in
+`%USERPROFILE%\OneDrive\Desktop\Concat\Untitled project\`, which is where a
+new project defaults to on this machine: the desktop is redirected into
+OneDrive, and the app asks Windows for the known folder instead of assuming
+`%USERPROFILE%\Desktop`.
+
 One more check exists and was run: `scripts/windows-zh-smoke.ps1`, whose
 criteria and traps are in `docs/windows-zh-smoke.md` — it walks the real Chinese
 speech flow in four steps (open, transcribe, silence candidates, a 10 s export),
@@ -319,8 +343,9 @@ a capability that has not shipped rather than a pass. Two of its judgements are
 provisional and are recorded as such: step 1's criterion is a *weak* one (exit
 code plus `result.project` plus `concat.json` on disk plus no WARN/ERROR for that
 project in the log — not a real "project opened" log line) and has to be
-re-evaluated once 3.4/3.5 exist, and `vedit.silenceCandidates` is a placeholder
-method name that 3.5 must replace with the real one or mark experimental.
+re-evaluated once 3.4/3.5 exist, and `vedit.silenceCandidates` was a placeholder
+method name: 3.5 shipped it as `speech.candidates`, and the script still says
+the placeholder, so it has not been re-run against the shipped name.
 
 ## How ONNX Runtime resolves
 
@@ -755,9 +780,10 @@ Stated plainly, so nobody reads more into the results above than they say:
   stripped: a different binary and a much longer build. Only `quick` was built
   on this machine; the Inno/WiX installers, signing and the staged-bundle smoke
   ran nowhere.
-- **The export path.** `concat.exe --smoke-export <clip>` writes a file through
-  the Export sheet's own messages; on this machine only start-up was verified
-  and it was not run.
+- **The export path on real material.** `concat.exe --smoke-export <clip>` was
+  run and wrote a correct file (see "Checking that it runs"), but that is one
+  fixture clip with no text, no effect and no Chinese speech in it. An export
+  of an edited project, with effects and titles on the timeline, was not made.
 - **`cargo test` widely, and the whisper transcription and Chatterbox/Kokoro
   models**, which are downloaded at first use rather than built. The one
   exception measured is `cargo test --profile quick -p concat-infer` → `2
@@ -778,11 +804,13 @@ Stated plainly, so nobody reads more into the results above than they say:
   Chinese speech models, and the `models-v1` release assets were not fetched.
 - **The four-step Chinese smoke's later steps.** `scripts/windows-zh-smoke.ps1`
   cannot pass steps 2 and 3 before 3.4 and 3.5 land, its step-1 criterion is
-  weak, and `vedit.silenceCandidates` is a placeholder name — see "Checking that
-  it runs".
+  weak, and it still names `vedit.silenceCandidates` where the shipped method is
+  `speech.candidates` — see "Checking that it runs".
 
-The cheapest gap to close next: `concat.exe --smoke-export <clip>` with
-`src/crates/concat-media/fixtures/picture-starts-late.mov`, which is what
-`scripts/ci/smoke-windows.ps1` runs in step 3b. It needs no model and no
-material of its own, so it would put a real export behind the Windows build
-before any Chinese speech model is on the machine.
+The gap this page used to name first - `concat.exe --smoke-export <clip>` with
+`src/crates/concat-media/fixtures/picture-starts-late.mov`, the file
+`scripts/ci/smoke-windows.ps1` runs in step 3b - is closed: it ran, exited 0
+and wrote a 2.000 s, 48-frame H.264 film (see "Checking that it runs"). What
+is still worth doing before a Chinese speech model is on the machine is the
+same command with an edited project: a cut, a title and an effect on the
+timeline, so the export path the editor actually drives is the one measured.
