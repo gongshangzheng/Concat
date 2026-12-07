@@ -51,6 +51,10 @@ rather than codegen: a merge gate answers "did this break the tree", not "ship i
 A merge-triggered gate takes about five minutes warm. Anything above fifteen
 minutes means swap or a target-lock collision, not a slow test.
 
+`bash` on PATH is the WSL one (`C:\Windows\System32\bash.exe`), which is not the
+bash these scripts are tested against. Run the gates with Git Bash explicitly:
+`& 'D:\Programs\Git\bin\bash.exe' scripts/orch-gate.sh build`.
+
 ## Integration preconditions
 
 `orch integrate` refuses a dirty integration worktree and cannot resolve three
@@ -110,10 +114,25 @@ When a merge still has to be finished by hand, run the gates yourself, then
 
 - `upstream` is `jub0t/Concat`; `main` mirrors it, `vedit-zh` is our line.
 - Merge `upstream/main` weekly with `--no-ff`; upstream takes ~8 commits a day.
-- `scripts/check-upstream-drift.sh` fails when a registration point
-  (`src/Cargo.toml`, `concat-api/src/contract.rs`, `concat-doc/src/commands/mod.rs`,
-  `concat/src/panes/mod.rs`, `models/manifest.toml`) has grown a real edit instead
-  of a one-line append. Our own logic belongs in `src/crates/vedit-*` crates.
+- `scripts/check-upstream-drift.sh` guards the files our line has to touch. It
+  makes two judgements, because they are two kinds of thing:
+  - **Code registration points** — `src/Cargo.toml`, `concat-api/src/contract.rs`,
+    `concat-doc/src/commands/mod.rs`, `concat/src/panes/mod.rs` — each take a name
+    in a list, so the allowance is a one-line append per capability, measured in
+    changed lines against a 20-line limit. That limit is a tripwire that fires on
+    purpose: a new `vedit-*` crate costs one member line, and when the headroom
+    runs out the decision to make is whether to talk to upstream, not whether to
+    raise the number.
+  - **`models/manifest.toml` is a data registry, not a code registration point** —
+    it is one block per model, so counting lines against it measures nothing.
+    Appending entries is free; deleting or rewriting an existing entry fails,
+    because that is the change that turns the weekly merge from routine into a
+    port.
+  Our own logic belongs in `src/crates/vedit-*` crates.
+- Scripts are pinned to LF (`*.sh text eol=lf` in `.gitattributes`). Under
+  `text=auto` with `core.autocrlf=true` the working tree holds CRLF, and while
+  Git Bash tolerates that, the WSL bash on PATH stops at parse time. The script
+  is fine; the checkout was not.
 - Effect packages under `src/crates/concat-effects/packages/` need no registration:
   `build.rs` scans the directory.
 
@@ -121,10 +140,11 @@ When a merge still has to be finished by hand, run the gates yourself, then
 
 Models are mirrored to this fork's own release (`models-v1`) and referenced from
 `models/manifest.toml`; `models/mirror.sh` fills the mirror and
-`models/mirror-report.md` records the digests. Downloads land under
-`/Volumes/LEGION_PSSD/toolchain/models/`. Never use `/private/tmp` for builds,
-venvs, or downloads: macOS clears it, and this machine has already lost artifacts
-and a running daemon socket that way.
+`models/mirror-report.md` records the digests. The manifest is append-only (see
+`scripts/check-upstream-drift.sh` above): add blocks, never edit or drop one.
+Downloads land under `/Volumes/LEGION_PSSD/toolchain/models/`. Never use
+`/private/tmp` for builds, venvs, or downloads: macOS clears it, and this machine
+has already lost artifacts and a running daemon socket that way.
 
 ## Licensing
 
