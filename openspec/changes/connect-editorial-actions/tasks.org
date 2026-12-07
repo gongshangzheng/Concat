@@ -168,7 +168,7 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 
 ~README.md~ 的判据表里有 ~captions~ 一行，报告里写清这一步之前为什么没跑到（4.5 的工程无字幕轨）。
 
-** TODO 编辑过工程的 Windows 导出实测
+** DONE 编辑过工程的 Windows 导出实测
 :PROPERTIES:
 :ID: a2d37068-e399-44c1-9b0f-77263e85d197
 :FILES: scripts/**,docs/windows-build.md
@@ -195,6 +195,14 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 两次运行逐字节相同（同一台机器、同一组参数），或如实写明为什么不同（时间戳元数据之类要指名）。
 
 ~docs/windows-build.md~ 里不再有「编辑过工程的导出没量过」这类过时说法；仍然是未验的项照实留着。
+*** Evidence
+**** [PASS] 2026-12-07T05:11:47.029Z Planner 第三次独立复现：同 sha256 2dbf075d、18.000 s/540 帧/640x360/h264，[RESULT] PASS skipped=0 exit 0；标题与特效的像素证据逐项相同；范围 2 文件
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9c6186a02b95cc727c70aa1ae835f6260444dd029760b4c8c352004e9ffffc15
+:RECORDED_AT: 2026-12-07T05:11:47.029Z
+:END:
+2.3 交付（分支 orch/connect-editorial-actions/2.3，基线 2c1a911b，提交 59add624，已 push origin）。范围：git diff --stat = 2 个文件（scripts/windows-edited-export.ps1 新增 +1596、docs/windows-build.md +132/-20），均在 :FILES: 内，src/**、experiments/e2e/**、scripts/ci/smoke-windows.ps1、openspec/**、AGENTS.md、.gitattributes、src/Cargo.toml、models/manifest.toml 零改动。Planner 独立复跑（在同一个 worktree，用它自己编好的 src\target\quick\concat-cli.exe，build-env + ffmpeg\bin 前置）：-Help exit 0；整脚本我另外跑进 D:\concat-deps\export-planner-2.3，[RESULT] stated=PASS skipped=0、exit 0，八步全 PASS，关键数字与报告逐项相同——full 4 059 465 B、sha256 2dbf075d3f2530d1cd01055f5fcbf8882b2e1c47ebfbad8eaa5418ccd2317a19（与我这次运行前报告里的那次独立运行逐字节相同，即第三次独立复现）、同一次运行内两次导出 byte for byte identical、title only 4 139 115 B、plain 4 060 011 B、ffprobe 18.000000 s / 540 帧 / 640x360 / h264 / yuv420p；像素证据也复现：标题框 223,159 194x42 内差 45.67/45.75/45.77、框外 0.27/0.24/0.52，墨迹框 224,164 192x36，特效（full vs titled）47.56/46.89/47.42、68.80/68.97/68.90% 像素改变。即「编辑真的进了成片」是量出来的，不是信 export.done 的自报。文档改动我已读过 diff：把「导出只跑了无文字无特效的 fixture 单片段」那条欠账换成实测，并把仍然未验的（窗口里点、没有模型故没听见中文、app profile、安装包、CI）逐条留在 Not verified，没有把未验项写成已验。Uncovered 我认可执行者的八条，另记一条它观察到的（不判 bug）：concat-cli api 的 version.capabilities 没有 gpu，而导出日志明确写着用 RTX 5060 Ti / Dx12 绘制——concat-api 的 CAPABILITIES 是常量、gpu 由宿主 add_capability 补，cli 传输没补；这条属文档与传输实现的口径差，超出本任务写作用域，留给 Architect 判。
 
 * DOING M3 收口
 :PROPERTIES:
