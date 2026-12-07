@@ -3,13 +3,13 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO M1 三种入口让审片动作按得下去
+* DOING M1 三种入口让审片动作按得下去
 :PROPERTIES:
 :ID: 1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11
 :END:
 四个面今天各自成立，缺的是接口。这一阶段不新增算法，只把已经验过的库函数接到 api → mcp → 面板，并且保持「一次 Batch 一次撤销」的语义不变。
 
-** TODO 稿件对照与词表校对的 API 面
+** DONE 稿件对照与词表校对的 API 面
 :PROPERTIES:
 :ID: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31
 :FILES: src/crates/concat-api/**
@@ -43,6 +43,14 @@
 失败路径点名而不静默：非 1.0 倍速的锚点、超过 ~max_cells~ 的输入、坏掉的词表行，三种都回 ~Fail~ 的句子原文，不是 panic、不是空结果、不是部分建议。
 
 ~bash scripts/check-upstream-drift.sh~（本机 git bash 在 ~D:\Programs\Git\bin\bash.exe~）的 ~contract.rs~ 一行仍在阈值内（加完应是 +8/-3 上下，20 以内），且 ~models/manifest.toml~ 与 ~src/Cargo.toml~ 的读数与本轮开始时完全相同。
+*** Evidence
+**** [PASS] 2026-12-07T05:43:24.614Z Planner 复跑：78 测试全绿；49 变体里两个方法齐、replies 具名；cli 真跑漏说无自身时间/多说有时/词表 0.35 不预选；drift contract.rs +9/-3
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c32602e04bef349cbd0db8ec78028b418c464ac968e0180d2a06878518fab58d
+:RECORDED_AT: 2026-12-07T05:43:24.614Z
+:END:
+1.1 交付（分支 orch/connect-editorial-actions/1.1，基线 e2e3abed，提交 69d75d26，已 push；WIP 05c0bb15 已 reset --soft 压进这一个提交）。范围：git diff --stat e2e3abed..HEAD = 4 个文件、+1235/-27，全部在 src/crates/concat-api/**（contract.rs +9/-3、lib.rs、message.rs、新 script_vocab_tests.rs），越界零；src/Cargo.toml、models/manifest.toml、concat-doc、concat-mcp、vedit-editorial 均未碰。Planner 独立复跑，不采信自述：(1) cargo test --profile quick -p concat-api --features schema = 78 passed 0 failed exit 0；(2) 用例按名字核过，script_vocab_tests 下 9 条都在（a_clip_that_does_not_play_at_its_own_pace_is_refused_by_name、a_comparison_too_long_to_align_is_refused_with_the_numbers、the_contract_names_both_methods_and_their_replies、the_word_list_finds_the_false_positive_in_a_cue_and_does_not_tick_it 等）；(3) cargo run --profile quick -p concat -- --schema exit 0、282 315 B，Request 的 oneOf 49 个变体里 script.compare 与 vocab.suggest 都在（required 分别是 method,path,clipId,transcript,script 与 …,vocabulary），replies 也是 49 个且 script.compare -> #/$defs/ScriptReport、vocab.suggest -> #/$defs/VocabularySuggestions，snapshot 字段 default false 带文档；(4) 把执行者的 cli 驱动脚本我自己重跑了一遍（它每次重建 scratch 工程）：PY_EXIT=0，script.compare 给 1 条漏说（另外还有一点，script 22..28，time 缺键、只有 nearBefore/nearAfter 两侧时间）与 1 条多说（最后呢 9.83-10.51 s，有自身时间），vocab.suggest 给 在->再 (42,43) 11330–11570 ms confidence 0.35 preselected []，三条失败路径都回 crate 原文（坏词表行、3190 cells 超 16、1.5× 锚点两个方法同一句）；(5) drift 在这个 worktree 上是 exit 1 且红的只有 models/manifest.toml +125（本分支从 e2e3abed 起，脚本还是 3.1 修之前的旧版，属已知基线），contract.rs 由 +6/-3 变 +9/-3、仍在 20 行内，src/Cargo.toml 18/-0 与开工读数相同。profile：src/target 下只有 quick、没有 app，执行者自述与我实测一致。一条我自己踩到的坑，记下来免得别人再来一次：重跑 cli 驱动时若没有把 D:\concat-deps\ffmpeg\bin 放到 PATH 最前，concat-cli.exe 一启动就死、drive 报 no reply to version（0xC0000135），这是文档里已经写着的开发构建陷阱，不是本次改动引入的。Uncovered 我认可执行者的五条，其中两条值得记住：vocab.suggest 的 cue 定位只在 crate 测试里跑到（CLI 那次用 snapshot:false）；restarted 与 repeated 两类在 4.1 的这份 take 上没有自然出现，真数据只过到 missing/extra/matched。
 
 ** TODO 审片动作的 MCP 工具面
 :PROPERTIES:
