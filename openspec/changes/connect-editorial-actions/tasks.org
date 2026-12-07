@@ -120,7 +120,7 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 
 界面无硬编码文案；若某处照实透出 API 的拒绝原文，在 evidence 里点名这一处是刻意的例外。
 
-* DOING M2 清掉三条验证债
+* DONE M2 清掉三条验证债
 :PROPERTIES:
 :ID: 7fa04d35-b066-419e-e8dc-44f30b52ae64
 :END:
@@ -192,7 +192,7 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 :END:
 2.2 交付（分支 orch/connect-editorial-actions/2.2，基线 ab5bffd7，提交 7277a684 + 追加 9526c257，已 push）。范围：git diff --stat ab5bffd7..HEAD = 3 个文件、777 插入（experiments/e2e/run.ps1 +571、README.md +59、report-2026-12-07-captions.md 164 行新增），src/**、scripts/**、openspec/** 零改动。Planner 独立复跑三轮，全部自己跑：(1) 正跑 exit 0、六步全 PASS、[RESULT] stated=PASS skipped=0、73.2 s，export sha256 dbfbda3b15ebeac6（与执行者那次相同）；(2) -BreakCaptions 反向自检 exit 1、captions FAIL 并点名 c15 / 200.0 ms、其余五步 PASS；(3) 追加提交后再跑正跑 exit 0（86.6 s）与 -BreakCaptions exit 1（166.2 s），两轮都看到削尾路线行：正跑 [STEP] export 尾部写「tail route repeated: 2 trimClip (1 of them short), 4 removeClips (4 for ending past the window, 0 because the trim gave up nothing)」，[NOTE] export 写「the tail came off repeated: 2 trimClip (1 of them short), 4 removeClips (…); the timeline is 10.000 s after 6 edit.apply call(s)」，反向自检那轮同一行可见——即 Architect 的两条条件（判据表写路线、每步打印路线与 trim 次数、不静默走兜底）都成立，且两份证据可区分「一刀砍到」与「多次/兜底砍到」。README 的 export 判据行现在写明机制：字幕轨落下后尾部 cue 挡住 clip 末端，一次 trim 只挪 0.060 s（follow_heard 把 editorial.cut 搬过、改过字的 cue 当手动摆放），所以要么多砍几刀要么整条拿掉，旧口径「一次 trimClip 必须正好砍掉 X 秒」在带字幕工程上会把正确结果报成 FAIL。判据①-⑥原文未动，其余五步代码与文本一行未动。两条 Architect 已认的偏离：判据③「剩余 cue 条数减少」判在第二个工程 e2e-captions 上（短素材那一刀只剪静音、一个字符都不带走，条数在那条路径上永不减少，写死就是假判据；两个工程的数字都进 steps.json，日志每次写 [NOTE] 说明）；以及 export 步的收集机制从「一刀到位」改成「砍到动为止、砍不动整条拿掉」（判据文本仍是时间线 10.000 ± 0.001 s）。Uncovered（执行者如实写、我认可）：导出像素里字幕有没有真烧上去没验（只判时间线/时长/编码/分辨率/大小/帧数）；plan.captions[] 没拿来与脚本自己的账互证；captions.import 与带 words 的 segment 没走到；长素材仍无字幕轨；正跑导出时尾部 cue 被整条拿掉，最后约 1.2 s 无字幕（时间线裁到 10 s 的必然结果）。
 
-** TODO 编辑过工程的 Windows 导出实测
+** DONE 编辑过工程的 Windows 导出实测
 :PROPERTIES:
 :ID: a2d37068-e399-44c1-9b0f-77263e85d197
 :FILES: scripts/**,docs/windows-build.md
@@ -248,6 +248,13 @@ B. 记录一步失败时不许「这一步消失」。第一版的 ~Add-Step~ �
 :RECORDED_AT: 2026-12-07T06:20:16.378Z
 :END:
 Reopened for rework
+**** [PASS] 2026-12-07T06:49:20.123Z 用会挂的 5.1 -NoProfile 环境复跑：正常 7 步 PASS exit 0 且 sha256 与判退前一致；-BreakEvidenceTool 下 material FAIL 带原因原文、六步 SKIP、stated=FAIL exit 1
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: eba8d2f6c0bfcdf3388fd73378c93c66a9688c79411ac97582d88f11ae67dc32
+:RECORDED_AT: 2026-12-07T06:49:20.123Z
+:END:
+2.3 第二次交付（分支 orch/connect-editorial-actions/2.3，基线 2c1a911b，59add624 + 追加 1f7375f7，已 push）。第一次被我按 Architect 的判退 reopened：病根是证据链的根依赖模块自动加载（Get-FileHash 在 detached 子进程里不存在），且记录一步失败时会「这一步消失」，于是 material 没有 STEP 行、后六步连锁 SKIP、最后还写 stated=PASS。两条都修了，Planner 独立复跑，**特意用会挂的那个环境**（powershell.exe 5.1 + -NoProfile -ExecutionPolicy Bypass -File，不是我的 pwsh 7）：(1) 正常跑：七步全 PASS、[RESULT] stated=PASS skipped=0、exit 0，导出 4 059 465 B、sha256 2dbf075d3f2530d1cd01055f5fcbf8882b2e1c47ebfbad8eaa5418ccd2317a19、18.000 s / 640x360 / h264 / yuv420p——与判退前完全一致，说明修的是证据链而不是被测对象；(2) -BreakEvidenceTool：material 落成一条 FAIL 并带原因原文（点名 sample.wav 与 carrier-20s.mp4 两个文件的 sha256 都取不到、并注明是 -BreakEvidenceTool 模拟的 Get-FileHash 缺失），其后六步各自 SKIP 并写清依赖谁、[RESULT] stated=FAIL skipped=6、exit 1——「步骤消失 + 假 PASS」这条路被堵死。A 的实现是 System.Security.Cryptography.SHA256 的流式 ComputeHash + FileInfo 取字节数，preflight 用 abc 做已知答案自检（ba7816bf…20015ad）不对就退；脚本里已无 Get-FileHash 依赖。B 的实现是 Add-Step 永不抛出、detail 不强转、每处取哈希进 try/catch、RESULT 前复查七步是否都在，缺一条补一条「这一步没有记录决定」的 FAIL。范围：git diff --stat 2c1a911b..HEAD = 2 个文件（scripts/windows-edited-export.ps1、docs/windows-build.md +135/-...），越界零；docs 的判据表新增一行「When the tool that reads a hash is missing」，写清缺工具时必须指名失败、不许步骤消失，并把 -BreakEvidenceTool 写成可重放的失败路径。诚实记一笔自己的复验失误：判退前我跑了三次（含一次独立复现），但那三次都在 Get-FileHash 能解析的 shell 里，所以只证明了确定性、没证明环境健壮性；这条与「换环境跑出来的绿才算绿」一并进了 design.org 的验证策略。
 
 * DOING M3 收口
 :PROPERTIES:
