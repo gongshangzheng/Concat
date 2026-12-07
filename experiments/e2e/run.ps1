@@ -2193,6 +2193,14 @@ try {
         # is taken out whole.
         $trimAttempts = 0
         $removals = 0
+        # How the tail actually came off, counted so that the evidence can tell a
+        # single trim from a run of them, and a whole clip taken out from a trim:
+        # a tail that needed several passes must not look like a tail that came
+        # off in one, and a clip taken out because a trim gave up nothing must
+        # not pass silently as a trim.
+        $shortTrims = 0
+        $overhangRemovals = 0
+        $stuckRemovals = 0
         $timeline = 0.0
         $trimmed = $null
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
@@ -2223,6 +2231,7 @@ try {
                         command = [ordered]@{ op = 'removeClips'; clipIds = @($last.id); ripple = $false }
                     }) -TimeoutMs ($TimeoutSec * 1000)
                 $removals++
+                $overhangRemovals++
                 if (Test-ApiError $trimmed) { $problems.Add('removeClips: ' + (Format-ErrorReply $trimmed)); break }
                 if (($timeline - (Get-TimelineSeconds $trimmed.result.project)) -lt 0.000001) {
                     $problems.Add(("taking clip {0} out changed nothing" -f $last.id))
@@ -2241,6 +2250,7 @@ try {
             if ($shrank -lt ($over - 0.001)) {
                 # Less came off the timeline than came off the clip: another clip
                 # still ends further along, and the next pass has its name.
+                $shortTrims++
                 Write-Note ("export: trimming {0} (lane {1}) by {2} s moved the timeline by {3} s, because a clip that ends further along holds it" -f
                     $last.id, $last.lane, (Format-Seconds $over), (Format-Seconds $shrank))
                 if ($shrank -gt 0.001) { continue }
@@ -2251,12 +2261,25 @@ try {
                         command = [ordered]@{ op = 'removeClips'; clipIds = @($last.id); ripple = $false }
                     }) -TimeoutMs ($TimeoutSec * 1000)
                 $removals++
+                $stuckRemovals++
                 if (Test-ApiError $removed) { $problems.Add('removeClips: ' + (Format-ErrorReply $removed)); break }
                 $trimmed = $removed
                 continue
             }
         }
-        Write-Note ("export: the timeline is {0} s after {1} tail trim(s) and {2} whole clip(s) taken out" -f (Format-Seconds $timeline), $trimAttempts, $removals)
+        # Which of the three routes the tail came off by, in words, so that a
+        # reader of the log can tell them apart without re-reading the counters.
+        if ($trimAttempts -eq 1 -and $shortTrims -eq 0 -and $removals -eq 0) {
+            $route = 'once: 1 trimClip, no removal'
+        } elseif ($trimAttempts -eq 0 -and $removals -gt 0) {
+            $route = ("whole-clip removal only: 0 trimClip, {0} removeClips ({1} for ending past the window, {2} because the trim gave up nothing)" -f
+                $removals, $overhangRemovals, $stuckRemovals)
+        } else {
+            $route = ("repeated: {0} trimClip ({1} of them short), {2} removeClips ({3} for ending past the window, {4} because the trim gave up nothing)" -f
+                $trimAttempts, $shortTrims, $removals, $overhangRemovals, $stuckRemovals)
+        }
+        Write-Note ("export: the tail came off {0}; the timeline is {1} s after {2} edit.apply call(s)" -f
+            $route, (Format-Seconds $timeline), ($trimAttempts + $removals))
         if ($null -ne $trimmed -and -not (Test-ApiError $trimmed)) {
             $timeline = Get-TimelineSeconds $trimmed.result.project
         }
@@ -2332,15 +2355,19 @@ try {
                             frames = $waited.Frames
                             export_seconds = [Math]::Round($exportSeconds, 3)
                             trims = $trimAttempts
+                            short_trims = $shortTrims
                             removals = $removals
+                            removals_overhang = $overhangRemovals
+                            removals_stuck = $stuckRemovals
+                            tail_route = $route
                             timeline_after_trim = $timeline
                             crf = 28
                             preset = 'veryfast'
                         }
                         if ($problems.Count -eq 0) {
-                            $detail = ("{0} B, sha256 {1}; {2} s +/- 1 frame, {3}x{4} {5} {6}; {7} frames in {8} s" -f
+                            $detail = ("{0} B, sha256 {1}; {2} s +/- 1 frame, {3}x{4} {5} {6}; {7} frames in {8} s; tail route {9}" -f
                                 $bytes, $sha.Substring(0, 16), (Format-Seconds $probe.seconds), $probe.width, $probe.height,
-                                $probe.codec, $probe.pix_fmt, $waited.Frames, (Format-Seconds $exportSeconds))
+                                $probe.codec, $probe.pix_fmt, $waited.Frames, (Format-Seconds $exportSeconds), $route)
                             Add-Step -Name 'export' -Status 'PASS' -Detail $detail -Seconds $stepSeconds -Numbers $exportNumbers
                             $exportOk = $true
                         } else {
