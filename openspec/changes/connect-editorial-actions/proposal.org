@@ -62,6 +62,6 @@
 
 ** 已知风险
 
-- ~scripts/check-upstream-drift.sh~ 在当前基线 ~09e37b06~ 上**已经是红的**：~models/manifest.toml~ 相对 ~origin/main~ 是 +125/-0（3.2 起逐个模型追加的条目）。本变更按「不更坏」验收，见 design.org 的 D5。
+- ~scripts/check-upstream-drift.sh~ 在当前基线 ~09e37b06~ 上**是红的**：~models/manifest.toml~ 相对 ~origin/main~ 是 +125/-0（3.2 起逐个模型追加的条目）。Architect 已定处置：该文件改判「只增不改」，脚本分两套名单，并给根 ~.gitattributes~ 加 ~*.sh text eol=lf~ 让守门脚本在任何 bash 下都能跑——那条落成 M3 的 3.1。功能任务的验收据此是「代码注册点保持绿，~manifest.toml~ 与 ~src/Cargo.toml~ 零改动」。
 - 16 GB 的机器上六个 worktree 各自冷构建是 20–40 分钟量级，且 ~quick~ 的 ~target~ 单份接近 17 GB；派发按三路一批，~CARGO_BUILD_JOBS=2~。
 - ~orch~ 在本机 Windows 上无法登记 managed worktree（~D:\concat-deps\orch-windows-repro.md~），所以执行者用 ~git worktree add~ + ~hc run~ 派发，报告必须写明 orch 的 spawn/lease 层未被验证。

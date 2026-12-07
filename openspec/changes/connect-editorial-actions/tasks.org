@@ -192,11 +192,44 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 :PROPERTIES:
 :ID: b3e48179-f4aa-45d2-ac10-88374f96e2a8
 :END:
+守门脚本自己先要能跑、能判对，收口才有意义；然后再合并归档。
+
+** TODO 上游漂移守门的两套判据与 CRLF
+:PROPERTIES:
+:ID: d5a6b39b-16cc-47f4-9e32-aa596b18f4ca
+:FILES: scripts/check-upstream-drift.sh,.gitattributes,AGENTS.md
+:END:
+
+Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值打补丁。
+
+一，~models/manifest.toml~ 移出「一行追加」名单，改判「只增不改」：加行不限，出现任何删除或改写即红。它是数据注册表（我们自己 ~models-v1~ 镜像的条目表），一个模型一个块，用「一行」度量它没有意义；改写或删除旧条目才会让每周 upstream 合并从 routine 变成 port。脚本里分成两个名单（行数阈值 / 只增不改），TOML 能不能解析不归它管，别把两件事混一起。
+
+二，~src/Cargo.toml~ 的 20 行阈值不动。它是一道故意会响的跳闸：新 ~vedit-*~ crate 一个成员 1 行，余量耗尽时必须做一次「要不要跟上游谈」的决定，而不是默默调阈值。
+
+三，~contract.rs~ 的 ~-3~ 是插入新名字后 rustfmt 重排 use 块，机器所为，不是漂移。不修、不放宽。
+
+四，脚本必须能在任何 bash 下跑：CRLF 的 ~.sh~ 会让 bash 在解析期就报 ~$'\r': command not found~ 并 exit 2，跑不起来的门不是门。修法是根 ~.gitattributes~ 加一行 ~*.sh text eol=lf~。
+
+一条现场差异要照实查清，不许糊过去：在 Planner 这个 checkout 上，用 ~D:\Programs\Git\bin\bash.exe~ 跑脚本是能跑的（会输出五个注册点的读数、因为 manifest 而 exit 1），因为 Git Bash 容忍了 CRLF；报 ~$'\r': command not found~ 的多半是另一个 bash（本机 PATH 上 ~bash~ 解析到 WSL 的 ~C:\Windows\System32\bash.exe~）。先把你本机那条失败路径复现出来（能用 CRLF 强制检出的副本跑最直接），确认 ~eol=lf~ 修掉了它，再写下结论。如果最终证明现场从未出现过 CRLF 失败，就照实写进报告，别编一个失败出来。
+
+~AGENTS.md~ 里那句「注册点只加一行」要按第一条的措辞改：代码注册点一行，~models/manifest.toml~ 是数据注册表、只增不改，并写清为什么。
+
+交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
+
+**** Acceptance Criteria
+
+三个负例一个正例都实测：~models/manifest.toml~ 删一行 → 红并指名文件与性质；~models/manifest.toml~ 只加 30 行 → 绿；~contract.rs~ 超过 20 行 → 红并列出 diff --stat；五个注册点都不动 → 绿。每次改完都要还原，工作区干净。
+
+从干净检出（~git worktree add~ 一个临时目录，或把自己 worktree 的 ~.sh~ 重新 checkout 一遍）跑 ~bash scripts/check-upstream-drift.sh~ 得到 exit 0，且 ~.gitattributes~ 的 ~*.sh text eol=lf~ 生效（检出后的 ~.sh~ 没有 CR）。
+
+~AGENTS.md~ 的相关句子与新判据一致，读一遍能被误导的地方都改了。
+
+脚本仍然在一条命令内、无额外依赖（~git~ + ~awk~，不加 python/node 依赖）。
 
 ** TODO 合并与归档
 :PROPERTIES:
 :ID: c4f5928a-05bb-46e3-bd21-99485a07f3b9
-:DEPENDS_ON: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31, 5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42, 6e9f3c24-af55-408d-d7cb-33e2fa419d53, 80b15e46-c177-42af-f9ed-55041c63bf75, 91c26f57-d288-43b0-8afe-66152d74c086, a2d37068-e399-44c1-9b0f-77263e85d197
+:DEPENDS_ON: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31, 5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42, 6e9f3c24-af55-408d-d7cb-33e2fa419d53, 80b15e46-c177-42af-f9ed-55041c63bf75, 91c26f57-d288-43b0-8afe-66152d74c086, a2d37068-e399-44c1-9b0f-77263e85d197, d5a6b39b-16cc-47f4-9e32-aa596b18f4ca
 :FILES: openspec/changes/connect-editorial-actions/**
 :END:
 
@@ -206,8 +239,8 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 
 **** Acceptance Criteria
 
-六个任务分支全部合并进 ~vedit-zh~，合并后闸门（~cargo check --profile quick~ 与各 crate 的 ~cargo test~）由 Architect 自己复跑并记数字。
+七个任务分支全部合并进 ~vedit-zh~，合并后闸门（~cargo check --profile quick~ 与各 crate 的 ~cargo test~）由 Architect 自己复跑并记数字。
+
+从干净检出 ~bash scripts/check-upstream-drift.sh~ exit 0，且它现在真的能判对：~manifest.toml~ 被删一行会红、~contract.rs~ 超阈值会红。
 
 ~archive.md~ 按里程碑写清每个任务的合并提交、关键数字与未覆盖项；~openspec archive~ 成功，~openspec list~ 回到空。
-
-漂移守门的处置（design.org D5）在这里落定：要么给数据注册表单独一条规则，要么把 ~models/manifest.toml~ 移出注册点列表并写清理由，要么如实记录「仍红且原因已知」。

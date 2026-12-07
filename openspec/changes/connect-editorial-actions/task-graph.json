@@ -2,14 +2,18 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "bb94cff87b8f32c43eefe4b62d1fd6d0056bb216055a35793a8f73d3e65203a3",
+  "sourceSha256": "aef58383d138f305303987d270b4b19fdda2306c0c62cd913547cda8570e2e80",
   "nodes": [
     {
-      "taskId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
+      "id": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "position": "1",
+      "title": "M1 三种入口让审片动作按得下去",
+      "level": 1,
+      "depth": 1,
       "line": 6,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -22,6 +26,7 @@
         "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
         "6e9f3c24-af55-408d-d7cb-33e2fa419d53"
       ],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -48,11 +53,15 @@
       }
     },
     {
-      "taskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
+      "id": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
       "position": "1.1",
+      "title": "稿件对照与词表校对的 API 面",
+      "level": 2,
+      "depth": 2,
       "line": 12,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -60,6 +69,7 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -85,14 +95,24 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "src/crates/concat-api/**"
+      ],
+      "resources": [
+        "api-contract"
+      ]
     },
     {
-      "taskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
+      "id": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
       "position": "1.2",
+      "title": "审片动作的 MCP 工具面",
+      "level": 2,
+      "depth": 2,
       "line": 47,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -100,6 +120,9 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [
+        "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31"
+      ],
       "entry": {
         "ready": false,
         "ownDependencies": [
@@ -136,14 +159,25 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "src/crates/concat-mcp/**",
+        "docs/MCP.md"
+      ],
+      "resources": [
+        "api-contract"
+      ]
     },
     {
-      "taskId": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
+      "id": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
       "position": "1.3",
+      "title": "审片反馈入口与选中即裁面板",
+      "level": 2,
+      "depth": 2,
       "line": 73,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -151,6 +185,7 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -176,14 +211,21 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "src/crates/concat/**"
+      ]
     },
     {
-      "taskId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
+      "id": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "position": "2",
+      "title": "M2 清掉三条验证债",
+      "level": 1,
+      "depth": 1,
       "line": 107,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -196,6 +238,7 @@
         "91c26f57-d288-43b0-8afe-66152d74c086",
         "a2d37068-e399-44c1-9b0f-77263e85d197"
       ],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -222,11 +265,15 @@
       }
     },
     {
-      "taskId": "80b15e46-c177-42af-f9ed-55041c63bf75",
+      "id": "80b15e46-c177-42af-f9ed-55041c63bf75",
       "position": "2.1",
+      "title": "逐字稿 fixture 的常驻用例",
+      "level": 2,
+      "depth": 2,
       "line": 113,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -234,6 +281,7 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -259,14 +307,21 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "src/crates/vedit-editorial/tests/**"
+      ]
     },
     {
-      "taskId": "91c26f57-d288-43b0-8afe-66152d74c086",
+      "id": "91c26f57-d288-43b0-8afe-66152d74c086",
       "position": "2.2",
+      "title": "字幕随裁剪重计时的端到端复跑",
+      "level": 2,
+      "depth": 2,
       "line": 137,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -274,6 +329,7 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -299,14 +355,21 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "experiments/e2e/**"
+      ]
     },
     {
-      "taskId": "a2d37068-e399-44c1-9b0f-77263e85d197",
+      "id": "a2d37068-e399-44c1-9b0f-77263e85d197",
       "position": "2.3",
+      "title": "编辑过工程的 Windows 导出实测",
+      "level": 2,
+      "depth": 2,
       "line": 163,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -314,6 +377,7 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -339,22 +403,33 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "scripts/**",
+        "docs/windows-build.md"
+      ]
     },
     {
-      "taskId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
+      "id": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
       "position": "3",
+      "title": "M3 收口",
+      "level": 1,
+      "depth": 1,
       "line": 191,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
+        "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
         "c4f5928a-05bb-46e3-bd21-99485a07f3b9"
       ],
       "descendantLeafIds": [
+        "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
         "c4f5928a-05bb-46e3-bd21-99485a07f3b9"
       ],
+      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -367,23 +442,28 @@
         "cancelled": false,
         "reason": "undelivered_children",
         "undeliveredChildIds": [
+          "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
           "c4f5928a-05bb-46e3-bd21-99485a07f3b9"
         ]
       },
       "summary": {
-        "leafCount": 1,
+        "leafCount": 2,
         "deliveredLeafCount": 0,
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "incompleteLeafCount": 2
       }
     },
     {
-      "taskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "id": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
       "position": "3.1",
-      "line": 196,
+      "title": "上游漂移守门的两套判据与 CRLF",
+      "level": 2,
+      "depth": 2,
+      "line": 197,
       "state": "TODO",
       "materializedState": "TODO",
+      "staleStates": false,
       "role": "leaf",
       "parentId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
       "ancestorIds": [
@@ -391,6 +471,65 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
+      "dependencies": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "14b3b411a2318a71d7d565353e3d5480716d6467b53e8c15e5fc39ab4d03c0e3",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      },
+      "files": [
+        "scripts/check-upstream-drift.sh",
+        ".gitattributes",
+        "AGENTS.md"
+      ]
+    },
+    {
+      "id": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "position": "3.2",
+      "title": "合并与归档",
+      "level": 2,
+      "depth": 2,
+      "line": 229,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "staleStates": false,
+      "role": "leaf",
+      "parentId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
+      "ancestorIds": [
+        "b3e48179-f4aa-45d2-ac10-88374f96e2a8"
+      ],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "dependencies": [
+        "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
+        "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
+        "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
+        "80b15e46-c177-42af-f9ed-55041c63bf75",
+        "91c26f57-d288-43b0-8afe-66152d74c086",
+        "a2d37068-e399-44c1-9b0f-77263e85d197",
+        "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca"
+      ],
       "entry": {
         "ready": false,
         "ownDependencies": [
@@ -399,7 +538,8 @@
           "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
           "80b15e46-c177-42af-f9ed-55041c63bf75",
           "91c26f57-d288-43b0-8afe-66152d74c086",
-          "a2d37068-e399-44c1-9b0f-77263e85d197"
+          "a2d37068-e399-44c1-9b0f-77263e85d197",
+          "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca"
         ],
         "effectiveDependencies": [
           "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
@@ -407,7 +547,8 @@
           "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
           "80b15e46-c177-42af-f9ed-55041c63bf75",
           "91c26f57-d288-43b0-8afe-66152d74c086",
-          "a2d37068-e399-44c1-9b0f-77263e85d197"
+          "a2d37068-e399-44c1-9b0f-77263e85d197",
+          "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca"
         ],
         "blockedBy": [
           {
@@ -445,6 +586,12 @@
             "sourceTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
             "inherited": false,
             "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
+            "sourceTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+            "inherited": false,
+            "reason": "not_delivered"
           }
         ]
       },
@@ -455,7 +602,7 @@
         "reason": "entry_blocked",
         "undeliveredChildIds": [],
         "evidence": {
-          "criteriaSha256": "9ca1f1e238963b931ebab932b9b0290dd6de0a88318f4e1ac8e75063c2d052e9",
+          "criteriaSha256": "b54e7e5a696ca454b30a5184cc30ab23807970d523cb0b1ce374d04ef86bcbdb",
           "status": "missing_evidence",
           "validPass": false,
           "recordCount": 0
@@ -467,7 +614,10 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      }
+      },
+      "files": [
+        "openspec/changes/connect-editorial-actions/**"
+      ]
     }
   ],
   "edges": [
@@ -475,52 +625,65 @@
       "fromTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
       "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "80b15e46-c177-42af-f9ed-55041c63bf75",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "91c26f57-d288-43b0-8afe-66152d74c086",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     },
     {
       "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "toTaskId": "a2d37068-e399-44c1-9b0f-77263e85d197",
       "kind": "depends_on",
-      "resolved": true
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
+      "kind": "depends_on",
+      "resolved": true,
+      "fromRole": "leaf",
+      "toRole": "leaf"
     }
-  ],
-  "summary": {
-    "leafCount": 7,
-    "deliveredLeafCount": 0,
-    "cancelledLeafCount": 0,
-    "closedLeafCount": 0,
-    "incompleteLeafCount": 7
-  },
-  "cycleEdges": [],
-  "diagnostics": []
+  ]
 }

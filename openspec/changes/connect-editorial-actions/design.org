@@ -44,7 +44,7 @@
 
 裁剪的撤销粒度固定：~plan.commands~ 一条 ~Batch~ → 一次 ~edit.undo~ 全回来。判据也因此固定：两次 undo 才回到原长，就是批量没做成一个事务，算不合格。
 
-** D5 上游漂移守门的现状与处置
+** D5 上游漂移守门的现状与处置（Architect 2026-12-07 批复，四条）
 
 ~scripts/check-upstream-drift.sh~ 在基线 ~09e37b06~ 上是红的，且不是本轮造成的：
 
@@ -56,12 +56,19 @@
 | ~src/crates/concat/src/panes/mod.rs~ | +10/-0 | 20 | 绿 |
 | ~models/manifest.toml~ | +125/-0 | 20 | **红**（3.2 起逐个模型追加的条目） |
 
-~models/manifest.toml~ 是数据注册表，一个模型一个块，本来就长不出「一行」，所以 20 行阈值对它没有意义；但改守门脚本是一次治理决定，不该由任务顺手做。本轮据此定两条：
+处置已由 Architect 决定，落成 M3 的新叶子任务 3.1（不是由某个功能任务顺手改守门）。
 
-1. 验收判据写「不更坏」：四个**代码**注册点保持绿（~contract.rs~ +2、~panes/mod.rs~ +1 之后仍在阈值内），~models/manifest.toml~ 与 ~src/Cargo.toml~ 本轮**零改动**（~src/Cargo.toml~ 只剩 2 行余量，任何任务都不许动它）。
-2. 处置留给 Architect：要么给数据文件单独一条规则（按条目数而非行数），要么把该文件从注册点列表里拿掉并在 design 里写清理由。两条都不在本变更的任何 :FILES: 内。
+A. ~models/manifest.toml~ 移出「一行追加」名单，改判「只增不改」：加行不限，出现任何删除或改写即红。理由是它是数据注册表（我们自己 ~models-v1~ 镜像的条目表），一个模型一个块，用「一行」度量它没有意义；但改写或删除旧条目才会让每周 upstream 合并从 routine 变成 port，那正是守门要防的。脚本里分成两个名单（行数阈值 / 只增不改），TOML 能不能解析不归它管。
 
-已确认基线上其余四个注册点的行数是绿的（~bash scripts/check-upstream-drift.sh~，本机 git bash 在 ~D:\Programs\Git\bin\bash.exe~，基线回落到 ~origin/main~，因为本检出没有 ~upstream~ 远端）。
+B. ~src/Cargo.toml~ 的 20 行阈值不动。它是一道故意会响的跳闸：新 ~vedit-*~ crate 一个成员 1 行，余量耗尽时必须做一次「要不要跟上游谈」的决定，而不是默默调阈值。本轮照旧零改动。
+
+C. ~contract.rs~ 的 ~-3~ 是插入 3 个新名字后 rustfmt 重排 use 块造成的，机器所为，不是漂移。不修、不放宽。
+
+D. 更要紧的一条：这个守门脚本必须能在任何 bash 下跑。CRLF 的 ~.sh~ 会让 bash 在解析期就报 ~$'\r': command not found~，跑不起来的门不是门。修法是根 ~.gitattributes~ 加一行 ~*.sh text eol=lf~（那不是注册点，可以动）。
+
+因此本轮的任务划分改了两处：M3 多一个叶子 3.1（守门脚本本身），原「合并与归档」顺延为 3.2；功能任务的验收判据从「绿」改成「代码注册点保持绿，~manifest.toml~ 与 ~src/Cargo.toml~ 零改动，且 3.1 之后从干净检出一条命令能 exit 0」。
+
+已确认基线上其余四个注册点的行数是绿的（~bash scripts/check-upstream-drift.sh~；本机 ~bash~ 在 PATH 上解析到 WSL 的 ~C:\Windows\System32\bash.exe~，真要用的是 ~D:\Programs\Git\bin\bash.exe~；基线回落到 ~origin/main~，因为本检出没有 ~upstream~ 远端）。这一条与 D 的现场差异见 3.1 的任务正文。
 
 ** D6 验证债：三条都做成常驻判据，不是「再跑一次」
 
@@ -104,7 +111,7 @@
 
 - M1 三种入口：1.1 API 面、1.2 MCP 面（依赖 1.1 的方法名先存在）、1.3 面板面（与 1.1/1.2 并行，互不写同一文件）。
 - M2 验证债：2.1 fixture 常驻用例、2.2 字幕覆盖 e2e、2.3 编辑过工程的 Windows 导出。三条互不共享文件，可与 M1 并行。
-- M3 收口：3.1 合并与归档，由 Architect 执行。
+- M3 收口：3.1 守门脚本的两个名单与 CRLF（可与其他任务并行，只碰 ~scripts/check-upstream-drift.sh~、根 ~.gitattributes~ 与 ~AGENTS.md~）；3.2 合并与归档，由 Architect 执行。
 
 * 验证策略
 
