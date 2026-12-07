@@ -52,7 +52,16 @@
     and the last line is `[RESULT] stated=PASS|FAIL skipped=N t=<seconds>`.
     Exit codes, the same as experiments/e2e/run.ps1: 0 every step passed; 1 at
     least one FAIL; 2 nothing failed but something was not measured. A SKIP is
-    always explicit and always says why: it is never a silent pass.
+    always explicit and always says why: it is never a silent pass. Every step
+    of the run is on the page before the RESULT line: one that could not record
+    its own decision is recorded as a FAIL saying so, because a step that
+    disappears reads as a step that passed.
+
+    The evidence's root is .NET's SHA256, not `Get-FileHash`: that cmdlet comes
+    from a module, and in a bare child shell it is not there - the very number
+    every criterion rests on would fail with a CommandNotFoundException. When
+    the tool that reads the hash is missing anyway, the step that needed it ends
+    FAIL with the reason, the steps behind it end SKIP, and the run exits 1.
 
     Every file this writes lands under -Out, which defaults to a fresh folder
     in D:\concat-deps, outside the repository. Nothing large is written into
@@ -117,6 +126,12 @@
 .PARAMETER Json
     Where the machine-readable per-step result goes. Default: <-Out>\steps.json.
 
+.PARAMETER BreakEvidenceTool
+    Makes the sha256 routine fail the way `Get-FileHash` failed in a shell whose
+    modules did not load, so the failure path can be run and read: the step that
+    first needs a hash (material) has to end FAIL with the reason, not vanish.
+    Nothing else changes, and no file is written before that step.
+
 .PARAMETER Help
     Print this usage and stop.
 
@@ -149,12 +164,14 @@ param(
     [string] $Preset = 'medium',
     [int] $TimeoutSec = 900,
     [string] $Json = '',
+    [switch] $BreakEvidenceTool,
     [switch] $Help
 )
 
 # A native command's failure is read and judged here, never thrown: every
 # command's output is inspected explicitly.
 $ErrorActionPreference = 'Continue'
+$script:BreakEvidenceTool = [bool]$BreakEvidenceTool
 
 # concat-doc's tick: 705,600,000 to the second, in every project file.
 $script:Ticks = 705600000
@@ -192,12 +209,17 @@ windows-edited-export.ps1 - an export of an edited project, measured
   -Preset <name>      default: medium
   -TimeoutSec <n>     default: 900 (one wait)
   -Json <path>        default: <-Out>\steps.json
+  -BreakEvidenceTool  make the sha256 routine fail as a missing Get-FileHash does,
+                      to read the failure path: material ends FAIL with the reason
   -Help               this text
 
   Steps: material, project, edit, bounds, export, verify, evidence.
   Each prints [STEP] <name> <PASS|FAIL|SKIP> <criterion and measured value> t=<s>;
   the last line is [RESULT] stated=PASS|FAIL skipped=N t=<s>.
   Exit codes: 0 all passed, 1 a FAIL, 2 nothing failed but a step was skipped.
+  Every step is on the page before the RESULT line, even one that could not
+  record itself (it ends FAIL saying so), and the hashes come from .NET rather
+  than from `Get-FileHash`, which a bare shell may not have.
 
   The export is made three times from one timeline - title+effect, title only,
   neither - so that "the title is on screen" and "the effect changes the
@@ -228,41 +250,98 @@ function Format-Id {
 }
 
 function Format-Seconds {
-    param([double] $Value)
-    return $Value.ToString('0.000', [System.Globalization.CultureInfo]::InvariantCulture)
+    param($Value)
+    $number = 0.0
+    if ($null -ne $Value) {
+        try { $number = [double]$Value } catch { $number = 0.0 }
+    }
+    return $number.ToString('0.000', [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Format-Number {
-    param([double] $Value, [string] $Format = '0.00')
-    return $Value.ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
+    param($Value, [string] $Format = '0.00')
+    $number = 0.0
+    if ($null -ne $Value) {
+        try { $number = [double]$Value } catch { $number = 0.0 }
+    }
+    return $number.ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
+# A sha256 as a detail line quotes it, or a word where there is none: every
+# place that prints one has to survive the evidence tool having failed, and a
+# null dotted into a format string is what took a step off the page once
+# already (InvokeMethodOnNull, and no [STEP] line at all).
+function Format-Hash {
+    param($Hash, [int] $Length = 16)
+    if ($null -eq $Hash) { return '(no hash)' }
+    $text = [string]$Hash
+    if ($text.Length -eq 0) { return '(no hash)' }
+    if ($Length -gt 0 -and $text.Length -gt $Length) { return $text.Substring(0, $Length) }
+    return $text
+}
+
+# One step's record, and the line it prints. It may never throw and may never
+# lose a step: a step that is not on the page is worse than a red one, because a
+# reader takes its absence for a step that passed. So the detail is coerced to
+# text whatever arrived (a null used to be able to take the whole record with
+# it), and any failure inside this function is itself recorded as a FAIL naming
+# the exception rather than escaping to the caller.
 function Add-Step {
     param(
         [string] $Name,
         [string] $Status,
-        [string] $Detail,
-        [double] $Seconds = 0.0,
+        $Detail = '',
+        $Seconds = 0.0,
         $Numbers = $null
     )
-    if ($null -eq $Numbers) { $Numbers = [ordered]@{} }
-    $record = [pscustomobject]@{
-        name    = $Name
-        status  = $Status
-        detail  = $Detail
-        seconds = [Math]::Round($Seconds, 3)
-        numbers = $Numbers
+    $text = ''
+    $secondsText = '0.000'
+    try {
+        if ($null -ne $Detail) { $text = [string]$Detail }
+    } catch {
+        $text = '<the detail could not be turned into text: ' + $_.Exception.Message + '>'
+    }
+    if ($null -ne $Seconds) {
+        try { $secondsText = Format-Seconds ([double]$Seconds) } catch { $secondsText = '0.000' }
+    }
+    $statusText = if ($Status) { [string]$Status } else { 'FAIL' }
+    if ($null -eq $Numbers) {
+        try { $Numbers = [ordered]@{} } catch { $Numbers = $null }
+    }
+    $record = $null
+    try {
+        $record = [pscustomobject]@{
+            name    = [string]$Name
+            status  = $statusText
+            detail  = $text
+            seconds = $secondsText
+            numbers = $Numbers
+        }
+    } catch {
+        $record = [pscustomobject]@{
+            name    = [string]$Name
+            status  = 'FAIL'
+            detail  = ('this step could not be recorded: ' + $_.Exception.Message)
+            seconds = $secondsText
+            numbers = $null
+        }
     }
     # One record a step: a step decided twice (once in the branch that failed,
     # once by the guard after it) must not be counted twice in the RESULT line.
     $at = -1
-    for ($index = 0; $index -lt $script:Steps.Count; $index++) {
-        if ($script:Steps[$index].name -eq $Name) { $at = $index; break }
+    try {
+        for ($index = 0; $index -lt $script:Steps.Count; $index++) {
+            if ($script:Steps[$index].name -eq $record.name) { $at = $index; break }
+        }
+        if ($at -ge 0) { $script:Steps[$at] = $record } else { $script:Steps.Add($record) }
+    } catch {
+        Write-Host ("[ERROR] the step '{0}' could not be added to the record: {1}" -f $record.name, $_.Exception.Message)
+        return
     }
-    if ($at -ge 0) { $script:Steps[$at] = $record } else { $script:Steps.Add($record) }
-    if ($at -lt 0 -or $script:Printed[$Name] -ne $Status) {
-        $script:Printed[$Name] = $Status
-        Write-Host ("[STEP] {0} {1} {2}  t={3}" -f $Name, $Status, $Detail, (Format-Seconds $Seconds))
+    if ($at -lt 0 -or $script:Printed[$record.name] -ne $record.status) {
+        $script:Printed[$record.name] = $record.status
+        try { Write-Host ("[STEP] {0} {1} {2}  t={3}" -f $record.name, $record.status, $record.detail, $record.seconds) }
+        catch { Write-Host ("[STEP] {0} {1} (its line could not be printed)  t={2}" -f $record.name, $record.status, $record.seconds) }
     }
 }
 
@@ -362,10 +441,36 @@ function Invoke-Process {
     }
 }
 
+# The sha256 of a file's bytes, from the framework rather than from a
+# cmdlet: `Get-FileHash` is a command the PowerShell module system has to load,
+# and in a bare child shell (`powershell -NoProfile -File`, `$PSModulePath` cut
+# down, no auto-loading) it is simply not there - a CommandNotFoundException,
+# and with it every number this script's evidence rests on. SHA256.Create() is
+# part of .NET itself and is there wherever PowerShell runs. `ComputeHash` reads
+# the stream in its own chunks, so a large export costs no more memory than a
+# small one.
+#
+# -BreakEvidenceTool makes this function fail the way the cmdlet was missing, so
+# the failure path itself can be run and read rather than argued about.
 function Get-Sha256 {
     param([string] $Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($script:BreakEvidenceTool) {
+        throw [System.Management.Automation.CommandNotFoundException]::new(
+            "The term 'Get-FileHash' is not recognized as the name of a cmdlet, function, script file, or operable program. (simulated by -BreakEvidenceTool: the sha256 of '$Path' cannot be taken)")
+    }
+    if (-not [System.IO.File]::Exists($Path)) {
+        throw [System.IO.FileNotFoundException]::new("no such file: $Path")
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $builder = New-Object System.Text.StringBuilder
+        foreach ($byte in $sha.ComputeHash($stream)) { [void]$builder.Append($byte.ToString('x2')) }
+        return $builder.ToString()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
 }
 
 function Get-Lines {
@@ -373,10 +478,13 @@ function Get-Lines {
     return @($Text -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
 }
 
+# A file's size in bytes, from .NET for the same reason the hash is: the number
+# a criterion is checked against comes from the framework, not from a cmdlet a
+# bare child shell may not have loaded.
 function Get-Bytes {
     param([string] $Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return 0 }
-    return (Get-Item -LiteralPath $Path).Length
+    if (-not [System.IO.File]::Exists($Path)) { return 0 }
+    return ([System.IO.FileInfo]::new($Path)).Length
 }
 
 # ----- ffprobe -------------------------------------------------------------
@@ -404,8 +512,8 @@ function Get-MediaSummary {
         frames   = 0
         ok       = $false
     }
-    if (-not (Test-Path -LiteralPath $File)) { return [pscustomobject]$summary }
-    $summary.size = (Get-Item -LiteralPath $File).Length
+    if (-not [System.IO.File]::Exists($File)) { return [pscustomobject]$summary }
+    $summary.size = Get-Bytes -Path $File
     $duration = Invoke-Ffprobe -Entries 'format=duration' -Format 'default=noprint_wrappers=1:nokey=1' -Extra @() -File $File
     if ($duration.Exit -eq 0) {
         $parsed = 0.0
@@ -841,6 +949,32 @@ if ($onPath.Count -eq 0) {
     exit 1
 }
 
+# The evidence's root, checked before anything is measured: .NET's SHA256 has to
+# answer a known question. sha256 of the three bytes `abc` is
+# ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad. A machine
+# where that fails has no evidence to offer, and says so here rather than at the
+# first step that needs a number. -BreakEvidenceTool is the way to exercise the
+# *step-level* path instead, so the check stands aside for it.
+if (-not $script:BreakEvidenceTool) {
+    $probeFile = Join-Path $env:TEMP ('concat-sha-probe-' + [guid]::NewGuid().ToString('N') + '.bin')
+    try {
+        [System.IO.File]::WriteAllBytes($probeFile, [byte[]]@(0x61, 0x62, 0x63))
+        $probe = Get-Sha256 -Path $probeFile
+        if ($probe -ne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {
+            Write-Host ("[ERROR] sha256('abc') came back '{0}', and it is ba7816bf...20015ad: the tool this run measures with is not itself trustworthy, so nothing it says would be" -f $probe)
+            exit 1
+        }
+        Write-Note ("evidence: sha256('abc') = {0}, as it must be" -f $probe)
+    } catch {
+        Write-Host ("[ERROR] a file's sha256 cannot be taken on this machine: {0}`n  This is .NET's System.Security.Cryptography.SHA256, not Get-FileHash, so a module that failed to load is not the cause. Measure from a shell where PowerShell's own types load, or hash by hand with: certutil -hashfile <file> SHA256" -f $_.Exception.Message)
+        exit 1
+    } finally {
+        if (Test-Path -LiteralPath $probeFile) { Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue }
+    }
+} else {
+    Write-Note 'evidence: -BreakEvidenceTool is on: the preflight self-check stands aside, and the hash of the first file the run needs (material) is left to fail on purpose'
+}
+
 $haveDrawing = $null -ne ('System.Drawing.Bitmap' -as [type])
 if (-not $haveDrawing) {
     try {
@@ -884,15 +1018,24 @@ $problems = New-Object System.Collections.Generic.List[string]
 $carrier = Join-Path $Out 'carrier-20s.mp4'
 
 $source = Get-MediaSummary -File $SourceWav
-$sourceSha = Get-Sha256 -Path $SourceWav
-Write-Note ("material: {0} is {1} B, {2} s, {3} Hz x {4}, sha256 {5}" -f (Split-Path -Leaf $SourceWav), $source.size, (Format-Seconds $source.seconds), $source.rate, $source.channels, $sourceSha)
+# The evidence starts here, and it may not throw its way out of the step: a
+# hash that cannot be taken is a FAIL with the reason on it, never a step that
+# vanishes. (It did once: the missing hash was dotted into the detail and took
+# the whole [STEP] line with it.)
+$sourceSha = $null
+try {
+    $sourceSha = Get-Sha256 -Path $SourceWav
+} catch {
+    $problems.Add(("the sha256 of {0} could not be taken: {1}" -f $SourceWav, $_.Exception.Message))
+}
+Write-Note ("material: {0} is {1} B, {2} s, {3} Hz x {4}, sha256 {5}" -f (Split-Path -Leaf $SourceWav), $source.size, (Format-Seconds $source.seconds), $source.rate, $source.channels, (Format-Hash $sourceSha -Length 0))
 if (-not $source.ok) { $problems.Add(("-SourceWav {0} could not be probed" -f $SourceWav)) }
 else {
     if ([Math]::Abs($source.seconds - $SourceSeconds) -gt 0.05) {
         $problems.Add(("the read-aloud is {0} s and the carrier is asked for {1} s" -f (Format-Seconds $source.seconds), $SourceSeconds))
     }
-    if ($sourceSha -ne $script:ShortSha256) {
-        Write-Note ("material: the read-aloud's sha256 is not the 20 s fixture experiments/e2e/run.ps1 measured ({0}); this run's material is not that file" -f $script:ShortSha256.Substring(0, 16))
+    if ($null -ne $sourceSha -and $sourceSha -ne $script:ShortSha256) {
+        Write-Note ("material: the read-aloud's sha256 is not the 20 s fixture experiments/e2e/run.ps1 measured ({0}); this run's material is not that file" -f (Format-Hash $script:ShortSha256))
     }
 }
 
@@ -920,6 +1063,12 @@ if ($made.Exit -ne 0 -or -not $material.ok -or $material.video -eq '') {
 Write-Note ("material: {0} is {1} B, {2} s, {3}, sound {4}" -f (Split-Path -Leaf $carrier), $material.size, (Format-Seconds $material.seconds), $material.video, $material.audio)
 
 $stepSeconds = ((Get-Date) - $stepStarted).TotalSeconds
+$carrierSha = $null
+try {
+    $carrierSha = Get-Sha256 -Path $carrier
+} catch {
+    $problems.Add(("the sha256 of {0} could not be taken: {1}" -f $carrier, $_.Exception.Message))
+}
 $materialNumbers = [ordered]@{
     source_wav      = $SourceWav
     source_sha256  = $sourceSha
@@ -931,10 +1080,10 @@ $materialNumbers = [ordered]@{
     carrier_seconds = $material.seconds
     carrier_video  = $material.video
     carrier_audio  = $material.audio
-    carrier_sha256 = (Get-Sha256 -Path $carrier)
+    carrier_sha256 = $carrierSha
 }
 if ($problems.Count -eq 0) {
-    Add-Step -Name 'material' -Status 'PASS' -Detail ("{0} s {1}x{2} {3} + aac from {4} (sha256 {5}), {6} B" -f (Format-Seconds $material.seconds), $material.width, $material.height, $material.codec, (Split-Path -Leaf $SourceWav), $sourceSha.Substring(0, 16), $material.size) -Seconds $stepSeconds -Numbers $materialNumbers
+    Add-Step -Name 'material' -Status 'PASS' -Detail ("{0} s {1}x{2} {3} + aac from {4} (sha256 {5}), {6} B" -f (Format-Seconds $material.seconds), $material.width, $material.height, $material.codec, (Split-Path -Leaf $SourceWav), (Format-Hash $sourceSha), $material.size) -Seconds $stepSeconds -Numbers $materialNumbers
 } else {
     Add-Step -Name 'material' -Status 'FAIL' -Detail ($problems -join '; ') -Seconds $stepSeconds -Numbers $materialNumbers
     Write-Host '[NOTE] no material, so nothing after this can run'
@@ -1280,13 +1429,21 @@ try {
             $result.Why = ('export.failed (' + $Why + '): ' + (Format-ErrorReply ([pscustomobject]@{ error = $waited.Event.params.error })))
             return $result
         }
-        if (-not (Test-Path -LiteralPath $Path)) {
+        if (-not [System.IO.File]::Exists($Path)) {
             $result.Why = ("export.done ({0}) named no file: {1} is not there" -f $Why, $Path)
             return $result
         }
         $result.Ok = $true
-        $result.Bytes = (Get-Item -LiteralPath $Path).Length
-        $result.Sha256 = Get-Sha256 -Path $Path
+        $result.Bytes = Get-Bytes -Path $Path
+        # The same rule as everywhere else: a hash that cannot be taken is this
+        # export's failure, said, not an exception out of the step.
+        try {
+            $result.Sha256 = Get-Sha256 -Path $Path
+        } catch {
+            $result.Ok = $false
+            $result.Why = ("the sha256 of {0} ({1}) could not be taken: {2}" -f $Path, $Why, $_.Exception.Message)
+            return $result
+        }
         $result.Probe = Get-MediaSummary -File $Path
         $result.Seconds = $result.Probe.seconds
         return $result
@@ -1302,14 +1459,14 @@ try {
         $full = Export-One -Path $exportFull -Why 'title and effect'
         if (-not $full.Ok) { $problems.Add($full.Why) }
         else {
-            Write-Note ("export: full {0} in {1} s of wall clock, {2} B, sha256 {3}" -f (Split-Path -Leaf $full.Path), (Format-Seconds $full.Wall), $full.Bytes, $full.Sha256)
+            Write-Note ("export: full {0} in {1} s of wall clock, {2} B, sha256 {3}" -f (Split-Path -Leaf $full.Path), (Format-Seconds $full.Wall), $full.Bytes, (Format-Hash $full.Sha256 -Length 0))
         }
 
         # The same project, the same settings, a second time: criterion 3.
         $again = Export-One -Path $exportFullAgain -Why 'title and effect, second time'
         if (-not $again.Ok) { $problems.Add($again.Why) }
         else {
-            Write-Note ("export: the same export again {0} B, sha256 {1}" -f $again.Bytes, $again.Sha256)
+            Write-Note ("export: the same export again {0} B, sha256 {1}" -f $again.Bytes, (Format-Hash $again.Sha256 -Length 0))
             $same = ($again.Sha256 -eq $full.Sha256)
             Write-Note ("export: the two files are {0}" -f $(if ($same) { 'byte for byte identical' } else { 'NOT byte for byte identical' }))
             $script:Determinism = [ordered]@{
@@ -1338,7 +1495,7 @@ try {
             Write-Note ("export: the effect is off the clip ({0} chain entries left)" -f $leftIds.Count)
             $titled = Export-One -Path $exportTitled -Why 'title only'
             if (-not $titled.Ok) { $problems.Add($titled.Why) }
-            else { Write-Note ("export: title only {0} B, sha256 {1}" -f $titled.Bytes, $titled.Sha256) }
+            else { Write-Note ("export: title only {0} B, sha256 {1}" -f $titled.Bytes, (Format-Hash $titled.Sha256 -Length 0)) }
         }
 
         if ($titleClip) {
@@ -1355,7 +1512,7 @@ try {
                 }
                 $plain = Export-One -Path $exportPlain -Why 'neither title nor effect'
                 if (-not $plain.Ok) { $problems.Add($plain.Why) }
-                else { Write-Note ("export: the plain control {0} B, sha256 {1}" -f $plain.Bytes, $plain.Sha256) }
+                else { Write-Note ("export: the plain control {0} B, sha256 {1}" -f $plain.Bytes, (Format-Hash $plain.Sha256 -Length 0)) }
             }
         }
 
@@ -1371,7 +1528,7 @@ try {
         }
         if ($problems.Count -eq 0) {
             $same = $script:Determinism.same
-            Add-Step -Name 'export' -Status 'PASS' -Detail ("full {0} B sha256 {1}, twice {2}; title only {3} B; plain {4} B" -f $full.Bytes, $full.Sha256.Substring(0, 16), $(if ($same) { 'byte-identical' } else { 'DIFFERENT' }), $titled.Bytes, $plain.Bytes) -Seconds $stepSeconds -Numbers $exportNumbers
+            Add-Step -Name 'export' -Status 'PASS' -Detail ("full {0} B sha256 {1}, twice {2}; title only {3} B; plain {4} B" -f $full.Bytes, (Format-Hash $full.Sha256), $(if ($same) { 'byte-identical' } else { 'DIFFERENT' }), $titled.Bytes, $plain.Bytes) -Seconds $stepSeconds -Numbers $exportNumbers
         } else {
             Add-Step -Name 'export' -Status 'FAIL' -Detail ($problems -join '; ') -Seconds $stepSeconds -Numbers $exportNumbers
         }
@@ -1393,7 +1550,7 @@ try {
         $rawAudio = Invoke-Ffprobe -Entries 'stream=codec_name,sample_rate,channels' -Format 'csv=p=0' -Extra @('-select_streams', 'a:0') -File $exportFull
         Write-Note ("verify: ffprobe sound: {0}" -f (@(Get-Lines $rawAudio.Out) -join ' '))
 
-        Write-Note ("verify: {0} bytes, sha256 {1}" -f $full.Bytes, $full.Sha256)
+        Write-Note ("verify: {0} bytes, sha256 {1}" -f $full.Bytes, (Format-Hash $full.Sha256 -Length 0))
         if ($full.Bytes -le 102400) { $problems.Add(("the file is {0} B, not over 102400 B" -f $full.Bytes)) }
         if ([Math]::Abs($probe.seconds - $expected) -gt $frame) {
             $problems.Add(("ffprobe says {0} s, and the timeline is {1} s +/- 1 frame ({2} s)" -f (Format-Seconds $probe.seconds), (Format-Number $expected), (Format-Number $frame '0.000000')))
@@ -1421,7 +1578,7 @@ try {
         }
         if ($problems.Count -eq 0) {
             $megabytes = (Format-Number ($full.Bytes / 1MB) '0.00') + ' MB'
-            $shortSha = $full.Sha256.Substring(0, 16)
+            $shortSha = Format-Hash $full.Sha256
             $detail = "{0} B ({1}); sha256 {2}; {3} s +/- 1 frame of {4} s; {5}x{6} {7} {8}" -f $full.Bytes, $megabytes, $shortSha, (Format-Seconds $probe.seconds), (Format-Number $expected), $probe.width, $probe.height, $probe.codec, $probe.pix_fmt
             Add-Step -Name 'verify' -Status 'PASS' -Detail $detail -Seconds $stepSeconds -Numbers $verifyNumbers
         } else {
@@ -1570,6 +1727,20 @@ try {
 # =========================================================================
 # result
 # =========================================================================
+# Every step of this run is on the page before the RESULT line. A step that is
+# missing from the record is not silent: it is recorded as a FAIL that says it
+# never decided. That is the guard behind the guard - the steps decide
+# themselves, but an exception thrown while one of them was assembling its
+# detail used to take the whole step with it, and the run then read as PASS
+# with the steps behind it skipped. A step nobody can see is worse than a red
+# one, because a reader takes its absence for a pass.
+$have = @($script:Steps | ForEach-Object { $_.name })
+foreach ($name in @('material', 'project', 'edit', 'bounds', 'export', 'verify', 'evidence')) {
+    if ($have -notcontains $name) {
+        Add-Step -Name $name -Status 'FAIL' -Detail 'this step never recorded a decision: an exception escaped it before it could say anything (see [ERROR] above)'
+    }
+}
+
 $fails = @($script:Steps | Where-Object { $_.status -eq 'FAIL' })
 $skips = @($script:Steps | Where-Object { $_.status -eq 'SKIP' })
 $stated = $(if ($fails.Count -gt 0) { 'FAIL' } else { 'PASS' })

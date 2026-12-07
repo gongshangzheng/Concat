@@ -370,6 +370,7 @@ exactly one thing: **full** (title + effect), **titled** (title only) and
 | The same export, twice in one run | byte for byte identical: same 4 059 465 bytes, same sha256 |
 | The whole script, run again into another folder | the carrier and the export carry the same sha256 as the first run, so the chain from FFmpeg's filter to NVENC repeats exactly |
 | The log's account of it | `export done in 1.55 s · 540 frames at 347.9 fps · sound mixed alongside the picture in 174 ms`, `encoding with h264_nvenc (hardware)`, `drawing on NVIDIA GeForce RTX 5060 Ti (DiscreteGpu, Dx12)`, `decoding alongside: h264 in software` |
+| When the tool that reads a hash is missing | `Get-FileHash` is a cmdlet from a module, and in a bare child shell (`powershell -NoProfile -File`, modules not loaded) it is simply not there: the very number every criterion rests on would fail with a `CommandNotFoundException`. The hashes therefore come from .NET's `System.Security.Cryptography.SHA256`, and preflight hashes the three bytes `abc` first and stops the run if the answer is not `ba7816bf…20015ad`. A hash that cannot be taken is a FAIL on the step that needed it, carrying the reason on its own line, never a step that disappears and leaves `stated=PASS skipped=2` behind it. `-BreakEvidenceTool` reproduces that failure on purpose so the path can be read. |
 
 The edit itself is measured rather than taken on the export's word. Two
 independent things have to agree, and they do:
@@ -400,6 +401,8 @@ To reproduce it, with the environment above and `ffmpeg\bin` on `PATH`:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-edited-export.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-edited-export.ps1 -Help
+# and the failure path itself, on purpose: material ends FAIL with the reason
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-edited-export.ps1 -BreakEvidenceTool
 ```
 
 It prints one `[STEP]` line a step (material, project, edit, bounds, export,
