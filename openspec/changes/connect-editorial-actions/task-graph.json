@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "aef58383d138f305303987d270b4b19fdda2306c0c62cd913547cda8570e2e80",
+  "sourceSha256": "46c6f9c7545cbf29916b532e7729f02c219a323dfb45bb43633ddcb740e310e1",
   "nodes": [
     {
       "id": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
@@ -485,7 +485,7 @@
         "reason": "incomplete_state",
         "undeliveredChildIds": [],
         "evidence": {
-          "criteriaSha256": "14b3b411a2318a71d7d565353e3d5480716d6467b53e8c15e5fc39ab4d03c0e3",
+          "criteriaSha256": "9b992d0bf3772c6ad040b5952a5c632774ee16e23592dc6bae9d90fbb5425fca",
           "status": "missing_evidence",
           "validPass": false,
           "recordCount": 0
@@ -510,7 +510,7 @@
       "title": "合并与归档",
       "level": 2,
       "depth": 2,
-      "line": 229,
+      "line": 235,
       "state": "TODO",
       "materializedState": "TODO",
       "staleStates": false,
@@ -618,72 +618,6 @@
       "files": [
         "openspec/changes/connect-editorial-actions/**"
       ]
-    }
-  ],
-  "edges": [
-    {
-      "fromTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
-      "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "80b15e46-c177-42af-f9ed-55041c63bf75",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "91c26f57-d288-43b0-8afe-66152d74c086",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "a2d37068-e399-44c1-9b0f-77263e85d197",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
-    },
-    {
-      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
-      "toTaskId": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
-      "kind": "depends_on",
-      "resolved": true,
-      "fromRole": "leaf",
-      "toRole": "leaf"
     }
   ]
 }

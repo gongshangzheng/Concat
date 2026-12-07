@@ -64,7 +64,11 @@ B. ~src/Cargo.toml~ 的 20 行阈值不动。它是一道故意会响的跳闸�
 
 C. ~contract.rs~ 的 ~-3~ 是插入 3 个新名字后 rustfmt 重排 use 块造成的，机器所为，不是漂移。不修、不放宽。
 
-D. 更要紧的一条：这个守门脚本必须能在任何 bash 下跑。CRLF 的 ~.sh~ 会让 bash 在解析期就报 ~$'\r': command not found~，跑不起来的门不是门。修法是根 ~.gitattributes~ 加一行 ~*.sh text eol=lf~（那不是注册点，可以动）。
+D. 更要紧的一条：守门脚本必须在两个解释器下都成立。实测（Architect 2026-12-07）：工作区里 ~scripts/check-upstream-drift.sh~ 是 72 行、72 个 CRLF（~* text=auto~ 检出的结果）。~D:\Programs\Git\bin\bash.exe~ 跑得动，exit 1，红只因 manifest；PATH 上第一个 ~bash~ 是 ~C:\Windows\System32\bash.exe~（WSL），同一份文件在 line 11 就报 ~$'\r'~，exit 2。两件事同时为真：文件在工作区确实是 CRLF，失败的路径是 WSL bash，Git Bash 只是侥幸容忍。因此：
+
+1. 根 ~.gitattributes~ 加 ~*.sh text eol=lf~。理由写成「工作区这份脚本是 CRLF，只有 Git Bash 容忍它」，**不许**写成「脚本坏了」——一行 .gitattributes 让它在两个解释器下都成立。
+2. 验收把解释器钉死：~& 'D:\Programs\Git\bin\bash.exe' scripts/check-upstream-drift.sh~。~AGENTS.md~ 的 Gates 段加一行「本机 PATH 上的 bash 是 WSL 的，闸门用 Git Bash」。
+3. 负例三条不变；另加一条如实项：加完 ~eol=lf~ 后，用 PATH 上那个 WSL bash 再跑一次——要么证明它也跑到 drift 判断，要么把它的具体失败（~\mnt\d~ 路径映射之类）原样写进 Uncovered。不许为了让它绿去改脚本的路径处理。
 
 因此本轮的任务划分改了两处：M3 多一个叶子 3.1（守门脚本本身），原「合并与归档」顺延为 3.2；功能任务的验收判据从「绿」改成「代码注册点保持绿，~manifest.toml~ 与 ~src/Cargo.toml~ 零改动，且 3.1 之后从干净检出一条命令能 exit 0」。
 

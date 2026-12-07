@@ -208,9 +208,13 @@ Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值�
 
 三，~contract.rs~ 的 ~-3~ 是插入新名字后 rustfmt 重排 use 块，机器所为，不是漂移。不修、不放宽。
 
-四，脚本必须能在任何 bash 下跑：CRLF 的 ~.sh~ 会让 bash 在解析期就报 ~$'\r': command not found~ 并 exit 2，跑不起来的门不是门。修法是根 ~.gitattributes~ 加一行 ~*.sh text eol=lf~。
+四，脚本必须在两个解释器下都成立。实测（Architect，2026-12-07）：工作区里 ~scripts/check-upstream-drift.sh~ 是 72 行、72 个 CRLF（~* text=auto~ 检出的结果）；~D:\Programs\Git\bin\bash.exe~ 跑得动、exit 1（红只因 manifest），而 PATH 上第一个 ~bash~ 是 ~C:\Windows\System32\bash.exe~（WSL），同一份文件在 line 11 就报 ~$'\r'~、exit 2。两件事同时为真：文件确实是 CRLF，Git Bash 只是侥幸容忍。因此：
 
-一条现场差异要照实查清，不许糊过去：在 Planner 这个 checkout 上，用 ~D:\Programs\Git\bin\bash.exe~ 跑脚本是能跑的（会输出五个注册点的读数、因为 manifest 而 exit 1），因为 Git Bash 容忍了 CRLF；报 ~$'\r': command not found~ 的多半是另一个 bash（本机 PATH 上 ~bash~ 解析到 WSL 的 ~C:\Windows\System32\bash.exe~）。先把你本机那条失败路径复现出来（能用 CRLF 强制检出的副本跑最直接），确认 ~eol=lf~ 修掉了它，再写下结论。如果最终证明现场从未出现过 CRLF 失败，就照实写进报告，别编一个失败出来。
+1. 根 ~.gitattributes~ 加 ~*.sh text eol=lf~。理由写成「工作区这份脚本是 CRLF，只有 Git Bash 容忍它」，**不许**写成「脚本坏了」。
+2. 验收把解释器钉死：~& 'D:\Programs\Git\bin\bash.exe' scripts/check-upstream-drift.sh~；~AGENTS.md~ 的 Gates 段加一行「本机 PATH 上的 bash 是 WSL 的，闸门用 Git Bash」。
+3. 负例三条不变，另加一条如实项：加完 ~eol=lf~ 后用 PATH 上那个 WSL bash 再跑一次——要么证明它也跑到 drift 判断，要么把它的具体失败（~\mnt\d~ 路径映射之类）原样写进 Uncovered。不许为了让它绿去改脚本的路径处理。
+
+现场资料（不用再查，也不用再写「复现不出来」）：工作区 72 行 / 72 个 CRLF；Git Bash 跑得动、exit 1；WSL bash 在 line 11 报 ~$'\r'~、exit 2。你要做的是把「之后」量出来：重新检出后行数与 CRLF 计数、两个解释器各自的读数与退出码。
 
 ~AGENTS.md~ 里那句「注册点只加一行」要按第一条的措辞改：代码注册点一行，~models/manifest.toml~ 是数据注册表、只增不改，并写清为什么。
 
@@ -218,13 +222,15 @@ Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值�
 
 **** Acceptance Criteria
 
-三个负例一个正例都实测：~models/manifest.toml~ 删一行 → 红并指名文件与性质；~models/manifest.toml~ 只加 30 行 → 绿；~contract.rs~ 超过 20 行 → 红并列出 diff --stat；五个注册点都不动 → 绿。每次改完都要还原，工作区干净。
+三个负例一个正例都实测，解释器一律用 ~& 'D:\Programs\Git\bin\bash.exe' scripts/check-upstream-drift.sh~：~models/manifest.toml~ 删一行 → 红并指名文件与性质；~models/manifest.toml~ 只加 30 行 → 绿；~contract.rs~ 超过 20 行 → 红并列出 diff --stat；五个注册点都不动 → 绿。每次改完都要还原，工作区干净。
 
-从干净检出（~git worktree add~ 一个临时目录，或把自己 worktree 的 ~.sh~ 重新 checkout 一遍）跑 ~bash scripts/check-upstream-drift.sh~ 得到 exit 0，且 ~.gitattributes~ 的 ~*.sh text eol=lf~ 生效（检出后的 ~.sh~ 没有 CR）。
+从干净检出（~git worktree add~ 一个临时目录）跑同一个解释器得到 exit 0，且 ~.gitattributes~ 的 ~*.sh text eol=lf~ 生效：打出检出后 ~.sh~ 的行数与 CRLF 计数（应为 0）。
 
-~AGENTS.md~ 的相关句子与新判据一致，读一遍能被误导的地方都改了。
+如实项：~eol=lf~ 加完后用 PATH 上那个 WSL bash 再跑一次，要么证明它也跑到 drift 判断，要么把它的具体失败（~\mnt\d\...~ 路径映射之类）原样写进报告。不许为了让它绿去改脚本的路径处理。
 
-脚本仍然在一条命令内、无额外依赖（~git~ + ~awk~，不加 python/node 依赖）。
+~AGENTS.md~ 改两处：注册点的措辞（代码注册点一行、~models/manifest.toml~ 是数据注册表只增不改），以及 Gates 段加一行「本机 PATH 上的 bash 是 WSL 的，闸门用 Git Bash」。全文读一遍，别留下会被误导的说法。
+
+脚本仍然一条命令、无额外依赖（~git~ + ~awk~，不加 python/node）。
 
 ** TODO 合并与归档
 :PROPERTIES:
