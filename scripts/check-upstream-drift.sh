@@ -56,6 +56,10 @@ APPEND_ONLY=(
   models/manifest.toml
 )
 
+# Say out loud what is being judged. A three-dot diff is the right measure - a
+# change that is not committed is not yet a merge risk - but a green read as
+# "my working tree is clean" would be a false comfort, so this comes first.
+echo "drift: judging commits (${BASE}...HEAD), not the working tree"
 echo "drift: comparing ${BASE}..HEAD"
 echo "  limited to ${LIMIT_PER_FILE} changed lines: code registration points"
 echo "  append-only (no deletion, no rewrite): data registries"
