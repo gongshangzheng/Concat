@@ -140,17 +140,10 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
                 }
             });
         }
+        Msg::Review(msg) => return review::activity(msg),
         // The analysis panel keeps its own trail - a run started, what it
         // found, why it failed, that it was stopped - and says it there, so
-        // the folded activity line is only the start. The review notes say
-        // theirs where the note is written, changed or removed, in the words
-        // of the note; the field's own keystrokes are not the story.
-        Msg::Review(
-            review::ReviewMsg::Text(_)
-            | review::ReviewMsg::Select(_)
-            | review::ReviewMsg::Clear
-            | review::ReviewMsg::Reload,
-        ) => return None,
+        // the folded activity line is only the start.
         Msg::Analysis(analysis::AnalysisMsg::Run) => {
             return Some(Activity::once(Info, "analysis: started".to_owned()));
         }

@@ -52,6 +52,7 @@ use vedit_editorial::review::{self, Draft, Missing, Patch, Review, Stamp, Status
 
 use crate::doc_view;
 use crate::i18n::{t, tf};
+use crate::panes::Activity;
 use crate::studio::Studio;
 use crate::ui::{ReviewData, ReviewRowData};
 
@@ -514,6 +515,34 @@ fn cap(text: &str, max: usize) -> String {
         cut.push('…');
         cut
     }
+}
+
+/// What a review message says in the log: the notes' own trail, kept here so
+/// that `panes::activity` needs one line for this pane rather than a match of
+/// its own - a registration point stays a place a capability hangs off.
+///
+/// The field's keystrokes, the row picked and the field being put down say
+/// nothing: a keystroke is not the story, and picking a note is said where it
+/// happens, with the note and the time it went to. Everything else is the
+/// message's own name at Debug, which is what the folded activity trail makes
+/// of any message a pane does not speak for.
+pub(crate) fn activity(msg: &ReviewMsg) -> Option<Activity> {
+    let name = match msg {
+        ReviewMsg::Text(_) | ReviewMsg::Select(_) | ReviewMsg::Clear | ReviewMsg::Reload => {
+            return None;
+        }
+        ReviewMsg::Toggle => "Toggle",
+        ReviewMsg::Close => "Close",
+        ReviewMsg::Add => "Add",
+        ReviewMsg::Save => "Save",
+        ReviewMsg::Status => "Status",
+        ReviewMsg::Remove => "Remove",
+    };
+    Some(Activity {
+        level: log::Level::Debug,
+        line: format!("review: {name}"),
+        burst: None,
+    })
 }
 
 #[cfg(test)]
