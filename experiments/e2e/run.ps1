@@ -1434,7 +1434,7 @@ if (-not $materialOk) {
 $transcribeOk = ($script:Steps[$script:Steps.Count - 1].status -eq 'PASS')
 
 # =========================================================================
-# steps 3..5: one API session
+# steps 3..6: one API session
 # =========================================================================
 $session = $null
 $sessionLog = ''
@@ -2042,8 +2042,10 @@ try {
                         $problems.Add('editorial.cut by character range: ' + (Format-ErrorReply $plannedChars))
                     } else {
                         $planChars = $plannedChars.result
+                        $cutText = ''
+                        for ($index = $fromChar; $index -lt $toChar; $index++) { $cutText += "$($shortTranscript.chars[$index].ch)" }
                         Write-Note ("captions: the character cut takes characters {0} to {1} ('{2}'), {3} -> {4} s, {5} cue(s) changed" -f
-                            $fromChar, ($toChar - 1), $shortTranscript.text.Substring(0, 0), $planChars.duration.before, $planChars.duration.after, @($planChars.captions).Count)
+                            $fromChar, ($toChar - 1), $cutText, $planChars.duration.before, $planChars.duration.after, @($planChars.captions).Count)
                         $appliedChars = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{ path = $captionProject; command = $planChars.batch }) -TimeoutMs ($TimeoutSec * 1000)
                         if (Test-ApiError $appliedChars) {
                             $problems.Add('edit.apply (the character cut): ' + (Format-ErrorReply $appliedChars))
@@ -2319,7 +2321,7 @@ try {
     $exception = $_.Exception.Message
     Write-Host "[ERROR] exception: $exception"
     $have = @($script:Steps | ForEach-Object { $_.name })
-    foreach ($name in @('candidates', 'cut', 'export')) {
+    foreach ($name in @('candidates', 'cut', 'captions', 'export')) {
         if ($have -notcontains $name) {
             Add-Step -Name $name -Status 'FAIL' -Detail ("exception in the API session: $exception")
         }
