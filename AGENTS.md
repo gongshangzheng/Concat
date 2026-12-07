@@ -47,6 +47,13 @@ CARGO_BUILD_JOBS=4 cargo check --profile quick -p <crate>
 `quick` is the everyday profile (opt-level 1, LTO off). `app` is the shipping
 binary (fat LTO, panic=abort) — build it only when a runnable app is needed.
 
+A second failure that is not a code failure: `LNK2019`, unresolved externals all
+inside `libconcat_host` (serde_core, `logs::install`, `core::fmt::Write`). That
+is a stale incremental rlib reaching the linker, and `CARGO_INCREMENTAL=0`
+builds the same tree clean - measured on 1.3's branch, 282 + 5 tests then green.
+Both this and the `0xc0000409` abort above are the same lesson: on this machine,
+look at the build environment before believing a compile or link error.
+
 ## Gates
 
 `scripts/orch-gate.sh build|typecheck|verify` is what `orch integrate` runs. It
