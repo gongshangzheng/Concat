@@ -9,9 +9,9 @@ is what those runs produced on 2026-12-06, not what the build is expected to
 take.
 
 The build itself is the one `.github/workflows/build-app.yml` runs on a Windows
-runner, at the profile `src/README.md` calls the everyday one (`quick`), not the
-shipping `app` profile. The installers come from that workflow's `app` job,
-described in "CI: the Windows matrix in `build-app.yml`".
+runner, at the profile `src/README.md` recommends for trying changes (`quick`),
+not the shipping `app` profile. The installers come from that workflow's `app`
+job, described in "CI: the Windows matrix in `build-app.yml`".
 
 ```
 cargo check --profile quick -p concat
@@ -40,7 +40,7 @@ measurements are reproduced below, each attributed to the record it came from.
 | Record | Branch and commit | What it contributed |
 | --- | --- | --- |
 | A | `docs/windows-build.md` on `vedit-zh`, and on this branch `windows-verify`, at `ddd37bd0` | The structure and voice of this page; the environment script and the PATH-precedence comment in it; rustup's truncated component downloads and the cache-seeding repair; the stale `CARGO_HOME\bin` shims and the rollback that followed; the `cc-rs` flake in `concat-stretch`; `--smoke` and the four launch checks with their log lines; the `0xC0000135` launch failure; Windows PowerShell 5.1's missing `ArgumentList` and `Kill(bool)` |
-| B | `docs/windows-build.md` on `orch/migrate-vedit-features-to-concat/3.7`, at `6f6411e4`, revised by `536eb6e7` | The toolchain and dependency tables with URLs and sha256 digests; the five `D:\concat-deps` helper scripts; the measured product with its size in bytes and its log with timestamps; how ONNX Runtime resolves at load time and the three-call ABI probe; the FFmpeg-on-PATH failure and the `build-env.ps1` precedence bug behind it; eight further pits; the orchestration-tool notes for Windows; `build-app.yml`'s Windows matrix, step by step; how the record was produced; the unverified list |
+| B | `docs/windows-build.md` on `orch/migrate-vedit-features-to-concat/3.7`, at `6f6411e4`, revised by `536eb6e7` | The toolchain and dependency tables with URLs and sha256 digests; the five `D:\concat-deps` helper scripts; the measured product with its size in bytes and its log with timestamps; how ONNX Runtime resolves at load time and the three-call ABI probe; the FFmpeg-on-PATH failure and the `build-env.ps1` precedence bug behind it; the further pits; the orchestration-tool notes for Windows; `build-app.yml`'s Windows matrix, step by step; how the record was produced; the unverified list |
 
 Every measurement in both records was taken in the main checkout
 `D:\code\concat`, on the machine tabulated below, at commit `96370c57`, by the
@@ -153,8 +153,9 @@ Windows SDK and MSVC are part of Visual Studio, and the rest is Cargo.
 
 Everything the build reads, in one place. Save it as a script and dot-source it
 in the shell that runs cargo; the variables are the ones `build-app.yml` sets,
-and the ordering matters only in that the FFmpeg and LLVM folders come before
-anything else on the path.
+plus two this machine's build needed and the workflow gets elsewhere
+(`CARGO_BUILD_JOBS`, and CMake's folder on `PATH`). The ordering matters only in
+that the FFmpeg and LLVM folders come before anything else on the path.
 
 ```powershell
 $root = 'D:\concat-deps'
@@ -223,8 +224,8 @@ above cannot drift from CI's: `fetch-deps.ps1` parses
 
 A fully cold build was not timed: the first `check` attempt died in a native
 build script after three minutes (see "A `cc-rs` flake in `concat-stretch`") and
-the second run reused everything it had already compiled. The dependency
-downloads are the slow part of a cold start, not the compilation.
+the second run reused everything it had already compiled. So the cold-start
+cost here is unmeasured: the numbers below are a warm tree.
 
 The build covered the whole dependency chain this fork adds — `vedit-templates`,
 `vedit-audio`, `vedit-speech` among `concat-host`, `concat-speech`,
@@ -236,8 +237,7 @@ unused component; see "Slint warnings are normal noise").
 
 The **criterion is a log line, not process liveness** — a GUI process can stay
 alive with a dead window, and it can exit instantly with no output at all. Two
-launches of the same `quick` binary were recorded, and both put that line in
-their log:
+launches of the same `quick` binary are the ones whose log carries that line:
 
 ```
 12:30:30.388 INFO  start      done in 1.49 s · the window is up  [concat, main]
@@ -338,9 +338,9 @@ OneDrive, and the app asks Windows for the known folder instead of assuming
 
 ### An export of an edited project
 
-`scripts/windows-edited-export.ps1` closes the gap this page used to name first:
-the export of a timeline that has been *edited*. It writes no fixture and needs
-no model. In about 16 s it builds a 20 s carrier - FFmpeg's `testsrc2` at 640x360,
+`scripts/windows-edited-export.ps1` covers one gap the page would otherwise
+leave open: the export of a timeline that has been *edited*. It writes no
+fixture and needs no model. In about 16 s it builds a 20 s carrier - FFmpeg's `testsrc2` at 640x360,
 30 fps, with the repository's own Chinese read-aloud
 (`experiments/model-ab/fixtures/sample.wav`, 20.000 s, 16 kHz mono,
 sha256 `8525e2b9…0db9`) as its sound, encoded with `libopenh264` because this
@@ -370,7 +370,7 @@ exactly one thing: **full** (title + effect), **titled** (title only) and
 | The same export, twice in one run | byte for byte identical: same 4 059 465 bytes, same sha256 |
 | The whole script, run again into another folder | the carrier and the export carry the same sha256 as the first run, so the chain from FFmpeg's filter to NVENC repeats exactly |
 | The log's account of it | `export done in 1.55 s · 540 frames at 347.9 fps · sound mixed alongside the picture in 174 ms`, `encoding with h264_nvenc (hardware)`, `drawing on NVIDIA GeForce RTX 5060 Ti (DiscreteGpu, Dx12)`, `decoding alongside: h264 in software` |
-| When the tool that reads a hash is missing | `Get-FileHash` is a cmdlet from a module, and in a bare child shell (`powershell -NoProfile -File`, modules not loaded) it is simply not there: the very number every criterion rests on would fail with a `CommandNotFoundException`. The hashes therefore come from .NET's `System.Security.Cryptography.SHA256`, and preflight hashes the three bytes `abc` first and stops the run if the answer is not `ba7816bf…20015ad`. A hash that cannot be taken is a FAIL on the step that needed it, carrying the reason on its own line, never a step that disappears and leaves `stated=PASS skipped=2` behind it. `-BreakEvidenceTool` reproduces that failure on purpose so the path can be read. |
+| When the tool that reads a hash is missing | `Get-FileHash` is a cmdlet from a module, and in a bare child shell (`powershell -NoProfile -File`, modules not loaded) it is simply not there: the very number every criterion rests on would fail with a `CommandNotFoundException`. The hashes therefore come from .NET's `System.Security.Cryptography.SHA256`, and preflight hashes the three bytes `abc` first and stops the run if the answer is not `ba7816bf…20015ad`. A hash that cannot be taken is a FAIL on the step that needed it, carrying the reason on its own line, never a step that disappears and leaves a `stated=PASS` behind it that does not say what it skipped. `-BreakEvidenceTool` reproduces that failure on purpose so the path can be read. |
 
 The edit itself is measured rather than taken on the export's word. Two
 independent things have to agree, and they do:
@@ -723,7 +723,8 @@ tools resolve differently there:
 
 ## CI: the Windows matrix in `build-app.yml`
 
-The workflow's Windows row is complete and needs no change for this fork:
+The workflow's Windows row, as it stands - nothing here is a proposal to
+change it:
 
 ```yaml
 - platform: windows
@@ -758,8 +759,9 @@ What the Windows steps do, in order (all present):
 
 The tests, separately, are in `ci.yml`'s `desktop` job, whose matrix pairs
 `macos-15` (`Compiles`) with `windows-2022` (`Tests`: `cargo nextest run
---workspace` in two build steps) and adds `windows-2025` (`Sound`, the media
-tests on Windows 11's codecs). `--workspace` includes the `vedit-*` crates, so
+--workspace` in two build steps), adds `windows-2025` (`Sound`, the media tests
+on Windows 11's codecs) and a second `macos-15` row (`Corpus`, the harness on
+Metal). `--workspace` includes the `vedit-*` crates, so
 their unit tests run on Windows there.
 
 Two targets are what D7 asks for: macOS is checked, Windows is built, run and
