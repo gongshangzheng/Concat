@@ -20,7 +20,14 @@
       4. cut        `editorial.cut` planned over every candidate, applied as one
                     batch (`edit.apply`), undone by exactly one `edit.undo`,
                     then put back
-      5. export     the cut timeline trimmed to -Seconds, rendered
+      5. captions   the subtitle lane on the short project, placed from the same
+                    transcript before the cut ran: every cue a cut left covers
+                    the speech of the characters it says (one frame), no
+                    character a cut took out is in any cue, the cues do not
+                    overlap, and a cut that deletes whole characters takes their
+                    cue with them. Measured before step 6, which trims the
+                    timeline - and the cues with it - to -Seconds
+      6. export     the cut timeline trimmed to -Seconds, rendered
                     (`export.run`), and the file measured with ffprobe
 
     Each step prints one line:
@@ -86,6 +93,13 @@
     Build the two binaries first (dot-sources D:\concat-deps\build-env.ps1 and
     runs the two cargo builds in src\).
 
+.PARAMETER BreakCaptions
+    The reverse self-check of step 6, and never part of a normal run: after the
+    captions have been measured, the last cue of the character-cut project is
+    shortened by 200 ms, and the captions step has to fail, naming that cue and
+    how far its speech now sticks out of it. Without this switch the step is
+    decided by the caption lane as the cut left it.
+
 .PARAMETER Json
     Where to write the machine-readable per-step result. Default:
     <-Out>\steps.json.
@@ -119,6 +133,7 @@ param(
     [int] $TimeoutSec = 600,
     [switch] $Build,
     [string] $Json = '',
+    [switch] $BreakCaptions,
     [switch] $Help
 )
 
@@ -133,6 +148,11 @@ $script:FfmpegBin = 'D:\concat-deps\ffmpeg\bin'
 # part of the criterion: another file would make the 100 ms number mean nothing.
 $script:ShortSha256 = '8525e2b95a491ea7387d74c6958c4e5019154dbdb97a32f6f80e3bd863f90db9'
 $script:BundleFileCount = 12
+# Characters a caption cue holds in step 6. Eight, not a screenful: a cut that
+# takes a word out has to be able to empty a cue, and a long cue would hide it.
+$script:CueChars = 8
+# How far a cue's end is shaved in the -BreakCaptions self-check, in seconds.
+$script:BreakSeconds = 0.2
 
 function Show-Usage {
     Write-Host @'
@@ -154,9 +174,12 @@ run.ps1 - the end-to-end acceptance of a Chinese voice-over, on Windows
   -TimeoutSec <n>     default: 600 (one wait)
   -Build              build concat-cli and zh-transcribe first
   -Json <path>        default: <-Out>\steps.json (machine-readable per step)
+  -BreakCaptions      reverse self-check of the captions step: shave the last
+                      cue by 200 ms and require the step to fail (never a
+                      normal run)
   -Help               this text
 
-  Five steps: material, transcribe, candidates, cut, export.
+  Six steps: material, transcribe, candidates, cut, captions, export.
   Each prints [STEP] <name> <PASS|FAIL|SKIP> <criterion and measured value> t=<s>;
   the last line is [RESULT] stated=PASS|FAIL skipped=N t=<s>.
   Exit codes: 0 all passed, 1 a FAIL, 2 nothing failed but a step was skipped.
@@ -817,6 +840,203 @@ function Format-Kinds {
     return (($Kinds.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 }
 
+# ----- the caption audit ---------------------------------------------------
+
+# The segments the caption lane is placed from: the transcript's own characters,
+# `-PerCue` a cue, cut where the count runs out.
+#
+# A character out of the transcript's own list is the point of writing the
+# segments here rather than letting the placement split them: a segment that
+# carries no words is laid down as it is (concat-api's `resplit` leaves it
+# whole), so one segment is one cue, and which characters a cue says - and when
+# each of them is said - is known on this side without reading it back out of
+# the title.
+function New-CaptionSegments {
+    param($Transcript, [int] $PerCue = 8)
+    $chars = @($Transcript.chars)
+    $segments = New-Object System.Collections.Generic.List[object]
+    for ($from = 0; $from -lt $chars.Count; $from += $PerCue) {
+        $to = [Math]::Min($from + $PerCue, $chars.Count) - 1
+        $text = ''
+        for ($index = $from; $index -le $to; $index++) { $text += "$($chars[$index].ch)" }
+        if ($text.Trim().Length -eq 0) { continue }
+        $segments.Add([ordered]@{
+                start = [double]$chars[$from].startMs / 1000.0
+                end   = [double]$chars[$to].endMs / 1000.0
+                text  = $text
+            })
+    }
+    return , $segments.ToArray()
+}
+
+# Every cue the project's caption lanes hold, as `captions.list` gives them:
+# id, lane, [start, end) on the timeline in seconds, and the text.
+function Get-CaptionCues {
+    param($Session, [string] $Path, [int] $TimeoutMs = 60000)
+    $reply = Invoke-Api -Session $Session -Method 'captions.list' -Params ([ordered]@{ path = $Path }) -TimeoutMs $TimeoutMs
+    if (Test-ApiError $reply) {
+        return [pscustomobject]@{ Ok = $false; Why = ('captions.list: ' + (Format-ErrorReply $reply)); Cues = @() }
+    }
+    return [pscustomobject]@{ Ok = $true; Why = ''; Cues = @($reply.result) }
+}
+
+# The windows a plan takes out, in milliseconds on the transcript's own clock.
+# A plan's cuts are times on the timeline it was planned from, and the timeline
+# of a project whose clip the transcript came from starts at that clip - zero
+# here, since the wrapped clip is placed at zero.
+function Get-CutWindows {
+    param($Plan)
+    $windows = New-Object System.Collections.Generic.List[object]
+    foreach ($cut in @($Plan.cuts)) {
+        $windows.Add([pscustomobject]@{
+                lo   = [double]$cut.start * 1000.0
+                hi   = [double]$cut.end * 1000.0
+                text = "$($cut.text)"
+            })
+    }
+    return , $windows.ToArray()
+}
+
+# What the cuts take out before an instant: the sum of the parts of each window
+# that lie before it, so an instant inside a window is measured to the window's
+# start rather than past its end. This is the arithmetic the plan itself moves a
+# cue's start and end by, and the criterion is that the cue ends up there.
+function Get-RemovedBeforeMs {
+    param($Windows, [double] $Ms)
+    $total = 0.0
+    foreach ($window in $Windows) {
+        $part = [Math]::Min($Ms, $window.hi) - $window.lo
+        if ($part -gt 0) { $total += $part }
+    }
+    return $total
+}
+
+# Which characters the windows take out: a character with a length of its own
+# goes when a window overlaps it, punctuation - which takes no time of its own -
+# when its instant falls inside one. The same rule the plan reads its own
+# `cuts[].text` with, so the two can be compared.
+function Get-DeletedChars {
+    param($Transcript, $Windows)
+    $chars = @($Transcript.chars)
+    $deleted = New-Object 'bool[]' $chars.Count
+    for ($index = 0; $index -lt $chars.Count; $index++) {
+        $from = [double]$chars[$index].startMs
+        $to = [double]$chars[$index].endMs
+        foreach ($window in $Windows) {
+            if ($from -eq $to) {
+                if ($window.lo -lt $from -and $from -le $window.hi) { $deleted[$index] = $true; break }
+            } elseif ($window.lo -lt $to -and $from -lt $window.hi) {
+                $deleted[$index] = $true
+                break
+            }
+        }
+    }
+    return , $deleted
+}
+
+# The characters of a cue, found again in the transcript, and how far the cue is
+# from covering them after the cut.
+#
+# A cue is a run of the transcript's characters - it was placed from one - so it
+# is looked up as a run, and of several identical runs the one whose spoken time
+# lies nearest the cue is taken (the rule the plan itself matches a cue's words
+# with). From there every character's time is moved onto the cut timeline and
+# compared with the cue's own [start, end): the cue has to hold what is said,
+# and holding more than that is what a caption is for.
+function Measure-Captions {
+    param($Transcript, $Before, $After, $Windows, [double] $FrameMs, [string] $Where)
+
+    $chars = @($Transcript.chars)
+    $hay = @($chars | ForEach-Object { "$($_.ch)" })
+    $deleted = Get-DeletedChars -Transcript $Transcript -Windows $Windows
+    $taken = @(0..($chars.Count - 1) | Where-Object { $deleted[$_] })
+
+    $worst = 0.0
+    $worstCue = ''
+    $matched = 0
+    $residual = New-Object System.Collections.Generic.List[string]
+    $untraceable = New-Object System.Collections.Generic.List[string]
+    $breakdown = New-Object System.Collections.Generic.List[string]
+
+    foreach ($cue in @($After)) {
+        $text = "$($cue.text)"
+        $needle = @($text.ToCharArray() | Where-Object { -not [char]::IsWhiteSpace($_) } | ForEach-Object { [string]$_ })
+        if ($needle.Count -eq 0) { continue }
+        $cueStart = [double]$cue.start * 1000.0
+        $cueEnd = [double]$cue.end * 1000.0
+        $middle = ($cueStart + $cueEnd) / 2.0
+        $bestAt = -1
+        $bestOff = 0.0
+        for ($start = 0; $start + $needle.Count -le $hay.Count; $start++) {
+            $same = $true
+            for ($index = 0; $index -lt $needle.Count; $index++) {
+                if ($hay[$start + $index] -ne $needle[$index]) { $same = $false; break }
+            }
+            if (-not $same) { continue }
+            $from = [double]$chars[$start].startMs
+            $to = [double]$chars[$start + $needle.Count - 1].endMs
+            $movedFrom = $from - (Get-RemovedBeforeMs -Windows $Windows -Ms $from)
+            $movedTo = $to - (Get-RemovedBeforeMs -Windows $Windows -Ms $to)
+            $off = [Math]::Abs((($movedFrom + $movedTo) / 2.0) - $middle)
+            if ($bestAt -lt 0 -or $off -lt $bestOff) { $bestOff = $off; $bestAt = $start }
+        }
+        if ($bestAt -lt 0) {
+            $untraceable.Add(("cue {0} says {1}, and that is no run of the transcript's {2} characters" -f $cue.id, $text, $chars.Count))
+            continue
+        }
+        $matched++
+        $deviation = 0.0
+        foreach ($index in 0..($needle.Count - 1)) {
+            $at = $bestAt + $index
+            if ($deleted[$at]) {
+                $residual.Add(("cue {0} {1} still says {2}, which the cut took out at {3} ms" -f
+                        $cue.id, $text, $hay[$at], (Format-Number ([double]$chars[$at].startMs) '0.0')))
+                break
+            }
+            $from = [double]$chars[$at].startMs - (Get-RemovedBeforeMs -Windows $Windows -Ms ([double]$chars[$at].startMs))
+            $to = [double]$chars[$at].endMs - (Get-RemovedBeforeMs -Windows $Windows -Ms ([double]$chars[$at].endMs))
+            $hung = [Math]::Max([Math]::Max($from - $cueStart, $to - $cueEnd), 0.0)
+            if ($hung -gt $deviation) { $deviation = $hung }
+        }
+        if ($deviation -gt $FrameMs) {
+            $breakdown.Add(("cue {0} {1} {2:F3}-{3:F3} s does not hold its speech: {4} ms" -f
+                    $cue.id, $text, [double]$cue.start, [double]$cue.end, (Format-Number $deviation '0.0')))
+        }
+        if ($deviation -gt $worst) { $worst = $deviation; $worstCue = "$($cue.id) $text" }
+    }
+
+    # Two cues over one instant is two lines of text in one place: the cue that
+    # comes first has to end before the next begins.
+    $ordered = @($After | Sort-Object { [double]$_.start })
+    $overlaps = 0
+    $pairs = New-Object System.Collections.Generic.List[string]
+    for ($index = 1; $index -lt $ordered.Count; $index++) {
+        $before = $ordered[$index - 1]
+        $now = $ordered[$index]
+        if ([double]$now.start -lt ([double]$before.end - 0.001)) {
+            $overlaps++
+            $pairs.Add(("{0} {1:F3}-{2:F3} s overlaps {3} {4:F3}-{5:F3} s" -f
+                    $before.id, [double]$before.start, [double]$before.end, $now.id, [double]$now.start, [double]$now.end))
+        }
+    }
+
+    return [pscustomobject]@{
+        Where        = $Where
+        Before       = @($Before).Count
+        After        = @($After).Count
+        Matched      = $matched
+        Deleted      = $taken.Count
+        DeletedText  = (($taken | ForEach-Object { $hay[$_] }) -join '')
+        Untraceable  = $untraceable
+        Residual     = $residual
+        Breakdown    = $breakdown
+        Overlaps     = $overlaps
+        OverlapPairs = $pairs
+        WorstMs      = $worst
+        WorstCue     = $worstCue
+    }
+}
+
 # ----- usage and defaults ---------------------------------------------------
 
 if ($Help) {
@@ -1281,6 +1501,44 @@ try {
             }
         }
 
+        # The caption lane, from the transcript the candidates come from, placed
+        # before the cut runs so that the cut has cues to re-time. Its own
+        # failures are not this step's: the captions step reads them and says so
+        # there, and the five criteria above stay what they were.
+        $script:CaptionPlaced = $false
+        $script:CaptionWhy = ''
+        $script:CaptionSegments = @()
+        $script:CaptionBefore = @()
+        if (-not $shortClip) {
+            $script:CaptionWhy = 'the wrapped clip is not on the timeline, so there is nothing to place captions over'
+        } else {
+            $script:CaptionSegments = @(New-CaptionSegments -Transcript $shortTranscript -PerCue $script:CueChars)
+            if ($script:CaptionSegments.Count -eq 0) {
+                $script:CaptionWhy = 'the short transcript has no character to place'
+            } else {
+                $captionPlace = Invoke-Api -Session $session -Method 'captions.place' -Params ([ordered]@{
+                        path      = $shortProject
+                        clipId    = $shortClip
+                        segments  = $script:CaptionSegments
+                        placement = 'bottom'
+                        size      = 'medium'
+                    }) -TimeoutMs ($TimeoutSec * 1000)
+                if (Test-ApiError $captionPlace) {
+                    $script:CaptionWhy = 'captions.place on the short project: ' + (Format-ErrorReply $captionPlace)
+                } else {
+                    $captionRead = Get-CaptionCues -Session $session -Path $shortProject -TimeoutMs ($TimeoutSec * 1000)
+                    if (-not $captionRead.Ok) {
+                        $script:CaptionWhy = $captionRead.Why
+                    } else {
+                        $script:CaptionPlaced = $true
+                        $script:CaptionBefore = @($captionRead.Cues)
+                        Write-Note ("captions: {0} segment(s) of the transcript placed as {1} cue(s) over the wrapped clip, before the cut" -f
+                            $script:CaptionSegments.Count, $script:CaptionBefore.Count)
+                    }
+                }
+            }
+        }
+
         # The envelope, measured here: the API never decodes.
         $envelopeStarted = Get-Date
         $measured = New-Envelope -File $ShortWav -Out $Out -Rate 16000
@@ -1671,7 +1929,230 @@ try {
         }
     }
 
-    # ----- step 5: export the first Seconds of the cut timeline -----
+    # ----- step 5: the captions, through the cut -----
+    # It is measured before step 6: the export trims the timeline to -Seconds,
+    # and takes cues off with the clips whose end is past the window.
+    if (-not $cutOk) {
+        Add-Step -Name 'captions' -Status 'SKIP' -Detail ("depends on cut (which was {0})" -f $script:Steps[$script:Steps.Count - 1].status)
+    } else {
+        $stepStarted = Get-Date
+        $problems = New-Object System.Collections.Generic.List[string]
+        $frame = 1.0 / 30.0
+        $frameMs = $frame * 1000.0
+        $mainCut = $null
+        $charCut = $null
+        $captionNumbers = [ordered]@{}
+
+        # ---- the cut this run planned: silence, so cues move and shrink ----
+        $afterCues = $null
+        if (-not $script:CaptionPlaced) {
+            $problems.Add('the short project has no caption lane: ' + $script:CaptionWhy)
+        } else {
+            $read = Get-CaptionCues -Session $session -Path $shortProject -TimeoutMs ($TimeoutSec * 1000)
+            if (-not $read.Ok) { $problems.Add($read.Why) } else { $afterCues = @($read.Cues) }
+        }
+        if ($null -ne $afterCues) {
+            $windows = Get-CutWindows -Plan $plan
+            $mainCut = Measure-Captions -Transcript $shortTranscript -Before $script:CaptionBefore -After $afterCues -Windows $windows -FrameMs $frameMs -Where 'the short project, after the cut the cut step planned'
+            Write-Note ("captions: short project {0} cue(s) before -> {1} cue(s) after {2} cut(s) that took {3} character(s) out ({4}); worst cue-to-speech gap {5} ms, residual {6}, overlaps {7}" -f
+                $mainCut.Before, $mainCut.After, @($windows).Count, $mainCut.Deleted, $(if ($mainCut.DeletedText) { "'" + $mainCut.DeletedText + "'" } else { 'none' }),
+                (Format-Number $mainCut.WorstMs '0.0'), $mainCut.Residual.Count, $mainCut.Overlaps)
+            foreach ($line in $mainCut.Untraceable) { $problems.Add($line) }
+            foreach ($line in $mainCut.Residual) { $problems.Add($line) }
+            foreach ($line in $mainCut.Breakdown) { $problems.Add($line) }
+            foreach ($line in $mainCut.OverlapPairs) { $problems.Add("two cues over one instant: $line") }
+            if ($mainCut.WorstMs -gt $frameMs) {
+                $problems.Add(("cue {0} is {1} ms from the speech it holds, and one frame is {2} ms" -f $mainCut.WorstCue, (Format-Number $mainCut.WorstMs '0.0'), (Format-Number $frameMs '0.0')))
+            }
+            # A pause cut takes no character with it, so no cue can die in it:
+            # the count clause is judged on the project below, and this one is
+            # written down rather than silently skipped.
+            Write-Note ("captions: the short project's cut is silence, so {0} of {1} cue(s) went with it; the count clause is judged where characters are cut, below" -f ($mainCut.Before - $mainCut.After), $mainCut.Before)
+        }
+
+        # ---- the cut that takes words out ----
+        # A silence cut leaves every character in its cue, so the second and
+        # third clauses cannot bite there. This project gets the same captions
+        # over the same wrapped clip and one cut over a run of characters: the
+        # cue that said them has to be gone, and the cues either side of it have
+        # to close up onto the speech they still hold.
+        $charsCount = @($shortTranscript.chars).Count
+        $fromChar = [Math]::Min($script:CueChars, [Math]::Max(0, $charsCount - 2))
+        $toChar = [Math]::Min(($script:CueChars * 3) - 2, $charsCount)
+        $captionProject = Join-Path $projectRoot 'e2e-captions'
+        if ($problems.Count -eq 0 -and ($toChar - $fromChar) -lt 2) {
+            $problems.Add(("the short transcript has {0} characters, too few to cut a run out of" -f $charsCount))
+        } elseif ($problems.Count -eq 0) {
+            if (Test-Path -LiteralPath $captionProject) { Remove-Item -LiteralPath $captionProject -Recurse -Force -ErrorAction SilentlyContinue }
+            $made = Invoke-Api -Session $session -Method 'project.create' -Params ([ordered]@{
+                    location = $projectRoot
+                    name     = 'e2e-captions'
+                    video    = [ordered]@{ width = 640; height = 360; rateNum = 30; rateDen = 1 }
+                }) -TimeoutMs ($TimeoutSec * 1000)
+            if (Test-ApiError $made) { $problems.Add('project.create (captions): ' + (Format-ErrorReply $made)) }
+            $openedCaption = Invoke-Api -Session $session -Method 'project.open' -Params ([ordered]@{ path = $captionProject }) -TimeoutMs ($TimeoutSec * 1000)
+            if (Test-ApiError $openedCaption) { $problems.Add('project.open (captions): ' + (Format-ErrorReply $openedCaption)) }
+            $captionSequence = ''
+            if ($null -ne $openedCaption -and $null -ne $openedCaption.result.PSObject.Properties['project'] -and $null -ne $openedCaption.result.project.view.showing) {
+                $captionSequence = "$($openedCaption.result.project.view.showing)"
+            }
+            if (-not $captionSequence) { $problems.Add('the captions project came back without a timeline that is showing') }
+
+            $captionImport = Invoke-Api -Session $session -Method 'media.import' -Params ([ordered]@{ path = $captionProject; file = $wrapPath }) -TimeoutMs ($TimeoutSec * 1000)
+            $captionMedia = ''
+            if (-not (Test-ApiError $captionImport) -and $null -ne $captionImport.result.PSObject.Properties['createdId']) { $captionMedia = "$($captionImport.result.createdId)" }
+            if (-not $captionMedia) { $problems.Add('media.import (wrap-20s.mp4, captions project): ' + (Format-ErrorReply $captionImport)) }
+            $captionClip = ''
+            if ($captionMedia -and $captionSequence) {
+                $captionPlaced2 = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{
+                        path    = $captionProject
+                        command = [ordered]@{ op = 'addClipAtFirstFree'; mediaId = $captionMedia; start = 0 }
+                    }) -TimeoutMs ($TimeoutSec * 1000)
+                if (Test-ApiError $captionPlaced2 -or $null -eq $captionPlaced2.result.PSObject.Properties['createdId']) {
+                    $problems.Add('addClipAtFirstFree (captions project): ' + (Format-ErrorReply $captionPlaced2))
+                } else {
+                    $captionClip = "$($captionPlaced2.result.createdId)"
+                }
+            }
+            if ($captionClip) {
+                $linkageOff = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{
+                        path    = $captionProject
+                        command = [ordered]@{ op = 'setTimelineLinkage'; timelineId = $captionSequence; on = $false }
+                    }) -TimeoutMs ($TimeoutSec * 1000)
+                if (Test-ApiError $linkageOff) { $problems.Add('setTimelineLinkage off (captions project): ' + (Format-ErrorReply $linkageOff)) }
+                $placedHere = Invoke-Api -Session $session -Method 'captions.place' -Params ([ordered]@{
+                        path      = $captionProject
+                        clipId    = $captionClip
+                        segments  = $script:CaptionSegments
+                        placement = 'bottom'
+                        size      = 'medium'
+                    }) -TimeoutMs ($TimeoutSec * 1000)
+                if (Test-ApiError $placedHere) { $problems.Add('captions.place (captions project): ' + (Format-ErrorReply $placedHere)) }
+                $beforeHere = Get-CaptionCues -Session $session -Path $captionProject -TimeoutMs ($TimeoutSec * 1000)
+                if (-not $beforeHere.Ok) { $problems.Add($beforeHere.Why) }
+
+                if ($problems.Count -eq 0 -and $beforeHere.Ok) {
+                    $plannedChars = Invoke-Api -Session $session -Method 'editorial.cut' -Params ([ordered]@{
+                            path       = $captionProject
+                            clipId     = $captionClip
+                            transcript = $shortTranscript
+                            select     = [ordered]@{ by = 'chars'; from = $fromChar; to = $toChar }
+                        }) -TimeoutMs ($TimeoutSec * 1000)
+                    if (Test-ApiError $plannedChars) {
+                        $problems.Add('editorial.cut by character range: ' + (Format-ErrorReply $plannedChars))
+                    } else {
+                        $planChars = $plannedChars.result
+                        Write-Note ("captions: the character cut takes characters {0} to {1} ('{2}'), {3} -> {4} s, {5} cue(s) changed" -f
+                            $fromChar, ($toChar - 1), $shortTranscript.text.Substring(0, 0), $planChars.duration.before, $planChars.duration.after, @($planChars.captions).Count)
+                        $appliedChars = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{ path = $captionProject; command = $planChars.batch }) -TimeoutMs ($TimeoutSec * 1000)
+                        if (Test-ApiError $appliedChars) {
+                            $problems.Add('edit.apply (the character cut): ' + (Format-ErrorReply $appliedChars))
+                        } else {
+                            $afterHere = Get-CaptionCues -Session $session -Path $captionProject -TimeoutMs ($TimeoutSec * 1000)
+                            if (-not $afterHere.Ok) {
+                                $problems.Add($afterHere.Why)
+                            } else {
+                                $charWindows = Get-CutWindows -Plan $planChars
+                                $charCut = Measure-Captions -Transcript $shortTranscript -Before $beforeHere.Cues -After $afterHere.Cues -Windows $charWindows -FrameMs $frameMs -Where 'the captions project, after a cut over a run of characters'
+                                Write-Note ("captions: captions project {0} cue(s) before -> {1} cue(s) after a cut of {2} character(s) ({3}); the cut's own cuts[].text says {4}; worst cue-to-speech gap {5} ms, residual {6}, overlaps {7}" -f
+                                    $charCut.Before, $charCut.After, $charCut.Deleted, $(if ($charCut.DeletedText) { "'" + $charCut.DeletedText + "'" } else { 'none' }), $(($charWindows | ForEach-Object { $_.text }) -join ''),
+                                    (Format-Number $charCut.WorstMs '0.0'), $charCut.Residual.Count, $charCut.Overlaps)
+                                foreach ($line in $charCut.Untraceable) { $problems.Add($line) }
+                                foreach ($line in $charCut.Residual) { $problems.Add($line) }
+                                foreach ($line in $charCut.Breakdown) { $problems.Add($line) }
+                                foreach ($line in $charCut.OverlapPairs) { $problems.Add("two cues over one instant: $line") }
+                                if ($charCut.WorstMs -gt $frameMs) {
+                                    $problems.Add(("cue {0} is {1} ms from the speech it holds, and one frame is {2} ms" -f $charCut.WorstCue, (Format-Number $charCut.WorstMs '0.0'), (Format-Number $frameMs '0.0')))
+                                }
+                                if ($charCut.Deleted -le 0) {
+                                    $problems.Add('the character cut took no character out, so it cannot judge the cues it was made for')
+                                }
+                                if ($charCut.After -ge $charCut.Before) {
+                                    $problems.Add(("{0} cue(s) before the character cut and {1} after: a cue that said only cut characters has to go" -f $charCut.Before, $charCut.After))
+                                }
+                                if ($charCut.Residual.Count -gt 0) {
+                                    $problems.Add(("{0} character(s) the cut took out are still in a cue" -f $charCut.Residual.Count))
+                                }
+                            }
+                        }
+
+                        # ---- the reverse self-check, off unless asked for ----
+                        if ($BreakCaptions -and $problems.Count -eq 0 -and $null -ne $charCut) {
+                            $ordered = @($afterHere.Cues | Sort-Object { [double]$_.start })
+                            $target = $(if ($ordered.Count -gt 0) { $ordered[$ordered.Count - 1] } else { $null })
+                            if ($null -eq $target) {
+                                $problems.Add('the reverse self-check has no cue to shave')
+                            } else {
+                                Write-Note ("captions: -BreakCaptions shortens cue {0} {1:F3}-{2:F3} s by {3} ms and the step has to fail" -f
+                                    $target.id, [double]$target.start, [double]$target.end, (Format-Number ($script:BreakSeconds * 1000.0) '0'))
+                                $shaved = Invoke-Api -Session $session -Method 'edit.apply' -Params ([ordered]@{
+                                        path    = $captionProject
+                                        command = [ordered]@{ op = 'trimClip'; clipId = "$($target.id)"; edge = 'end'; delta = (-1.0 * $script:BreakSeconds); ripple = $false }
+                                    }) -TimeoutMs ($TimeoutSec * 1000)
+                                if (Test-ApiError $shaved) {
+                                    $problems.Add('the reverse self-check could not shorten the cue: ' + (Format-ErrorReply $shaved))
+                                } else {
+                                    $reread = Get-CaptionCues -Session $session -Path $captionProject -TimeoutMs ($TimeoutSec * 1000)
+                                    if (-not $reread.Ok) {
+                                        $problems.Add($reread.Why)
+                                    } else {
+                                        $broken = Measure-Captions -Transcript $shortTranscript -Before $beforeHere.Cues -After $reread.Cues -Windows $charWindows -FrameMs $frameMs -Where 'the reverse self-check'
+                                        if ($broken.WorstMs -le $frameMs) {
+                                            $problems.Add(("the reverse self-check did not bite: cue {0} was shortened by {1} ms and still covers its speech to {2} ms" -f
+                                                    $target.id, (Format-Number ($script:BreakSeconds * 1000.0) '0'), (Format-Number $broken.WorstMs '0.0')))
+                                        } else {
+                                            $problems.Add(("the reverse self-check -BreakCaptions shortened cue {0} by {1} ms, and cue {2} no longer holds its speech: {3} ms past the cue, one frame is {4} ms" -f
+                                                    $target.id, (Format-Number ($script:BreakSeconds * 1000.0) '0'), $broken.WorstCue, (Format-Number $broken.WorstMs '0.0'), (Format-Number $frameMs '0.0')))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            $closedCaption = Invoke-Api -Session $session -Method 'project.close' -Params ([ordered]@{ path = $captionProject }) -TimeoutMs ($TimeoutSec * 1000)
+            if (Test-ApiError $closedCaption) { Write-Note ('captions: project.close (captions project) said ' + (Format-ErrorReply $closedCaption)) }
+        }
+
+        $stepSeconds = ((Get-Date) - $stepStarted).TotalSeconds
+        $captionNumbers = [ordered]@{
+            short_before = $(if ($mainCut) { $mainCut.Before } else { 0 })
+            short_after = $(if ($mainCut) { $mainCut.After } else { 0 })
+            short_cuts = $(if ($plan) { @($plan.cuts).Count } else { 0 })
+            short_deleted_chars = $(if ($mainCut) { $mainCut.Deleted } else { 0 })
+            short_worst_ms = $(if ($mainCut) { [Math]::Round($mainCut.WorstMs, 3) } else { -1 })
+            short_worst_cue = $(if ($mainCut) { $mainCut.WorstCue } else { '' })
+            short_residual = $(if ($mainCut) { $mainCut.Residual.Count } else { -1 })
+            short_overlaps = $(if ($mainCut) { $mainCut.Overlaps } else { -1 })
+            chars_from = $fromChar
+            chars_to = $toChar
+            cut_before = $(if ($charCut) { $charCut.Before } else { 0 })
+            cut_after = $(if ($charCut) { $charCut.After } else { 0 })
+            cut_deleted_chars = $(if ($charCut) { $charCut.Deleted } else { 0 })
+            cut_deleted_text = $(if ($charCut) { $charCut.DeletedText } else { '' })
+            cut_worst_ms = $(if ($charCut) { [Math]::Round($charCut.WorstMs, 3) } else { -1 })
+            cut_worst_cue = $(if ($charCut) { $charCut.WorstCue } else { '' })
+            cut_residual = $(if ($charCut) { $charCut.Residual.Count } else { -1 })
+            cut_overlaps = $(if ($charCut) { $charCut.Overlaps } else { -1 })
+            cues = $script:CueChars
+            tolerance_ms = [Math]::Round($frameMs, 3)
+            frame = $frame
+            self_check = [bool]$BreakCaptions
+            project = $captionProject
+        }
+        if ($problems.Count -eq 0) {
+            $detail = ("short {0}->{1} cue(s) across {2} silence cut(s), worst {3} ms of {4} ms; a cut of characters {5}-{6}: {7}->{8} cue(s), worst {9} ms, deleted characters absent {10}, overlaps {11}" -f
+                $mainCut.Before, $mainCut.After, $captionNumbers.short_cuts, (Format-Number $mainCut.WorstMs '0.0'), (Format-Number $frameMs '0.0'),
+                $fromChar, ($toChar - 1), $charCut.Before, $charCut.After, (Format-Number $charCut.WorstMs '0.0'),
+                $(if ($charCut.Residual.Count -eq 0) { 'in every cue' } else { 'NOT' }), $charCut.Overlaps)
+            Add-Step -Name 'captions' -Status 'PASS' -Detail $detail -Seconds $stepSeconds -Numbers $captionNumbers
+        } else {
+            Add-Step -Name 'captions' -Status 'FAIL' -Detail ($problems -join '; ') -Seconds $stepSeconds -Numbers $captionNumbers
+        }
+    }
+
+    # ----- step 6: export the first Seconds of the cut timeline -----
     if (-not $cutOk) {
         Add-Step -Name 'export' -Status 'SKIP' -Detail ("depends on cut (which was {0})" -f $script:Steps[$script:Steps.Count - 1].status)
     } else {
