@@ -146,7 +146,10 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         // theirs where the note is written, changed or removed, in the words
         // of the note; the field's own keystrokes are not the story.
         Msg::Review(
-            review::ReviewMsg::Text(_) | review::ReviewMsg::Select(_) | review::ReviewMsg::Clear,
+            review::ReviewMsg::Text(_)
+            | review::ReviewMsg::Select(_)
+            | review::ReviewMsg::Clear
+            | review::ReviewMsg::Reload,
         ) => return None,
         Msg::Analysis(analysis::AnalysisMsg::Run) => {
             return Some(Activity::once(Info, "analysis: started".to_owned()));

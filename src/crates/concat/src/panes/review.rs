@@ -76,6 +76,10 @@ pub enum ReviewMsg {
     Status,
     /// Take the selected note out of the file.
     Remove,
+    /// The project was opened again: read its sidecar, even when it is the
+    /// same folder as before. A panel left up across a close and an open
+    /// shows the file as it is now, not as it was when it was last read.
+    Reload,
 }
 
 /// The panel: the notes of the project it is on, and the words being written.
@@ -149,18 +153,21 @@ impl ReviewPane {
             ReviewMsg::Save => self.save(studio),
             ReviewMsg::Status => self.status(studio),
             ReviewMsg::Remove => self.remove(studio),
+            ReviewMsg::Reload => {
+                self.reload(studio);
+                log::info!(
+                    "review: the file was read again · {} note(s), {} open",
+                    self.review.len(),
+                    self.open_notes()
+                );
+            }
         }
     }
 
     /// What the panel shows above its list.
     pub fn data(&self) -> ReviewData {
         let count = self.review.len();
-        let open = self
-            .review
-            .notes()
-            .iter()
-            .filter(|note| note.status == Status::Open)
-            .count();
+        let open = self.open_notes();
         let words = !self.text.trim().is_empty();
         let status = self
             .selected
@@ -189,6 +196,15 @@ impl ReviewPane {
             can_add: words && self.selected.is_none(),
             can_save: words && self.selected.is_some(),
         }
+    }
+
+    /// The notes nobody has dealt with yet.
+    fn open_notes(&self) -> usize {
+        self.review
+            .notes()
+            .iter()
+            .filter(|note| note.status == Status::Open)
+            .count()
     }
 
     /// The notes as the panel lists them, in time order - the order the
@@ -230,11 +246,7 @@ impl ReviewPane {
         log::info!(
             "review: the panel is up · {} note(s), {} open",
             self.review.len(),
-            self.review
-                .notes()
-                .iter()
-                .filter(|note| note.status == Status::Open)
-                .count()
+            self.open_notes()
         );
     }
 
@@ -341,11 +353,7 @@ impl ReviewPane {
                     log::info!(
                         "review: {what} · {} note(s), {} open",
                         self.review.len(),
-                        self.review
-                            .notes()
-                            .iter()
-                            .filter(|note| note.status == Status::Open)
-                            .count()
+                        self.open_notes()
                     );
                 }
                 Err(why) => self.message = why,
@@ -544,7 +552,7 @@ mod tests {
                     problem: "后面这句".to_owned(),
                     ..Draft::default()
                 },
-                stamp,
+                stamp.clone(),
             )
             .expect("a note with words in it");
         pane.review
@@ -585,7 +593,7 @@ mod tests {
                     }),
                     ..Draft::default()
                 },
-                stamp,
+                stamp.clone(),
             )
             .expect("a note with words in it");
         pane.review

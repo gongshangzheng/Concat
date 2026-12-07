@@ -286,13 +286,16 @@ export component AnalysisPanel inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                // The candidates: six at a time, scrolled. A click puts the
+                // The candidates: a few at a time, scrolled. A click puts the
                 // playhead on the suggested in-point, so the cut can be
                 // looked at where it will be made; the mark on the left ticks
                 // one for the cut, which is the other thing a person does
-                // with a candidate.
+                // with a candidate. A refusal above the list takes two rows of
+                // room, so the button under it stays in the card rather than
+                // below the window.
                 if !root.data.running && root.rows.length > 0: ListView {
-                    height: Math.min(root.rows.length * 44px, 264px);
+                    height: Math.min(root.rows.length * 44px,
+                        root.data.message != "" ? 132px : 264px);
 
                     for row[index] in root.rows: Rectangle {
                         height: 44px;

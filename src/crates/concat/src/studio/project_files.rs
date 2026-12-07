@@ -48,6 +48,15 @@ impl Studio {
                 crate::panes::speech::SpeechMsg::Open,
             ));
         }
+        // The review notes are this project's file, and a panel left up
+        // across a close and an open reads it again: what it shows is the
+        // sidecar as it is now, not the copy the last project left in
+        // memory.
+        if opened.is_ok() && self.review.is_open() {
+            self.handle(crate::panes::Msg::Review(
+                crate::panes::review::ReviewMsg::Reload,
+            ));
+        }
         opened
     }
 
