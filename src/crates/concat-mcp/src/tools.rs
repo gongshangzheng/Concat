@@ -263,6 +263,30 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .reading(),
         method(
+            "editorial_cut",
+            "Plan the cut the review asked for",
+            "Plans the cut of a spoken clip from what the reviewer wants taken out, and returns the plan rather than making it: the reply is one batch of commands, which `edit_apply` applies as one edit and one step of undo. `select` names which of the three ways it was asked in; the transcript's times are milliseconds from the clip's start and every time in the reply is seconds on the timeline. Nothing is written, so there is no undo step to make; a sequence whose lane linkage is on is refused by name, because this call moves each lane itself.",
+            "editorial.cut",
+            Raw,
+        )
+        .reading(),
+        method(
+            "script_compare",
+            "Hold the script against the recording",
+            "Holds the script a person read from - plain text, every line and comma - against the transcript's per-character times, and reports what the voice skipped, what it said that the script does not, the halves begun again, and the phrases repeated on purpose. The two texts are lined up character by character, not by word, because Chinese has no spaces: whitespace is dropped, full-width is read as half-width, and nothing else is repaired or guessed, so a finding always quotes the text as it was typed. A finding about the script carries no time - words nobody said have no milliseconds - and names its place in the script and the matched stretches either side; every other kind carries when it was heard, in milliseconds on the clip's clock. Changes nothing; a clip that does not play at 1× is refused by name rather than compared against a clock that moved.",
+            "script.compare",
+            Raw,
+        )
+        .reading(),
+        method(
+            "vocab_suggest",
+            "Where the word list thinks the words are wrong",
+            "Reports the places a project's word list would spell differently from what was heard: a homophone for the word that was meant, a name heard as the word it sounds like, an acronym typed in the wrong case. `vocabulary` is the list as text, one term to a line, the shapes a line may take being its own field's business; a line that is not a term is refused by name with its line number, and nothing is suggested from a list that was not accepted. Every suggestion says where it is in the transcript, when it was said, what is written there now, what the list would write instead, how sure the list is from 0 to 1, and whether this build would tick its box. Changes nothing; times are on the clip's clock, and a clip that does not play at 1× is refused.",
+            "vocab.suggest",
+            Raw,
+        )
+        .reading(),
+        method(
             "review_notes",
             "The review notes: what is wrong, and where",
             "A project's review notes - a time on the timeline, what is wrong there, optionally a screenshot of the frame and the file it is about, and whether it is done - kept in `review.json` in the project's folder, beside the document and never in it. `op` is `add` (with `note`: `at` seconds, `problem`, optional `screenshot` named from the project's folder, optional `media` {id from the bin, path}), `list`, `update` (with `id` and `patch`, whose fields are `at`, `problem`, `screenshot` and `status`), `done` (with `id`) or `reopen` (with `id`). The reply is every note sorted by `at`, the id that changed, the notes that point at material which is not there any more - by note and by media - and one line saying so. Writes `review.json`; the document, its undo and `project.save` are not touched.",
@@ -1043,6 +1067,55 @@ mod tests {
                             { "ch": "好", "startMs": 180.0, "endMs": 360.0 }
                         ]
                     }
+                }),
+            ),
+            (
+                "editorial_cut",
+                json!({
+                    "path": "/tmp/Cut",
+                    "clipId": "c1",
+                    "transcript": {
+                        "timing": "fuse",
+                        "source": "sample",
+                        "chars": [
+                            { "ch": "你", "startMs": 0.0, "endMs": 180.0 },
+                            { "ch": "好", "startMs": 180.0, "endMs": 360.0 }
+                        ]
+                    },
+                    "select": { "by": "candidates", "indices": [0] }
+                }),
+            ),
+            (
+                "script_compare",
+                json!({
+                    "path": "/tmp/Cut",
+                    "clipId": "c1",
+                    "transcript": {
+                        "timing": "fuse",
+                        "source": "sample",
+                        "chars": [
+                            { "ch": "你", "startMs": 0.0, "endMs": 180.0 },
+                            { "ch": "好", "startMs": 180.0, "endMs": 360.0 }
+                        ]
+                    },
+                    "script": "你好，今天我们来聊一聊口播剪辑。"
+                }),
+            ),
+            (
+                "vocab_suggest",
+                json!({
+                    "path": "/tmp/Cut",
+                    "clipId": "c1",
+                    "transcript": {
+                        "timing": "fuse",
+                        "source": "sample",
+                        "chars": [
+                            { "ch": "口", "startMs": 0.0, "endMs": 180.0 },
+                            { "ch": "拨", "startMs": 180.0, "endMs": 360.0 }
+                        ]
+                    },
+                    "vocabulary": "# 口播的常用词\n口播剪辑=口拨剪辑,口播剪接\nAI=ai,Ai | case\n",
+                    "snapshot": true
                 }),
             ),
             (
