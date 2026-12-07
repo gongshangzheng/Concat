@@ -8,6 +8,7 @@
   "analysis.close": "關閉",
   "analysis.cut": "裁掉勾選的氣口",
   "analysis.cutDone": "裁掉 {0} 個氣口 · 時間軸短了 {1} 秒",
+  "analysis.cutNotTaken": "時間軸沒有接受這次裁剪，所以什麼都沒裁。",
   "analysis.cutNothing": "先勾選要裁的氣口。",
   "analysis.cutPicked": "裁掉勾選的 {0} 個氣口",
   "analysis.cutRefused": "這次裁剪被拒絕：{0}",

@@ -758,12 +758,28 @@ impl AnalysisPane {
         // shows, and the sound has moved under them: the list goes with the
         // cut rather than staying up against a timeline it no longer matches.
         self.forget();
-        self.message.clear();
-        self.note = tf("analysis.cutDone", &[&count, &format!("{removed:.3}")]);
+        // The plan's own arithmetic says where the timeline ends after it. The
+        // document is read back against that before the panel says the cut was
+        // made: a panel that said "cut" over an unchanged timeline would be the
+        // one lie this button could tell.
+        let now = timeline_end(studio.committed());
+        let taken = (now - after).abs() <= 0.05;
         log::info!(
             "analysis: cut {count} candidate(s) · removed {removed:.3} s · {before:.3} s → \
-             {after:.3} s · {lanes} lane(s), {captions} caption(s) · one step of undo"
+             {after:.3} s · the timeline ends at {now:.3} s · {lanes} lane(s), {captions} \
+             caption(s) · one step of undo"
         );
+        if taken {
+            self.message.clear();
+            self.note = tf("analysis.cutDone", &[&count, &format!("{removed:.3}")]);
+        } else {
+            log::error!(
+                "analysis: the timeline did not take the cut: it ends at {now:.3} s, and the plan \
+                 said {after:.3} s; nothing was said to have been cut"
+            );
+            self.message = t("analysis.cutNotTaken");
+            self.note.clear();
+        }
     }
 
     /// The cut the ticks ask for, against the timeline as it is, or the
@@ -808,6 +824,14 @@ impl AnalysisPane {
 /// in ours.
 fn refused(why: &str) -> String {
     tf("analysis.cutRefused", &[&why])
+}
+
+/// Where the timeline showing ends: the last end of any clip on it.
+fn timeline_end(doc: &concat_doc::model::Model) -> f64 {
+    doc_view::items(doc)
+        .iter()
+        .map(|(_, clip)| doc_view::end_s(clip))
+        .fold(0.0, f64::max)
 }
 
 /// The lanes a cut moves beside the picture: every lane of the sequence but

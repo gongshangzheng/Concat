@@ -8,6 +8,7 @@
   "analysis.close": "Close",
   "analysis.cut": "Cut the ticked gaps",
   "analysis.cutDone": "Cut {0} gap(s) · {1} s out of the timeline",
+  "analysis.cutNotTaken": "The timeline did not take the cut, so nothing was cut.",
   "analysis.cutNothing": "Tick the gaps to cut first.",
   "analysis.cutPicked": "Cut {0} ticking gap(s)",
   "analysis.cutRefused": "The cut was refused: {0}",
