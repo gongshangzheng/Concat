@@ -1,6 +1,16 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+# Shell scripts are LF in the working tree, not only in the index. `text=auto`
+# alone leaves the checkout side to core.autocrlf, which is `true` on the Windows
+# checkouts of this fork: the working-tree copy of
+# scripts/check-upstream-drift.sh is CRLF (72 lines, 72 CRLFs), and only Git Bash
+# tolerates it. The WSL bash that `bash` resolves to first on PATH stops at line
+# 11 with `$'\r': command not found`. Same script, two interpreters, two
+# verdicts — so the line endings are pinned here instead of left to a setting
+# that differs per checkout.
+*.sh text eol=lf
+
 # Test fixtures are compared byte for byte - `one character out is a misread`
 # and the editorial cut's "the document is identical after undo" both rest on
 # reading the same bytes back. `text=auto` would rewrite line endings on a
