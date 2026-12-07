@@ -386,6 +386,13 @@ Herdr outcome: success; status: status idle
 :RECORDED_AT: 2026-12-06T20:00:05.536Z
 :END:
 3.6 交付并合并进 vedit-zh（合并提交 3e21fcee，分支 orch/migrate-vedit-features-to-concat/3.6 = b34ab0ef + e4f3e1b4）。结论：窗口里有了口播分析面板——选素材、三段真实进度（解码/转写/找气口）、结果列表、可取消且取消后无残留、Fail::Missing 原文显示并可重试；界面文案走 27 个 locale 文件。 | 范围：42 文件 +2021/-26。:FILES: 内：panes/analysis.rs、ui/{app,editor,workspace/seat,workspace/timeline-pane,timeline/tray}.slint、27 个 locales；:FILES: 之外的四个注册点（纯追加：lib.rs +26/0、studio.rs +6/0、studio/keyframes.rs +7/0、studio/project_files.rs +5/0，已按 Architect 裁定写进 :FILES:，commit 3142aaa1）与三处依赖：src/Cargo.toml +3（vedit-audio）、concat/Cargo.toml +5（vedit-speech features=[graphs] + vedit-audio）、src/Cargo.lock +2。 | Architect 复核（自己跑）：合并后 cargo metadata = 0、cargo check --profile quick -p concat = Finished 4m 00s、exit 0；src/Cargo.toml 的文本冲突按并集解决（vedit-editorial 与 vedit-audio 两条都留），Cargo.lock 由 cargo 对账。 | Planner 独立复跑的真机证据（日志行，均来自 %LOCALAPPDATA%\app.concat.editor\logs）：the panel is up（19:24:12）；sample.wav 20.00 s -> found 11 candidate(s) 63 chars 2 sentences；sample-long.wav 160 s -> found 89；取消：stopped by hand ... nothing is kept，且工程目录前后逐字节一致；失败：19:11:48.438 点名 sensevoice-small 与 6 个缺文件 -> Try again 19:11:50.701 -> found 89。门禁：check/build Finished、test 278+5 passed、fmt、locales 0 missing / 0 stale。截图在 D:\concat-deps\planner-36\shots\。 | 两处已知未验，照实记：点候选行跳播放头未验成（时间码 25:12 -> 25:07，一次点击被另一个窗口挡住）；中文界面无实拍（只静态核对）、tray 最小宽度与 More 菜单未实拍。另一条性能事实：一次分析后进程常驻约 19 线程 / 1.1 GB（重复分析不增长，有 exp3 对照），压下去要动 Studio/host，超出本任务范围。偏差声明：worker 由 hc 启动，orch 的 spawn 与 lease 层未参与。
+**** [PASS] 2026-12-07T03:07:12.972Z 更正上一轮 evidence 的两处少报（Architect 在 e4f3e1b4 上核实，t9j 提供原始行）：1) 点候选行跳播放头**已验证**，不...
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 21f401e044a8e9c04b775f20a4b36fac344ebe10ef7173039223a87173b32e1f
+:RECORDED_AT: 2026-12-07T03:07:12.972Z
+:END:
+更正上一轮 evidence 的两处少报（Architect 在 e4f3e1b4 上核实，t9j 提供原始行）：1) 点候选行跳播放头**已验证**，不是未验成：02:46:15.477 INFO analysis playhead to 0.830 s · Silence 0:00.830 – 0:01.070 · Sentence 1，监视器时间码 00:00:00:00 -> 00:00:00:20（0.830 s x 24 fps = 第 19.9 帧），截图 shots\K02-tc.png -> K03-tc.png；此前 b34ab0ef 上未验成的原因是另一个 concat 窗口压在同一坐标，e4f3e1b4 加的 playhead 日志行让这件事第一次可复核。2) 范围数字应为 +2053/-26（e4f3e1b4 相对基线 9a55a5dd），此前写的 +2021/-26 是 b34ab0ef 的数字；文件集合不变（42 文件）。其余结论不变。Uncovered 维持四项（中文界面仅静态核对、zh-Hans 1 行既有英文、tray 最小宽度与 More 菜单实拍未拍、首次分析后常驻约 19 线程/1.1 GB 且此后不增长）。
 
 ** DONE Windows 可移植性验证
 :PROPERTIES:
