@@ -127,6 +127,7 @@ F. ~eol=lf~ 只在 checkout 侧生效，管不到已经躺在工作区里的文�
 - 需要真机的三条（面板、e2e、导出）以日志行、~ffprobe~ 输出、截图为证；「脚本退出 0」不是判据。
 - 反向自检是硬要求：每条新判据都要有一个「改坏了它会红」的实测（fixture 改一个 endMs、cue 的 end 挪 200 ms、把注册点改成两行以上）。
 - **炸掉一条证据链还不够，要换环境跑。** 2.3 第一版在 Planner 自己的 shell 里跑了三次都绿（同一 sha256、同一组像素差），但 Architect 换一个入口（job 壳里的 ~powershell -NoProfile -File~）一跑就塔：那个子进程里 ~Get-FileHash~ 不存在，于是 material 的 STEP 行没落、后六步连锁 SKIP、最后还写 ~stated=PASS~，exit 2。两条教训写进 2.3 的验收：(a) 证据链的根不能依赖模块自动加载（取哈希用 ~SHA256::Create()~ 流式算或 ~certutil~）；(b) 记录一步失败时不许「这一步消失」——Add-Step 抛异常必须落成 FAIL 并写明原因，对 null 空安全。**自述的绿不算绿，换环境跑出来的绿才算。**
+- **两个脚本、同一个病根、两种结局，这就是「缺工具时必须指名失败」的最佳实例**（Architect 2026-12-07 定位）：~powershell.exe~ 5.1 在 detached 子进程里解析不到 ~Get-FileHash~，哈希成空串。~experiments/e2e/run.ps1~ 在那一步**响亮 FAIL** 并写出原因（2.2 的那一轮就是如此，改用 ~pwsh~ 7 才过）；2.3 的新脚本却因为「先拼 detail 再记录」而让那一步**消失**、下游连锁 SKIP、最后还写 PASS。同一环境缺陷，一个是红，一个是假绿。判据：任何一步失败（包括记录失败）都必须落成一条带原因的 FAIL，步骤不许消失。
 - 每个任务收回后先写 ~openspec task evidence~，再 ~task done~；顺序反了按未验处理。
 
 * 风险
