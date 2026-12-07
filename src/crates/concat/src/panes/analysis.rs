@@ -641,11 +641,37 @@ struct Job {
     models: PathBuf,
 }
 
-/// The whole run, on a worker of its own.
+/// The whole run, on a worker of its own. A panic inside it - a graph that
+/// the runtime refuses to open, say - is caught here and comes back as a
+/// failure, so the panel says what happened instead of staying busy for
+/// ever: the answer to a run always arrives.
 fn analyse(job: &Job, cancel: &AtomicBool, report: &dyn Fn(Step)) -> Ended {
     Ended {
         token: job.token,
-        result: run(job, cancel, report),
+        result: guarded(|| run(job, cancel, report)),
+    }
+}
+
+/// `body`, with a panic turned into the failure it is.
+fn guarded(body: impl FnOnce() -> Result<Outcome, Stop>) -> Result<Outcome, Stop> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(panic) => {
+            let why = panic_text(panic.as_ref());
+            log::error!("analysis: the run stopped at a panic: {why}; nothing was written");
+            Err(Stop::Failed(format!("the run stopped at a panic: {why}")))
+        }
+    }
+}
+
+/// What a caught panic said, as a line of text.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = panic.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = panic.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a panic with no message".to_owned()
     }
 }
 
@@ -996,5 +1022,25 @@ mod tests {
         pane.clip = Some("gone".to_owned());
         assert_eq!(pane.chosen(&sources), None);
         assert_eq!(pane.chosen(&[]), None);
+    }
+
+    /// A run that panics - an inference runtime that will not open, say -
+    /// comes back as a failure with the panic's own words, so the panel can
+    /// say what happened instead of staying busy until it is cancelled.
+    #[test]
+    fn a_panicking_run_ends_as_a_failure() {
+        let result = guarded(|| panic!("the graph would not open"));
+        match result {
+            Err(Stop::Failed(why)) => {
+                assert!(why.contains("the graph would not open"), "{why}");
+                assert!(why.starts_with("the run stopped at a panic"), "{why}");
+            }
+            other => panic!("a panic is a failure, got {other:?}"),
+        }
+        // A run that does not panic is itself: the guard changes nothing.
+        assert!(matches!(
+            guarded(|| Err(Stop::Cancelled)),
+            Err(Stop::Cancelled)
+        ));
     }
 }
