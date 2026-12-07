@@ -56,6 +56,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | --- | --- |
 | Projects | `project_list`, `project_create`, `project_open`, `project_save`, `project_close`, `project_set_video` |
 | Reading | `timeline_read` (compact: lanes, clips in time order, media, ids), `project_get` (everything), `concat_version` |
+| Reviewing | `editorial_cut` (the cut planned from what a reviewer selects; the reply is a batch for `edit_apply`), `script_compare` (the read-through held against the script), `vocab_suggest` (where the word list thinks the words are wrong) - three tools that write nothing |
 | Media | `media_probe`, `media_import` |
 | Editing | `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_move_to_new_lane`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add`, `timeline_linkage` |
 | Picture | `clip_masks`, `mask_key_set`, `clip_stabilize`, `timeline_background` |
