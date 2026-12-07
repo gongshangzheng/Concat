@@ -24,10 +24,11 @@ Two boundaries up front:
 - Everything below was measured on a *development* build (`--profile quick`),
   which does not copy FFmpeg's DLLs beside the program. A packaged bundle does;
   see "FFmpeg's DLLs come from PATH".
-- The machine has no ONNX model and no Chinese speech material, so the smoke
-  test here proves that the program loads and puts its window up. It does not
-  prove transcription, editing or export on real material; that is listed under
-  "Not verified".
+- The machine has no ONNX model, so nothing on this page transcribes speech.
+  The material is FFmpeg's own test pattern carrying the repository's Chinese
+  read-aloud, and an edited project made of it - a trim, a Chinese title, a real
+  effect - has been exported and measured (see "An export of an edited
+  project"). What is still unproven is listed under "Not verified".
 
 ## Sources and provenance
 
@@ -334,6 +335,81 @@ compositing on the card, NVENC for the encode and Media Foundation's AAC
 new project defaults to on this machine: the desktop is redirected into
 OneDrive, and the app asks Windows for the known folder instead of assuming
 `%USERPROFILE%\Desktop`.
+
+### An export of an edited project
+
+`scripts/windows-edited-export.ps1` closes the gap this page used to name first:
+the export of a timeline that has been *edited*. It writes no fixture and needs
+no model. In about 16 s it builds a 20 s carrier - FFmpeg's `testsrc2` at 640x360,
+30 fps, with the repository's own Chinese read-aloud
+(`experiments/model-ab/fixtures/sample.wav`, 20.000 s, 16 kHz mono,
+sha256 `8525e2b9…0db9`) as its sound, encoded with `libopenh264` because this
+machine's LGPL FFmpeg build has no `libx264` - makes a project at the same frame,
+places the clip, and then does three things to the timeline through the API
+(`concat-cli api`, JSON-RPC on stdin):
+
+- `edit.apply` `trimClip` on the clip's tail, `-2` s, so 20.000 s becomes 18.000 s;
+- `edit.apply` `addTextClip` from 0 s for 18 s: a Chinese title, 编辑导出实测,
+  white with a black stroke, 0.16 of the frame high;
+- `edit.apply` `updateClip`, `videoEffects` = `concat.vignette` with
+  `strength: 100` - an id taken from `catalogue.list`, which names 47 packages of
+  kind `effect`, and one of its knobs pushed to its end stop so the change cannot
+  be invisible.
+
+That one timeline is then exported three times, from the same project, with the
+effect taken off and then the title taken off, so each pair of files differs in
+exactly one thing: **full** (title + effect), **titled** (title only) and
+**plain** (the control the criterion asks for). `export.run` is waited on until
+`export.done`; the full export is what gets measured.
+
+| | |
+| --- | --- |
+| The full export | 4 059 465 bytes, 18.000 s, 540 frames, 640x360, h264 Main, `yuv420p`, aac 48 kHz stereo, 1 804 206 bps |
+| sha256 | `2dbf075d3f2530d1cd01055f5fcbf8882b2e1c47ebfbad8eaa5418ccd2317a19` |
+| Its length against the project | the document's own timeline is 18.000 s (the furthest clip end), ffprobe says 18.000000 s, one frame is 0.0333 s |
+| The same export, twice in one run | byte for byte identical: same 4 059 465 bytes, same sha256 |
+| The whole script, run again into another folder | the carrier and the export carry the same sha256 as the first run, so the chain from FFmpeg's filter to NVENC repeats exactly |
+| The log's account of it | `export done in 1.55 s · 540 frames at 347.9 fps · sound mixed alongside the picture in 174 ms`, `encoding with h264_nvenc (hardware)`, `drawing on NVIDIA GeForce RTX 5060 Ti (DiscreteGpu, Dx12)`, `decoding alongside: h264 in software` |
+
+The edit itself is measured rather than taken on the export's word. Two
+independent things have to agree, and they do:
+
+- **Where `clips.bounds` says the title's ink is.** The API answers for the text
+  clip with 0.3031 x 0.1167 of the frame, both offsets 0, which is a block of
+  194x42 px at 223,159 with its centre at (320.0, 180.0) - a centred title.
+- **Where the exported pixels actually changed.** Frames are pulled out of the
+  three exports at 2 s, 9 s and 16 s and compared pixel by pixel. Between the
+  titled and the plain export - which differ by the title alone - the predicted
+  rectangle differs by 45.7 a channel of 255 inside it and 0.27 outside it, and
+  0.04 % to 0.19 % of the pixels outside it change at all (two encodes of one
+  picture disagree in a handful of pixels; that is the codec). The ink's own
+  box, taken from the changed pixels, is 224,164 **192x36** - one pixel to the
+  right of the prediction, five below it, and 6 px shorter, which is glyph ink
+  inside the block the painter reported.
+- **That the effect changed the picture.** Between the full and the titled
+  export - which differ by the effect alone - 68.8 % to 69.0 % of the pixels
+  change and the frame differs by 47.6 a channel. The vignette at `strength:
+  100` is visible in the frame: the corners are darkened almost to black.
+- **The control.** Full against plain differs by 45.7 a channel inside the
+  title's rectangle and 47.6 outside it, with 70.7 % of the frame changed: the
+  two edits together, which is the difference a reader can check against the
+  pictures in `D:\concat-deps\export-run-<stamp>\frame-*.png`.
+
+To reproduce it, with the environment above and `ffmpeg\bin` on `PATH`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-edited-export.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-edited-export.ps1 -Help
+```
+
+It prints one `[STEP]` line a step (material, project, edit, bounds, export,
+verify, evidence), ends with `[RESULT] stated=PASS skipped=0 t=15.756`, and
+exits 0 when every step passed, 1 when one failed, 2 when nothing failed but
+something could not be measured - the same three codes as
+`experiments/e2e/run.ps1`. Its preflight refuses a `PATH` without
+`D:\concat-deps\ffmpeg\bin`, naming `0xC0000135` and the repair, and every
+file it writes lands under `-Out` (default `D:\concat-deps\export-run-<stamp>`),
+never in the repository.
 
 One more check exists and was run: `scripts/windows-zh-smoke.ps1`, whose
 criteria and traps are in `docs/windows-zh-smoke.md` — it walks the real Chinese
@@ -730,6 +806,12 @@ measurement. Run it on the fork with `Build app` (workflow_dispatch,
    powershell -NoProfile -ExecutionPolicy Bypass -File D:\concat-deps\smoke.ps1 -Mode ffmpeg-only
    ```
 
+7. `scripts\windows-edited-export.ps1` should end `[RESULT] stated=PASS` and
+   exit 0: it builds its own carrier with FFmpeg, edits a timeline through the
+   API (`concat-cli api`) and measures the export three ways. It needs nothing
+   but the build and FFmpeg's `bin` on `PATH` - no model, no footage. See "An
+   export of an edited project".
+
 ## How this page was produced
 
 Two different dispatch paths produced the two records, and they are worth
@@ -762,11 +844,15 @@ Stated plainly, so nobody reads more into the results above than they say:
 - **CI itself.** No GitHub Actions run was started or observed here
   (`ci.yml`'s `desktop` job, or `build-app.yml`'s `app` job). "Both targets
   green" is unproven until the fork runs them.
-- **The four real operations** — open a project, transcribe Chinese speech, cut,
-  export — were not performed. No Chinese material and no ONNX/whisper model
-  exist on this machine, and nothing inside the window was clicked. What was
-  exercised is start-up plus the `--smoke` path; the first-frame log line is the
-  evidence, not a transcript or an export.
+- **The window's own editing controls.** A project was opened, cut, given a
+  title and an effect, and exported on this machine (see "An export of an
+  edited project"), but every one of those went in as an API command through
+  `concat-cli api`. Nothing was clicked: the trim handle, the title tool and the
+  inspector's sliders were not exercised, so what stays unproven is the UI's own
+  path to the same document commands, not the commands or the export.
+- **Chinese speech, heard.** The material is a Chinese read-aloud, but no
+  ONNX/whisper model is on this machine, so no word of it was transcribed; the
+  title in the export was typed into the timeline, not heard from the sound.
 - **A usable ONNX session.** ORT's API was called (`OrtCreateEnv`,
   `OrtCreateSessionOptions`, `OrtCreateSession`) and answered with its own
   protobuf error, but no session was created from a valid model and `Run()` was
@@ -780,10 +866,13 @@ Stated plainly, so nobody reads more into the results above than they say:
   stripped: a different binary and a much longer build. Only `quick` was built
   on this machine; the Inno/WiX installers, signing and the staged-bundle smoke
   ran nowhere.
-- **The export path on real material.** `concat.exe --smoke-export <clip>` was
-  run and wrote a correct file (see "Checking that it runs"), but that is one
-  fixture clip with no text, no effect and no Chinese speech in it. An export
-  of an edited project, with effects and titles on the timeline, was not made.
+- **An export driven by the window's Export sheet on an edited timeline.**
+  `concat.exe --smoke-export <clip>` was run and wrote a correct file (see
+  "Checking that it runs"), but that is one fixture clip with no text and no
+  effect in it. The edited timeline was exported through `export.run` by
+  `scripts/windows-edited-export.ps1` and measured three ways (see "An export
+  of an edited project"); what no run here did is press Export in the window
+  with that timeline on screen.
 - **`cargo test` widely, and the whisper transcription and Chatterbox/Kokoro
   models**, which are downloaded at first use rather than built. The one
   exception measured is `cargo test --profile quick -p concat-infer` → `2
@@ -807,10 +896,13 @@ Stated plainly, so nobody reads more into the results above than they say:
   weak, and it still names `vedit.silenceCandidates` where the shipped method is
   `speech.candidates` — see "Checking that it runs".
 
-The gap this page used to name first - `concat.exe --smoke-export <clip>` with
-`src/crates/concat-media/fixtures/picture-starts-late.mov`, the file
-`scripts/ci/smoke-windows.ps1` runs in step 3b - is closed: it ran, exited 0
-and wrote a 2.000 s, 48-frame H.264 film (see "Checking that it runs"). What
-is still worth doing before a Chinese speech model is on the machine is the
-same command with an edited project: a cut, a title and an effect on the
-timeline, so the export path the editor actually drives is the one measured.
+Two gaps this page named have closed since. `concat.exe --smoke-export <clip>`
+with `src/crates/concat-media/fixtures/picture-starts-late.mov`, the file
+`scripts/ci/smoke-windows.ps1` runs in step 3b, ran, exited 0 and wrote a
+2.000 s, 48-frame H.264 film (see "Checking that it runs"). And the export of an
+*edited* project - a 2 s trim, a Chinese title and a real effect package on the
+timeline - was made and measured three ways, the edit itself checked against
+`clips.bounds` and against the exported pixels (see "An export of an edited
+project"). The export path the editor actually drives is now the one measured;
+what is left is the window's own hands on it, and a speech model on the machine
+for the sound that is already here.
