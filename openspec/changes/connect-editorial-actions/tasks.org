@@ -226,6 +226,8 @@ Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值�
 
 ~AGENTS.md~ 里那句「注册点只加一行」要按第一条的措辞改：代码注册点一行，~models/manifest.toml~ 是数据注册表、只增不改，并写清为什么。
 
+追加（Architect，2026-12-07，合入同一分支）：脚本启动时先打一行「judging commits (BASE...HEAD), not the working tree」。这个门判提交不判工作区——三点 diff 是对的，没提交的东西还不是合并风险，改成判工作区会让门在编辑中途乱红；但不说出来就会有人把绿读成「我的工作区是干净的」。同一件事的两个后果已写进 design.org 的 D5-E 与未决项：Append-only 逃得过的「删自己那一行」不改（与数据完整性是两个理由），本轮不做。
+
 交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写。不要跑 ~openspec task done~。
 
 **** Acceptance Criteria

@@ -72,7 +72,9 @@ D. 更要紧的一条：守门脚本必须在两个解释器下都成立。实�
 
 因此本轮的任务划分改了两处：M3 多一个叶子 3.1（守门脚本本身），原「合并与归档」顺延为 3.2；功能任务的验收判据从「绿」改成「代码注册点保持绿，~manifest.toml~ 与 ~src/Cargo.toml~ 零改动，且 3.1 之后从干净检出一条命令能 exit 0」。
 
-已确认基线上其余四个注册点的行数是绿的（~bash scripts/check-upstream-drift.sh~；本机 ~bash~ 在 PATH 上解析到 WSL 的 ~C:\Windows\System32\bash.exe~，真要用的是 ~D:\Programs\Git\bin\bash.exe~；基线回落到 ~origin/main~，因为本检出没有 ~upstream~ 远端）。这一条与 D 的现场差异见 3.1 的任务正文。
+已确认基线上其余四个注册点的行数是绿的（~bash scripts/check-upstream-drift.sh~；本机 ~bash~ 在 PATH 上解析到 WSL 的 ~C:\Windows\System32\bash.exe~，真要用的是 ~D:\Programs\Git\bin\bash.exe~；基线回落到 ~origin/main~，因为本检出没有 ~upstream~ 远端）。
+
+E. 这个门**判提交，不判工作区**（Architect 2026-12-07 定）：三点 diff ~origin/main...HEAD~ 是对的，没提交的东西还不是合并风险；改成判工作区会让门在编辑中途乱红，那是更坏的门。代价是必须把它说出来，否则有人会把绿读成「我的工作区是干净的」——脚本启动时自己打一行「judging commits (BASE...HEAD), not the working tree」。Planner 自己复验时就撞过一次：只在工作区改 manifest 没反应，改成临时提交才红。这一条与 D 的现场差异见 3.1 的任务正文。
 
 ** D6 验证债：三条都做成常驻判据，不是「再跑一次」
 
@@ -134,7 +136,7 @@ D. 更要紧的一条：守门脚本必须在两个解释器下都成立。实�
 
 * 未决项
 
-- 漂移守门对数据注册表该怎么写（D5）：留给 Architect 定，本轮只保证不更坏。
+- **模型清单的数据完整性，不是漂移守门的事**（Architect 2026-12-07 定，本轮不做）。3.1 的 Uncovered 报了一条真缺口：删掉我们自己相对上游追加的那一行，守门仍绿。不改，因为两件事理由不同，不该合并：守门的目的只有一个——让每周 ~upstream~ 合并保持 routine；删掉自己加的一条模型条目不会产生任何上游冲突，它不属这个门管，硬塞进来会得到一个大而杂的规则，以后没人敢动。这件事真正的形状是数据完整性：「~models/manifest.toml~ 里每条条目都有 ~models/mirror-report.md~ 记录的 digest，且镜像资产存在」——那是另一个检查、另一个理由。下一轮由 Architect 决定要不要派。
 - 审片反馈面板的截图附件：4.4 的 ~screenshot~ 是「工程目录内的相对路径」，面板是否提供「截当前帧存进去」的一步，取决于这一轮的面板空间；不做也不算未达标，但要如实写进 Uncovered。
 - 稿件与词表的输入在 MCP 上是否需要一个「从文件读」的参数：目前一律传字符串，长稿会撑大请求。先这样，等出现真的长稿再说。
 
