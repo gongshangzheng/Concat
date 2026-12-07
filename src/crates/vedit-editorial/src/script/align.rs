@@ -136,17 +136,21 @@ pub(crate) fn runs_of(pairs: &[(usize, usize)]) -> Vec<Run> {
 /// The runs, with two that differ by no more than `tolerance` characters on
 /// *both* sides made one.
 ///
-/// A character the voice got wrong - a misread, a swapped pair - leaves a
-/// character of the script unmatched and a character of the transcript
-/// unmatched, side by side. Read on its own that is a skip and an addition, and
-/// the reviewer gets two findings for one word read slightly off. Where the
-/// small remainder is on both sides at once, it is a difference of reading and
-/// not of words, and it is kept inside the stretch it happened in.
+/// A character the voice got wrong - a misread, a name said with the wrong
+/// syllable - leaves a character of the script unmatched and a character of the
+/// transcript unmatched, side by side. Read on its own that is a skip and an
+/// addition, and the reviewer gets two findings for one word read slightly off.
+/// Where the small remainder is on both sides at once, it is a difference of
+/// reading and not of words, and it is kept inside the stretch it happened in.
 ///
-/// What this deliberately does not do is absorb a remainder on one side only:
-/// an extra word the script does not have, or a word of the script left out, has
+/// What this deliberately does not do is absorb a remainder on one side only: an
+/// extra word the script does not have, or a word of the script left out, has
 /// nothing on the other side to pair with, and that is exactly what the reviewer
-/// is being shown.
+/// is being shown. `tolerance` is one in the default reading: two characters out
+/// on both sides is a different word, not the same one read off, and the
+/// 4.1 `zh-transcribe` take shows how quickly that stops being a detail - a
+/// script's `的三个要点` against a voice's `那个` is one character of remainder
+/// on the heard side and two on the script's, and at two it disappeared.
 pub(crate) fn merge_close(runs: Vec<Run>, tolerance: usize) -> Vec<Run> {
     let mut merged: Vec<Run> = Vec::with_capacity(runs.len());
     for run in runs {
@@ -203,10 +207,19 @@ mod tests {
         // slightly off and not two findings.
         let runs = runs_of(&pairs("我们先把停顿找出来", "我们先把停慢找出来"));
         assert_eq!(runs.len(), 2);
-        let merged = merge_close(runs, 2);
+        let merged = merge_close(runs, 1);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].ours, (0, 9));
         assert_eq!(merged[0].heard, (0, 9));
+    }
+
+    #[test]
+    fn two_characters_out_is_a_different_word_and_stays_two_findings() {
+        // 的三个要点 against 那个: two characters of the script and one of the
+        // voice, which is not the same word read off.
+        let runs = runs_of(&pairs("剪辑的三个要点", "剪辑那个"));
+        let merged = merge_close(runs, 1);
+        assert!(merged.len() > 1, "not absorbed: {merged:?}");
     }
 
     #[test]
