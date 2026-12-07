@@ -269,7 +269,7 @@ Reopened for rework
 :END:
 2.3 第二次交付（分支 orch/connect-editorial-actions/2.3，基线 2c1a911b，59add624 + 追加 1f7375f7，已 push）。第一次被我按 Architect 的判退 reopened：病根是证据链的根依赖模块自动加载（Get-FileHash 在 detached 子进程里不存在），且记录一步失败时会「这一步消失」，于是 material 没有 STEP 行、后六步连锁 SKIP、最后还写 stated=PASS。两条都修了，Planner 独立复跑，**特意用会挂的那个环境**（powershell.exe 5.1 + -NoProfile -ExecutionPolicy Bypass -File，不是我的 pwsh 7）：(1) 正常跑：七步全 PASS、[RESULT] stated=PASS skipped=0、exit 0，导出 4 059 465 B、sha256 2dbf075d3f2530d1cd01055f5fcbf8882b2e1c47ebfbad8eaa5418ccd2317a19、18.000 s / 640x360 / h264 / yuv420p——与判退前完全一致，说明修的是证据链而不是被测对象；(2) -BreakEvidenceTool：material 落成一条 FAIL 并带原因原文（点名 sample.wav 与 carrier-20s.mp4 两个文件的 sha256 都取不到、并注明是 -BreakEvidenceTool 模拟的 Get-FileHash 缺失），其后六步各自 SKIP 并写清依赖谁、[RESULT] stated=FAIL skipped=6、exit 1——「步骤消失 + 假 PASS」这条路被堵死。A 的实现是 System.Security.Cryptography.SHA256 的流式 ComputeHash + FileInfo 取字节数，preflight 用 abc 做已知答案自检（ba7816bf…20015ad）不对就退；脚本里已无 Get-FileHash 依赖。B 的实现是 Add-Step 永不抛出、detail 不强转、每处取哈希进 try/catch、RESULT 前复查七步是否都在，缺一条补一条「这一步没有记录决定」的 FAIL。范围：git diff --stat 2c1a911b..HEAD = 2 个文件（scripts/windows-edited-export.ps1、docs/windows-build.md +135/-...），越界零；docs 的判据表新增一行「When the tool that reads a hash is missing」，写清缺工具时必须指名失败、不许步骤消失，并把 -BreakEvidenceTool 写成可重放的失败路径。诚实记一笔自己的复验失误：判退前我跑了三次（含一次独立复现），但那三次都在 Get-FileHash 能解析的 shell 里，所以只证明了确定性、没证明环境健壮性；这条与「换环境跑出来的绿才算绿」一并进了 design.org 的验证策略。
 
-* DOING M3 收口
+* DONE M3 收口
 :PROPERTIES:
 :ID: b3e48179-f4aa-45d2-ac10-88374f96e2a8
 :END:
@@ -330,7 +330,7 @@ Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值�
 :END:
 3.1 追加（Architect 2026-12-07 批复）：分支 orch/connect-editorial-actions/3.1 上追加 commit e399aa21（父 ee05b6d1，已 push），单文件 scripts/check-upstream-drift.sh +4 行，脚本第一行输出现在是「drift: judging commits (origin/main...HEAD), not the working tree」。旧证据与 exec-3.1-report.md 未改写，本次是追加。Planner 独立复跑（解释器 & 'D:\Programs\Git\bin\bash.exe'）：(1) 基线 exit 0，首行是那句 judging commits，五条读数不变；(2) 工作区未提交地删掉 manifest 里上游本来有的一行后，脚本仍 exit 0 且读数一字不变——这正是加这一行的理由，绿色的含义是「提交里没有漂移」，不是「工作区是干净的」；(3) 负例仍红：contract.rs 追加 15 行注释（+22/-3 = 25）临时提交后 exit 1，「24/25 changed lines (+22/-3), limit is 20 for a one-line append」。每次临时提交后 git reset --hard e399aa21，末次确认 log 停回 e399aa21、git status 干净。范围：git diff ee05b6d1..HEAD 只有 scripts/check-upstream-drift.sh；src/**、models/**、openspec/** 相对 50479671 仍零改动；文件仍 i/lf w/lf attr/text eol=lf。执行者另实测了「未提交就脏着也照样绿」这一条（advance 里 (b) 段），与我一致。Uncovered 维持上一轮的六条，其中「删自己追加的那一行不红」按 Architect 判不改，已写进 design.org 的未决项与 D5-E（数据完整性是另一个检查）。
 
-** TODO 合并与归档
+** DONE 合并与归档
 :PROPERTIES:
 :ID: c4f5928a-05bb-46e3-bd21-99485a07f3b9
 :DEPENDS_ON: 4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31, 5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42, 6e9f3c24-af55-408d-d7cb-33e2fa419d53, 80b15e46-c177-42af-f9ed-55041c63bf75, 91c26f57-d288-43b0-8afe-66152d74c086, a2d37068-e399-44c1-9b0f-77263e85d197, d5a6b39b-16cc-47f4-9e32-aa596b18f4ca
@@ -348,3 +348,25 @@ Architect 在 2026-12-07 批复的四条，逐条落进脚本，不是给阈值�
 从干净检出 ~bash scripts/check-upstream-drift.sh~ exit 0，且它现在真的能判对：~manifest.toml~ 被删一行会红、~contract.rs~ 超阈值会红。
 
 ~archive.md~ 按里程碑写清每个任务的合并提交、关键数字与未覆盖项；~openspec archive~ 成功，~openspec list~ 回到空。
+*** Evidence
+**** [PASS] 2026-12-07T10:08:00.897Z 七个叶子全合，合并后四 crate 测试 + drift + locales + 两条端到端 + 窗口验收由 Architect 自己复跑
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b54e7e5a696ca454b30a5184cc30ab23807970d523cb0b1ce374d04ef86bcbdb
+:RECORDED_AT: 2026-12-07T10:08:00.897Z
+:END:
+七个叶子全部合进 vedit-zh，合并提交逐个记在 archive.md。不一致的地方如实说：3.1 判退过一次（注册点 21 行，搬移后 14 行）、2.3 判退过一次（证据工具缺席时步骤消失且报 PASS，改成 .NET SHA256 + 失败路径可重跑）、1.3 的 GUI 证据由 Architect 亲自跑（执行者两次失去证据）。
+
+合并后闸门由 Architect 在合并树上自己跑（2026-12-07，vedit-zh = 7ebe1f7d）：
+- cargo test --profile quick -p vedit-editorial：58+3+27+7+5+34+5，0 failed，exit 0
+- cargo test --profile quick -p concat-api --features schema：78，0 failed，exit 0
+- cargo test --profile quick -p concat-mcp：12 + 3 e2e，0 failed，exit 0
+- cargo test --profile quick -p concat：282 + 5，0 failed，exit 0
+- cargo fmt --all -- --check：0
+- bash scripts/check-upstream-drift.sh（Git Bash）：exit 0；panes/mod.rs 14/0、Cargo.toml 18/0、contract.rs 12 行、concat-doc untouched、manifest 125 行只增不改
+- python scripts/locales.py --check：27 个语言文件 0 missing 0 stale
+- 端到端 experiments/e2e/run.ps1（pwsh 7）：六步 PASS、skipped=0、export sha256 dbfbda3b15ebeac6
+- scripts/windows-edited-export.ps1：正常七步 PASS（4 059 465 B、sha256 2dbf075d…7a19、两次导出逐字节相同）；-BreakEvidenceTool 时 material FAIL 带原因、exit 1
+- 窗口验收（1.3）：Architect 亲跑，四元对齐 e9606ccf → exe mtime 17:52:33 / sha256 7950a5d5… → concat-20261207-095247.log → 首图 17:52:49；批注增改与跨进程重开、素材缺失点名、勾选即裁一条 batch、一次撤销回 20.000 s、连动开启时按名拒绝
+
+archive.md 已写入并经 openspec validate（7ebe1f7d）。
