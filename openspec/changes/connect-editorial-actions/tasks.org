@@ -108,6 +108,8 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 
 交付方式：在自己的 worktree 里 ~git commit -s~ 并 push，报告按 Conclusion / Evidence / Uncovered 三段写，真机日志行与截图路径一起给。不要跑 ~openspec task done~。
 
+分工调整（Architect 2026-12-07）：**GUI 取证不归执行者**。它已经在这上面折了两次（窗口被杀、0 CPU 的脏进程），而 Architect 本来就要自己复核按钮与一次 undo，就给那一次运行当验收证据。因此执行者只交代码、测试与非 GUI 部分的证据，报告里 MUST NOT 声称 GUI 已验；GUI 相关的接受项在它的报告里逐条标成「未由本执行者验证」，由 Architect 的亲验结果补上。
+
 **** Acceptance Criteria
 
 ~cargo check --profile quick -p concat~ exit 0；~cargo fmt --check~ 干净；~python scripts/locales.py --check~ 报 0 missing 0 stale。
