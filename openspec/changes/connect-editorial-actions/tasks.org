@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING M1 三种入口让审片动作按得下去
+* DONE M1 三种入口让审片动作按得下去
 :PROPERTIES:
 :ID: 1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11
 :END:
@@ -86,7 +86,7 @@ headless 探针实测：spawn ~concat-mcp.exe~，~tools/list~ 里 ~editorial_cut
 :END:
 1.2 交付（分支 orch/connect-editorial-actions/1.2，基线 69d75d26 = 1.1 的 tip，提交 0f5c4f47，已 push；由 Architect 合并为 92c1cd81）。范围：git diff --stat 69d75d26..HEAD = 2 个文件 +74（src/crates/concat-mcp/src/tools.rs +73、docs/MCP.md +1），越界零；src/Cargo.toml、models/manifest.toml、concat-api、concat、concat-doc、vedit-editorial、openspec 均未动。Planner 独立复跑，不采信自述：(1) cargo test --profile quick -p concat-mcp = 12 passed + 3 e2e passed，exit 0；(2) 自写探针 spawn 本 worktree 的 concat-mcp 做 initialize + tools/list：55 个工具，editorial_cut / script_compare / vocab_suggest 三个都在，readOnlyHint 全 true，required 与 API 逐项相等（7/7、5/5、5/5）；(3) schema 的「逐字段相同」有一个必须说明白的细节：MCP 服务端交给客户端的是**展开 $ref 的自包含 schema**，而 concat --schema 保留 #/$defs 指针——这不是 1.2 引入的，我拿既有的 speech_candidates 做对照，行为完全一致；把 API 侧按 $defs 展开后逐字段比，三个工具全部 dereferenced_identical=True（脚本 D:\concat-deps\probe-1.2-parity.py，参数式，可指向任意树与 exe）；(4) editorial_cut 的描述里写明回包是一份 batch、要 edit_apply 才改文档（我读了 diff 原文）；(5) 参数 schema 没有一处手抄：目录项只有 name/title/description/method，schema 由 input_schema → schemas.method("…") 生成，未改任何清单文件。一处运行陷阱记录：concat-mcp.exe 是开发构建，FFmpeg 的 bin 不在 PATH 最前时它起不来，探针会报 0 个工具而不是报错——第一次我就读到 55→0，第二遍补 PATH 后复现。Architect 另在合并后的主检测树上用同一个 probe 指主检出 exe 复核过：四个工具（含对照）dereferenced_identical=True、PARITY PASS、exit 0。
 
-** TODO 审片反馈入口与选中即裁面板
+** DONE 审片反馈入口与选中即裁面板
 :PROPERTIES:
 :ID: 6e9f3c24-af55-408d-d7cb-33e2fa419d53
 :FILES: src/crates/concat/**
@@ -123,6 +123,15 @@ i18n：文案进 ~locales/*.json~（27 个文件），英文为源，其余照�
 界面无硬编码文案；若某处照实透出 API 的拒绝原文，在 evidence 里点名这一处是刻意的例外。
 
 **二进制要能自证。** 报告里必须写出 ~concat.exe~ 的构建时间、字节数与它对应的提交 sha（~git log -1 --format=%cI~），且**构建时间晚于最后一次代码改动**；起窗日志里的 ~build~ 行（~commit local · optimised build~）要与之一致。理由：被杀的构建不会留下 Finished 也不会留下 error，只留下一个「不存在」的 exe（1.3 就等了两个小时等一条已经死掉的构建）；没有这条，一份「我编过也起过窗」的自述无法被反证。
+*** Evidence
+**** [PASS] 2026-12-07T10:03:56.689Z 代码/测试/drift 我复跑（282+5、fmt 0、panes/mod.rs 14/0、五点全成立）；GUI 由 Architect 亲验全过，四元对齐成立，一次 undo 与连动拒绝、missing 点名都有日志行
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e9ad1ee4b5556358d23d9c66c1060c2c566f5a559259faed3d0594756d22e29f
+:RECORDED_AT: 2026-12-07T10:03:56.689Z
+:END:
+1.3 交付（分支 orch/connect-editorial-actions/1.3 = 4762d6d9，由 Architect 合并为 2db300ad，随后 e9606ccf 只改 AGENTS.md）。范围：vs 基线 e2e3abed 共 39 文件 +2070/-15（27 个 locale、新 ui/dialogs/review.slint 338 行、analysis.slint +77、app.slint +35、panes/review.rs、studio 三处注册），src/Cargo.toml 与 models/manifest.toml 未动，src/Cargo.lock +1（新增 vedit-editorial 依赖，同类既往，合并取我们这侧后由 cargo metadata 对账）。Planner 复跑（不采信自述）：cargo fmt --all -- --check = 0；cargo test --profile quick -p concat = 282 + 5 passed 0 failed exit 0；panes/mod.rs 相对 origin/main = 14/0（≤14，其中 10 行是 3.6 既有，本任务只加 4 行：pub mod review; / /// 文档+Msg::Review / 一行转发 Msg::Review(msg) => return review::activity(msg)）；五个注册点按新规则逐点算过：14/0、18/0、6/3、untouched、manifest 125/0（只增不改）全部成立。搬移前的 21 行是 Architect 判退的（drift FAIL 21>20），搬移后 regress 消除。
+**GUI 验收由 Architect 亲自完成，执行者未做 GUI 验收**（它在 17:08 那次只证明窗口起来了、没有一次点击；更早 15:33 那次的证据已不可追回）。证据：D:\concat-deps\arch13-evidence.md 与 D:\concat-deps\shots\arch13\。四元对齐成立：commit e9606ccf（代码在 2db300ad）→ exe mtime 2026-12-07T17:52:33、242 392 576 B、sha256 7950a5d5…59e32d → 日志 concat-20261207-095247.log（UTC 09:52:47 = 本地 17:52:47，start done in 1.68 s · the window is up @ 09:52:48.710）→ 首图 17:52:49。关键日志行（十一项，逐条在 arch13-evidence.md）：批注 written down at 6.750 s、review.json 落盘 at 6.75/id n1/status done；关进程重开后 «the panel is up · 1 note(s), 0 open» 与 «playhead to 6.750 s · note n1»（持久与跳转都成立）；分析 decoded 320000 samples → heard 63 characters in 2 sentence(s) → found 11 candidate(s)；裁剪 «cut 2 candidate(s) · removed 0.420 s · 20.000 s → 19.580 s · 2 lane(s), 1 caption(s) · one step of undo»；**一次** Edit › Undo 后 Duration 回到 00:00:20:00、Clips 回到 3；连动开启时 «WARN no cut was made: The cut was refused: timeline tl1 has its linkage on … the timeline is unchanged» 且 Duration 仍 20:00；移走素材重开后 «project 1 file(s) missing» + «WARN 1 note(s) point at material that is not there any more»，面板红字点名 media m1。Uncovered（含 Architect 的两条可用性观察，均非缺陷断言）：① 分析面板有焦点时 Ctrl+Z 到不了编辑动作，得点时间线或走 Edit › Undo（菜单撤销确实一次回到 20.000 s，「一次撤销」语义未失效）；② 撤销会连带清空候选列表，要再裁需重新 Analyse；③ zh-Hans 文案与卡片观感未逐项核对；④ 只在单机单窗口、30 fps、本机 GPU/NVENC 下验过；⑤ 首跑分析后进程常驻内存与线程数未在本任务内重测（设计已记为不做）。一条环境事实：本机 incremental 的 rlib 会陈旧到 link 期才炸（LNK2019 无法解析的外部符号 anon.…llvm.…，全落在 libconcat_host 的 serde_core / logs::install / core::fmt::Write），加 CARGO_INCREMENTAL=0 同树即 282+5 全过——与 1.3 无关。
 
 * DONE M2 清掉三条验证债
 :PROPERTIES:
