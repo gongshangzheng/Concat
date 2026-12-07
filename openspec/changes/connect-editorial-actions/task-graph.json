@@ -5,15 +5,11 @@
   "sourceSha256": "fbd7c3f90b78d4ba99b7fda59684325ccadf190a231f4acc221b2a31bc92b7a1",
   "nodes": [
     {
-      "id": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
+      "taskId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "position": "1",
-      "title": "M1 三种入口让审片动作按得下去",
-      "level": 1,
-      "depth": 1,
       "line": 6,
       "state": "DOING",
       "materializedState": "DOING",
-      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -26,7 +22,6 @@
         "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
         "6e9f3c24-af55-408d-d7cb-33e2fa419d53"
       ],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -51,15 +46,11 @@
       }
     },
     {
-      "id": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
+      "taskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
       "position": "1.1",
-      "title": "稿件对照与词表校对的 API 面",
-      "level": 2,
-      "depth": 2,
       "line": 12,
       "state": "DONE",
       "materializedState": "DONE",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -67,7 +58,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -99,25 +89,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 1,
         "incompleteLeafCount": 0
-      },
-      "evidence": "**** [PASS] 2026-12-07T05:43:24.614Z Planner 复跑：78 测试全绿；49 变体里两个方法齐、replies 具名；cli 真跑漏说无自身时间/多说有时/词表 0.35 不预选；drift contract.rs +9/-3\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: c32602e04bef349cbd0db8ec78028b418c464ac968e0180d2a06878518fab58d\n:RECORDED_AT: 2026-12-07T05:43:24.614Z\n:END:\n1.1 交付（分支 orch/connect-editorial-actions/1.1，基线 e2e3abed，提交 69d75d26，已 push；WIP 05c0bb15 已 reset --soft 压进这一个提交）。范围：git diff --stat e2e3abed..HEAD = 4 个文件、+1235/-27，全部在 src/crates/concat-api/**（contract.rs +9/-3、lib.rs、message.rs、新 script_vocab_tests.rs），越界零；src/Cargo.toml、models/manifest.toml、concat-doc、concat-mcp、vedit-editorial 均未碰。Planner 独立复跑，不采信自述：(1) cargo test --profile quick -p concat-api --features schema = 78 passed 0 failed exit 0；(2) 用例按名字核过，script_vocab_tests 下 9 条都在（a_clip_that_does_not_play_at_its_own_pace_is_refused_by_name、a_comparison_too_long_to_align_is_refused_with_the_numbers、the_contract_names_both_methods_and_their_replies、the_word_list_finds_the_false_positive_in_a_cue_and_does_not_tick_it 等）；(3) cargo run --profile quick -p concat -- --schema exit 0、282 315 B，Request 的 oneOf 49 个变体里 script.compare 与 vocab.suggest 都在（required 分别是 method,path,clipId,transcript,script 与 …,vocabulary），replies 也是 49 个且 script.compare -> #/$defs/ScriptReport、vocab.suggest -> #/$defs/VocabularySuggestions，snapshot 字段 default false 带文档；(4) 把执行者的 cli 驱动脚本我自己重跑了一遍（它每次重建 scratch 工程）：PY_EXIT=0，script.compare 给 1 条漏说（另外还有一点，script 22..28，time 缺键、只有 nearBefore/nearAfter 两侧时间）与 1 条多说（最后呢 9.83-10.51 s，有自身时间），vocab.suggest 给 在->再 (42,43) 11330–11570 ms confidence 0.35 preselected []，三条失败路径都回 crate 原文（坏词表行、3190 cells 超 16、1.5× 锚点两个方法同一句）；(5) drift 在这个 worktree 上是 exit 1 且红的只有 models/manifest.toml +125（本分支从 e2e3abed 起，脚本还是 3.1 修之前的旧版，属已知基线），contract.rs 由 +6/-3 变 +9/-3、仍在 20 行内，src/Cargo.toml 18/-0 与开工读数相同。profile：src/target 下只有 quick、没有 app，执行者自述与我实测一致。一条我自己踩到的坑，记下来免得别人再来一次：重跑 cli 驱动时若没有把 D:\\concat-deps\\ffmpeg\\bin 放到 PATH 最前，concat-cli.exe 一启动就死、drive 报 no reply to version（0xC0000135），这是文档里已经写着的开发构建陷阱，不是本次改动引入的。Uncovered 我认可执行者的五条，其中两条值得记住：vocab.suggest 的 cue 定位只在 crate 测试里跑到（CLI 那次用 snapshot:false）；restarted 与 repeated 两类在 4.1 的这份 take 上没有自然出现，真数据只过到 missing/extra/matched。\n\n",
-      "files": [
-        "src/crates/concat-api/**"
-      ],
-      "resources": [
-        "api-contract"
-      ]
+      }
     },
     {
-      "id": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
+      "taskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
       "position": "1.2",
-      "title": "审片动作的 MCP 工具面",
-      "level": 2,
-      "depth": 2,
       "line": 55,
       "state": "DONE",
       "materializedState": "DONE",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -125,9 +104,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [
-        "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31"
-      ],
       "entry": {
         "ready": true,
         "ownDependencies": [
@@ -163,26 +139,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 1,
         "incompleteLeafCount": 0
-      },
-      "evidence": "**** [PASS] 2026-12-07T06:19:47.002Z 55 工具里三个都在、readOnlyHint 全 true；展开 \\ 后逐字段 7/7 5/5 5/5，对照组 speech_candidates 行为一致；12+3 测试全绿\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: f9480eb18e520cc312294730987c849583b7704f92ec0cc0409f0de8e6a9696a\n:RECORDED_AT: 2026-12-07T06:19:47.002Z\n:END:\n1.2 交付（分支 orch/connect-editorial-actions/1.2，基线 69d75d26 = 1.1 的 tip，提交 0f5c4f47，已 push；由 Architect 合并为 92c1cd81）。范围：git diff --stat 69d75d26..HEAD = 2 个文件 +74（src/crates/concat-mcp/src/tools.rs +73、docs/MCP.md +1），越界零；src/Cargo.toml、models/manifest.toml、concat-api、concat、concat-doc、vedit-editorial、openspec 均未动。Planner 独立复跑，不采信自述：(1) cargo test --profile quick -p concat-mcp = 12 passed + 3 e2e passed，exit 0；(2) 自写探针 spawn 本 worktree 的 concat-mcp 做 initialize + tools/list：55 个工具，editorial_cut / script_compare / vocab_suggest 三个都在，readOnlyHint 全 true，required 与 API 逐项相等（7/7、5/5、5/5）；(3) schema 的「逐字段相同」有一个必须说明白的细节：MCP 服务端交给客户端的是**展开 $ref 的自包含 schema**，而 concat --schema 保留 #/$defs 指针——这不是 1.2 引入的，我拿既有的 speech_candidates 做对照，行为完全一致；把 API 侧按 $defs 展开后逐字段比，三个工具全部 dereferenced_identical=True（脚本 D:\\concat-deps\\probe-1.2-parity.py，参数式，可指向任意树与 exe）；(4) editorial_cut 的描述里写明回包是一份 batch、要 edit_apply 才改文档（我读了 diff 原文）；(5) 参数 schema 没有一处手抄：目录项只有 name/title/description/method，schema 由 input_schema → schemas.method(\"…\") 生成，未改任何清单文件。一处运行陷阱记录：concat-mcp.exe 是开发构建，FFmpeg 的 bin 不在 PATH 最前时它起不来，探针会报 0 个工具而不是报错——第一次我就读到 55→0，第二遍补 PATH 后复现。Architect 另在合并后的主检测树上用同一个 probe 指主检出 exe 复核过：四个工具（含对照）dereferenced_identical=True、PARITY PASS、exit 0。\n\n",
-      "files": [
-        "src/crates/concat-mcp/**",
-        "docs/MCP.md"
-      ],
-      "resources": [
-        "api-contract"
-      ]
+      }
     },
     {
-      "id": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
+      "taskId": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
       "position": "1.3",
-      "title": "审片反馈入口与选中即裁面板",
-      "level": 2,
-      "depth": 2,
       "line": 89,
       "state": "TODO",
       "materializedState": "TODO",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "1a1e6a4c-2f3d-4f7a-9b21-5c6d8e9f0a11",
       "ancestorIds": [
@@ -190,7 +154,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -216,21 +179,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      },
-      "files": [
-        "src/crates/concat/**"
-      ]
+      }
     },
     {
-      "id": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
+      "taskId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "position": "2",
-      "title": "M2 清掉三条验证债",
-      "level": 1,
-      "depth": 1,
       "line": 123,
       "state": "DOING",
       "materializedState": "DOING",
-      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -243,7 +199,6 @@
         "91c26f57-d288-43b0-8afe-66152d74c086",
         "a2d37068-e399-44c1-9b0f-77263e85d197"
       ],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -268,15 +223,11 @@
       }
     },
     {
-      "id": "80b15e46-c177-42af-f9ed-55041c63bf75",
+      "taskId": "80b15e46-c177-42af-f9ed-55041c63bf75",
       "position": "2.1",
-      "title": "逐字稿 fixture 的常驻用例",
-      "level": 2,
-      "depth": 2,
       "line": 129,
       "state": "DONE",
       "materializedState": "DONE",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -284,7 +235,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -316,22 +266,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 1,
         "incompleteLeafCount": 0
-      },
-      "evidence": "**** [PASS] 2026-12-07T04:03:09.552Z Planner 复跑 139 全绿 exit 0；反向自检改 200ms 后 3 红 exit 101、还原后哈希复原；范围单文件 +463，越界零\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: 1d67b1b44922b295e4e839a842a730d546db830a9415b60fd9cc86fa89bc0753\n:RECORDED_AT: 2026-12-07T04:03:09.552Z\n:END:\n2.1 交付（分支 orch/connect-editorial-actions/2.1，基线 e2e3abed，提交 103fdf95，已 push origin）。Planner 独立复跑，不采信自述：在 103fdf95 上 cargo test --profile quick -p vedit-editorial exit 0，139 passed 0 failed（58 lib + 3 pace + 27 plan + 7 script + 5 transcript_fixture + 34 vocab + 5 doctests）。反向自检 Planner 自己做了一遍：把 fixture 里「在」的 endMs 11570→11770 后 --test transcript_fixture 是 3 failed / 2 passed、exit 101，报错原文「character 42 of the take is 在 at 11330-11770 ms, and this test was written against 在 at 11330-11570 ms: its end is 200 ms out, its start 0 ms」；git checkout -- 还原后 fixture 哈希回到 A2614433（与改动前相同），git status 干净。范围：git diff --stat e2e3abed..HEAD 只有一个文件 +463，即 src/crates/vedit-editorial/tests/transcript_fixture.rs；生产代码零改动，src/Cargo.lock 未变，越界零。5 个用例在 --list 里按名字可见。执行者的一处口径差异我核过：本检出 fixture 是 3049 B 且 0 个 CR（root .gitattributes 对 tests/fixtures 有 -text），所以简报预期的 3049→3050 不成立，行尾归一是 no-op，不影响判据。Uncovered（执行者如实写、我认可）：suggest 用 snapshot: None，cue/conflict 路径仍由 4.3 的 vocab.rs 覆盖；carried == Planner 那份的检查在别的机器上会 skip；未在全新 clone 上跑；只测了 Limits::default()。\n\n",
-      "files": [
-        "src/crates/vedit-editorial/tests/**"
-      ]
+      }
     },
     {
-      "id": "91c26f57-d288-43b0-8afe-66152d74c086",
+      "taskId": "91c26f57-d288-43b0-8afe-66152d74c086",
       "position": "2.2",
-      "title": "字幕随裁剪重计时的端到端复跑",
-      "level": 2,
-      "depth": 2,
       "line": 161,
       "state": "DONE",
       "materializedState": "DONE",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -339,7 +281,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -371,22 +312,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 1,
         "incompleteLeafCount": 0
-      },
-      "evidence": "**** [PASS] 2026-12-07T06:20:03.905Z 三轮我自己跑：正跑 6/6 PASS exit 0（sha256 dbfbda3b…）、反向自检 captions FAIL 点名 c15/200.0 ms exit 1，两轮都打印削尾路线与次数；范围 3 文件全在 experiments/e2e\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: fdb55746cfacb81fb181a16763bac2b3dcafb1b0325de0e16ab8b02210fb5344\n:RECORDED_AT: 2026-12-07T06:20:03.905Z\n:END:\n2.2 交付（分支 orch/connect-editorial-actions/2.2，基线 ab5bffd7，提交 7277a684 + 追加 9526c257，已 push）。范围：git diff --stat ab5bffd7..HEAD = 3 个文件、777 插入（experiments/e2e/run.ps1 +571、README.md +59、report-2026-12-07-captions.md 164 行新增），src/**、scripts/**、openspec/** 零改动。Planner 独立复跑三轮，全部自己跑：(1) 正跑 exit 0、六步全 PASS、[RESULT] stated=PASS skipped=0、73.2 s，export sha256 dbfbda3b15ebeac6（与执行者那次相同）；(2) -BreakCaptions 反向自检 exit 1、captions FAIL 并点名 c15 / 200.0 ms、其余五步 PASS；(3) 追加提交后再跑正跑 exit 0（86.6 s）与 -BreakCaptions exit 1（166.2 s），两轮都看到削尾路线行：正跑 [STEP] export 尾部写「tail route repeated: 2 trimClip (1 of them short), 4 removeClips (4 for ending past the window, 0 because the trim gave up nothing)」，[NOTE] export 写「the tail came off repeated: 2 trimClip (1 of them short), 4 removeClips (…); the timeline is 10.000 s after 6 edit.apply call(s)」，反向自检那轮同一行可见——即 Architect 的两条条件（判据表写路线、每步打印路线与 trim 次数、不静默走兜底）都成立，且两份证据可区分「一刀砍到」与「多次/兜底砍到」。README 的 export 判据行现在写明机制：字幕轨落下后尾部 cue 挡住 clip 末端，一次 trim 只挪 0.060 s（follow_heard 把 editorial.cut 搬过、改过字的 cue 当手动摆放），所以要么多砍几刀要么整条拿掉，旧口径「一次 trimClip 必须正好砍掉 X 秒」在带字幕工程上会把正确结果报成 FAIL。判据①-⑥原文未动，其余五步代码与文本一行未动。两条 Architect 已认的偏离：判据③「剩余 cue 条数减少」判在第二个工程 e2e-captions 上（短素材那一刀只剪静音、一个字符都不带走，条数在那条路径上永不减少，写死就是假判据；两个工程的数字都进 steps.json，日志每次写 [NOTE] 说明）；以及 export 步的收集机制从「一刀到位」改成「砍到动为止、砍不动整条拿掉」（判据文本仍是时间线 10.000 ± 0.001 s）。Uncovered（执行者如实写、我认可）：导出像素里字幕有没有真烧上去没验（只判时间线/时长/编码/分辨率/大小/帧数）；plan.captions[] 没拿来与脚本自己的账互证；captions.import 与带 words 的 segment 没走到；长素材仍无字幕轨；正跑导出时尾部 cue 被整条拿掉，最后约 1.2 s 无字幕（时间线裁到 10 s 的必然结果）。\n\n",
-      "files": [
-        "experiments/e2e/**"
-      ]
+      }
     },
     {
-      "id": "a2d37068-e399-44c1-9b0f-77263e85d197",
+      "taskId": "a2d37068-e399-44c1-9b0f-77263e85d197",
       "position": "2.3",
-      "title": "编辑过工程的 Windows 导出实测",
-      "level": 2,
-      "depth": 2,
       "line": 195,
       "state": "TODO",
       "materializedState": "TODO",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "7fa04d35-b066-419e-e8dc-44f30b52ae64",
       "ancestorIds": [
@@ -394,7 +327,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -425,23 +357,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      },
-      "evidence": "**** [PASS] 2026-12-07T05:11:47.029Z Planner 第三次独立复现：同 sha256 2dbf075d、18.000 s/540 帧/640x360/h264，[RESULT] PASS skipped=0 exit 0；标题与特效的像素证据逐项相同；范围 2 文件\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: 9c6186a02b95cc727c70aa1ae835f6260444dd029760b4c8c352004e9ffffc15\n:RECORDED_AT: 2026-12-07T05:11:47.029Z\n:END:\n2.3 交付（分支 orch/connect-editorial-actions/2.3，基线 2c1a911b，提交 59add624，已 push origin）。范围：git diff --stat = 2 个文件（scripts/windows-edited-export.ps1 新增 +1596、docs/windows-build.md +132/-20），均在 :FILES: 内，src/**、experiments/e2e/**、scripts/ci/smoke-windows.ps1、openspec/**、AGENTS.md、.gitattributes、src/Cargo.toml、models/manifest.toml 零改动。Planner 独立复跑（在同一个 worktree，用它自己编好的 src\\target\\quick\\concat-cli.exe，build-env + ffmpeg\\bin 前置）：-Help exit 0；整脚本我另外跑进 D:\\concat-deps\\export-planner-2.3，[RESULT] stated=PASS skipped=0、exit 0，八步全 PASS，关键数字与报告逐项相同——full 4 059 465 B、sha256 2dbf075d3f2530d1cd01055f5fcbf8882b2e1c47ebfbad8eaa5418ccd2317a19（与我这次运行前报告里的那次独立运行逐字节相同，即第三次独立复现）、同一次运行内两次导出 byte for byte identical、title only 4 139 115 B、plain 4 060 011 B、ffprobe 18.000000 s / 540 帧 / 640x360 / h264 / yuv420p；像素证据也复现：标题框 223,159 194x42 内差 45.67/45.75/45.77、框外 0.27/0.24/0.52，墨迹框 224,164 192x36，特效（full vs titled）47.56/46.89/47.42、68.80/68.97/68.90% 像素改变。即「编辑真的进了成片」是量出来的，不是信 export.done 的自报。文档改动我已读过 diff：把「导出只跑了无文字无特效的 fixture 单片段」那条欠账换成实测，并把仍然未验的（窗口里点、没有模型故没听见中文、app profile、安装包、CI）逐条留在 Not verified，没有把未验项写成已验。Uncovered 我认可执行者的八条，另记一条它观察到的（不判 bug）：concat-cli api 的 version.capabilities 没有 gpu，而导出日志明确写着用 RTX 5060 Ti / Dx12 绘制——concat-api 的 CAPABILITIES 是常量、gpu 由宿主 add_capability 补，cli 传输没补；这条属文档与传输实现的口径差，超出本任务写作用域，留给 Architect 判。\n**** [REOPENED] 2026-12-07T06:20:16.378Z Reopened for rework\n:PROPERTIES:\n:RESULT: reopened\n:CRITERIA_SHA256: 9c6186a02b95cc727c70aa1ae835f6260444dd029760b4c8c352004e9ffffc15\n:RECORDED_AT: 2026-12-07T06:20:16.378Z\n:END:\nReopened for rework\n\n",
-      "files": [
-        "scripts/**",
-        "docs/windows-build.md"
-      ]
+      }
     },
     {
-      "id": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
+      "taskId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
       "position": "3",
-      "title": "M3 收口",
-      "level": 1,
-      "depth": 1,
       "line": 252,
       "state": "DOING",
       "materializedState": "DOING",
-      "staleStates": false,
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -452,7 +375,6 @@
         "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
         "c4f5928a-05bb-46e3-bd21-99485a07f3b9"
       ],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -477,15 +399,11 @@
       }
     },
     {
-      "id": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
+      "taskId": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
       "position": "3.1",
-      "title": "上游漂移守门的两套判据与 CRLF",
-      "level": 2,
-      "depth": 2,
       "line": 258,
       "state": "DONE",
       "materializedState": "DONE",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
       "ancestorIds": [
@@ -493,7 +411,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [],
       "entry": {
         "ready": true,
         "ownDependencies": [],
@@ -525,24 +442,14 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 1,
         "incompleteLeafCount": 0
-      },
-      "evidence": "**** [PASS] 2026-12-07T04:07:04.658Z 两套判据成立：基线 exit 0（manifest 由红转绿）；改写上游行红、contract.rs 25 行红、manifest 加 30 行绿；范围 3 文件，越界零\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: 9b992d0bf3772c6ad040b5952a5c632774ee16e23592dc6bae9d90fbb5425fca\n:RECORDED_AT: 2026-12-07T04:07:04.658Z\n:END:\n3.1 交付（分支 orch/connect-editorial-actions/3.1，基线 50479671，提交 ee05b6d1，已 push origin）。范围：git diff --stat 50479671..HEAD = 3 个文件（.gitattributes +10、AGENTS.md +36/-...、scripts/check-upstream-drift.sh +118/-...），src/** 与 models/** 相对基线零改动，越界零。Planner 独立复跑，不采信自述，解释器一律 & 'D:\\Programs\\Git\\bin\\bash.exe'：(1) 基线 exit 0，五条读数里 models/manifest.toml 从 FAIL 变 ok「125 line(s) appended, nothing removed or rewritten」，git ls-files --eol 显示 i/lf w/lf attr/text eol=lf；(2) 负例-改写上游已有行（manifest 第 800 行，origin/main 里就有的一行，加 touched=1 后临时提交）→ exit 1，报「FAIL models/manifest.toml: ... it is a data registry: entries may only be appended」「a data registry lost or rewrote an existing entry」；(3) 负例-contract.rs 追加 15 行注释（numstat +22/-3 = 25）→ exit 1，报「24/25 changed lines (+22/-3), limit is 20 for a one-line append」并附 --stat；(4) 正例-manifest 追加 30 行 → exit 0「156 line(s) appended」。每次都在临时提交上跑，随后 git reset --hard ee05b6d1，末次确认 log 停回 ee05b6d1、git status 干净。一条 Planner 观察到的脚本性质（写进 evidence 供以后的人知道）：判据用的是 origin/main...HEAD 的三点 diff，即判的是提交而不是工作区，所以未提交的改动对它是不可见的——我第一次只在工作区改就没反应，改成临时提交才复现。执行者如实写的缺口我认可并上调：(A) 删掉「我们自己相对上游追加的那一行」不会红（numstat 147? 124/0 → 绿），因为只增不改是相对上游基线判的，所以「把追加块里的某一行删掉」这种漂移逃得过去；要盖住需要再加一条「相对分支自身历史只增」的判据，Architect 没批，本轮没加。(B) WSL bash 在 /mnt/d 的 worktree 上死在 gitfile 路径映射（worktree 的 .git 写的是 Windows 路径），执行者另用非 worktree 的 clone 证明 WSL 下脚本能跑到 drift 判断（EXIT=0），脚本的路径处理一行没改。(C) TOML 能否解析不验（批复 A 明确划出）。(D) eol=lf 的覆盖面只验了 *.sh。\n**** [PASS] 2026-12-07T04:28:36.136Z 追加 e399aa21 已验证：首行自报 judging commits；基线 exit 0；工作区脏仍绿；contract.rs 25 行仍红；范围单文件 +4\n:PROPERTIES:\n:RESULT: pass\n:CRITERIA_SHA256: 9b992d0bf3772c6ad040b5952a5c632774ee16e23592dc6bae9d90fbb5425fca\n:RECORDED_AT: 2026-12-07T04:28:36.136Z\n:END:\n3.1 追加（Architect 2026-12-07 批复）：分支 orch/connect-editorial-actions/3.1 上追加 commit e399aa21（父 ee05b6d1，已 push），单文件 scripts/check-upstream-drift.sh +4 行，脚本第一行输出现在是「drift: judging commits (origin/main...HEAD), not the working tree」。旧证据与 exec-3.1-report.md 未改写，本次是追加。Planner 独立复跑（解释器 & 'D:\\Programs\\Git\\bin\\bash.exe'）：(1) 基线 exit 0，首行是那句 judging commits，五条读数不变；(2) 工作区未提交地删掉 manifest 里上游本来有的一行后，脚本仍 exit 0 且读数一字不变——这正是加这一行的理由，绿色的含义是「提交里没有漂移」，不是「工作区是干净的」；(3) 负例仍红：contract.rs 追加 15 行注释（+22/-3 = 25）临时提交后 exit 1，「24/25 changed lines (+22/-3), limit is 20 for a one-line append」。每次临时提交后 git reset --hard e399aa21，末次确认 log 停回 e399aa21、git status 干净。范围：git diff ee05b6d1..HEAD 只有 scripts/check-upstream-drift.sh；src/**、models/**、openspec/** 相对 50479671 仍零改动；文件仍 i/lf w/lf attr/text eol=lf。执行者另实测了「未提交就脏着也照样绿」这一条（advance 里 (b) 段），与我一致。Uncovered 维持上一轮的六条，其中「删自己追加的那一行不红」按 Architect 判不改，已写进 design.org 的未决项与 D5-E（数据完整性是另一个检查）。\n\n",
-      "files": [
-        "scripts/check-upstream-drift.sh",
-        ".gitattributes",
-        "AGENTS.md"
-      ]
+      }
     },
     {
-      "id": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "taskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
       "position": "3.2",
-      "title": "合并与归档",
-      "level": 2,
-      "depth": 2,
       "line": 313,
       "state": "TODO",
       "materializedState": "TODO",
-      "staleStates": false,
       "role": "leaf",
       "parentId": "b3e48179-f4aa-45d2-ac10-88374f96e2a8",
       "ancestorIds": [
@@ -550,15 +457,6 @@
       ],
       "childIds": [],
       "descendantLeafIds": [],
-      "dependencies": [
-        "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
-        "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
-        "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
-        "80b15e46-c177-42af-f9ed-55041c63bf75",
-        "91c26f57-d288-43b0-8afe-66152d74c086",
-        "a2d37068-e399-44c1-9b0f-77263e85d197",
-        "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca"
-      ],
       "entry": {
         "ready": false,
         "ownDependencies": [
@@ -613,10 +511,66 @@
         "cancelledLeafCount": 0,
         "closedLeafCount": 0,
         "incompleteLeafCount": 1
-      },
-      "files": [
-        "openspec/changes/connect-editorial-actions/**"
-      ]
+      }
     }
-  ]
+  ],
+  "edges": [
+    {
+      "fromTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
+      "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "4c7f1a02-8d33-4e6b-b5a9-11c0de2f7b31",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "5d8e2b13-9e44-4f7c-c6ba-22d1ef308c42",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "6e9f3c24-af55-408d-d7cb-33e2fa419d53",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "80b15e46-c177-42af-f9ed-55041c63bf75",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "91c26f57-d288-43b0-8afe-66152d74c086",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "a2d37068-e399-44c1-9b0f-77263e85d197",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "c4f5928a-05bb-46e3-bd21-99485a07f3b9",
+      "toTaskId": "d5a6b39b-16cc-47f4-9e32-aa596b18f4ca",
+      "kind": "depends_on",
+      "resolved": true
+    }
+  ],
+  "summary": {
+    "leafCount": 8,
+    "deliveredLeafCount": 5,
+    "cancelledLeafCount": 0,
+    "closedLeafCount": 5,
+    "incompleteLeafCount": 3
+  },
+  "cycleEdges": [],
+  "diagnostics": []
 }
