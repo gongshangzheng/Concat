@@ -1,0 +1,40 @@
+#+TITLE: concat-external-toolchain Specification
+
+* Purpose
+
+交付体检、封面与 NLE 交接不进入 Concat 本体，而是以 Concat 的产物为输入的外部工具链。本能力定义这些工具的可观察行为与输入契约。
+
+* Requirements
+
+** Requirement: 交付体检报告
+
+工具 SHALL 接受一个已导出的成片，产出首帧黑屏检查、全局联系表、切点转场条带与 EBU R128 响度报告。
+
+输入不可解码、时长为零或缺少音轨时 MUST 失败并说明，MUST NOT 产出空白报告。
+
+*** Scenario: 首帧黑屏
+- *GIVEN* 一条首帧为纯黑的成片
+- *WHEN* 运行体检
+- *THEN* 报告标记首帧异常并给出首帧时间与亮度值，其余检查照常完成
+
+** Requirement: 多比例封面
+
+工具 SHALL 从成片抽取清晰且非黑屏的帧，产出十六比九、四比三与三比四的封面，并可输出九比十六。
+
+所选帧为黑屏、模糊或含字幕遮挡时 SHALL 换帧重试，并在报告中记录最终采用的帧时间。
+
+*** Scenario: 三比四封面
+- *GIVEN* 一条十六比九的成片
+- *WHEN* 请求多比例封面
+- *THEN* 产出各比例 PNG，尺寸与比例准确，来源帧时间写入报告
+
+** Requirement: NLE 交接包
+
+工具 SHALL 从 Concat 工程生成剪辑软件可打开的交接包，至少覆盖 Premiere/DaVinci 的 XML 与 Final Cut 的 FCPXML。
+
+工程引用的媒体缺失时 MUST 指出缺失项并停止，MUST NOT 生成半可用的交接包。
+
+*** Scenario: 生成 XML 交接
+- *GIVEN* 一个含视频、字幕与人声轨的 Concat 工程
+- *WHEN* 请求 XML 交接
+- *THEN* 生成可被目标软件打开的工程文件，切点、时长与轨道对应，缺失媒体时报错停止
