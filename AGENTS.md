@@ -30,9 +30,15 @@ source .cargo-env.sh          # RUSTUP_HOME, CARGO_HOME, PATH, SKIA_BINARIES_URL
 
 ### Profiles and memory
 
-The machine has 16 GB. `cargo build -p concat` runs ten rustc processes by
-default and pushes the box into swap; a cold build spent 35 minutes with one
-rustc at 17 % CPU. Always cap the job count:
+The machine has 31.1 GB, not the 16 GB this file used to claim (measured:
+`Win32_OperatingSystem` total 31.10 GB, ~15 GB free when nothing is building).
+That is still not enough for two big builds at once. `cargo build -p concat`
+runs rustc with `codegen-units=256`; overlap it with another worktree's build
+and rustc dies with `exit code: 0xc0000409 (STATUS_STACK_BUFFER_OVERRUN)` and
+`handle_alloc_error` frames in the message - an out-of-memory abort that reads
+like a code error. It is not: the same tree builds in 1m13s on a quiet box, and
+`cargo check` passes while it is being overrun. Retry with nothing else
+building before believing a compile failure. Always cap the job count:
 
 ```sh
 CARGO_BUILD_JOBS=4 cargo check --profile quick -p <crate>
@@ -111,6 +117,27 @@ When a merge still has to be finished by hand, run the gates yourself, then
 `openspec task start` / `task evidence` / `task done` for that task.
 
 ## Dispatching workers
+
+- **Give the planner a pane**: `hc run --bg --keep ...`. A planner started as a
+  pane-less helper (`keep=false`) cannot have its panes shown under it - its
+  children carry `terminal.keep`, the role sheet cannot hang a paned terminal
+  under a pane-less one, and the result reads as "no nesting" with orch
+  suspected. `--keep` on the planner is what makes the tree nest.
+- **A pi restart takes an executor's background jobs with it, silently.** The
+  job leaves neither `Finished` nor an error; the terminal keeps waiting for a
+  handle that is gone. Judge progress by products (does the binary exist, its
+  mtime, is `target/` newer) and by a branch watcher, never by a job handle.
+  The same reason is why an executor commits a WIP on its private branch once a
+  change passes ~150 lines or ~20 minutes: work that lives only in a working
+  tree dies with the session.
+- **On Windows, orch cannot register a managed worktree at all.** One predicate:
+  `src/workspace/store.ts`'s `isRemoteAbsolutePath` classifies every `X:\` path
+  as remote, a local dispatch can only write `hostScope.mode = local-only`, and
+  `requireRemotePathOwnership` then refuses the record - three interlocking
+  rules, no configuration escapes them. Work around it with `git worktree add`
+  plus `hc run`, and say so in the report: orch's spawn and lease layers were
+  not exercised. The minimal reproduction is in
+  `D:\concat-deps\orch-windows-repro.md`.
 
 - `orch run <change> --parallel N --allow-busy`. `--allow-busy` is required while
   the peer gate cannot see every machine it knows about (`hc ls` shows a remote
