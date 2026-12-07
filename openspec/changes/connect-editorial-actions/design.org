@@ -141,6 +141,7 @@ F. ~eol=lf~ 只在 checkout 侧生效，管不到已经躺在工作区里的文�
 - **模型清单的数据完整性，不是漂移守门的事**（Architect 2026-12-07 定，本轮不做）。3.1 的 Uncovered 报了一条真缺口：删掉我们自己相对上游追加的那一行，守门仍绿。不改，因为两件事理由不同，不该合并：守门的目的只有一个——让每周 ~upstream~ 合并保持 routine；删掉自己加的一条模型条目不会产生任何上游冲突，它不属这个门管，硬塞进来会得到一个大而杂的规则，以后没人敢动。这件事真正的形状是数据完整性：「~models/manifest.toml~ 里每条条目都有 ~models/mirror-report.md~ 记录的 digest，且镜像资产存在」——那是另一个检查、另一个理由。下一轮由 Architect 决定要不要派。
 - 审片反馈面板的截图附件：4.4 的 ~screenshot~ 是「工程目录内的相对路径」，面板是否提供「截当前帧存进去」的一步，取决于这一轮的面板空间；不做也不算未达标，但要如实写进 Uncovered。
 - 稿件与词表的输入在 MCP 上是否需要一个「从文件读」的参数：目前一律传字符串，长稿会撑大请求。先这样，等出现真的长稿再说。
+- **~version.capabilities~ 里的 ~gpu~ 描述的是 ~preview.frame~ 背后的 monitor**（Architect 2026-12-07 定，本轮不做）。2.3 观察到：同一个进程里「导出日志写着用 RTX 5060 Ti / Dx12 绘制、NVENC 编码」与「~capabilities~ 里没有 ~gpu~」可以同时为真，不矛盾——~version()~ 写的是 ~if self.monitor.has_gpu() { capabilities.push("gpu") }~，既不是这台机器有没有 GPU，也不是 ~export.run~ 每个作业自己挑的那个合成器。让人误判的是 ~concat-api/src/message.rs~ 里那句「gpu when frames composite on one」太容易被读成机器能力；客户端若用它判断能不能导出，会误判。正确的修法是在 ~message.rs~ 补一句而不是改语义，而那个文件本轮是 1.1 的 :FILES:，动它就撞车；而且这条不值得占一个叶子，下一轮若有人碰 ~version~ 附近再顺手改。
 
 * 范围调整记录
 
