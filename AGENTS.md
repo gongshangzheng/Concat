@@ -74,6 +74,16 @@ gate die without saying why, and they are worth telling apart:
 A gate that is red for a reason it cannot name is worse than a slow one: it
 teaches everyone to re-run it instead of reading it.
 
+The evidence scripts (`experiments/e2e/run.ps1`,
+`scripts/windows-edited-export.ps1`) are run with **`pwsh` 7**, not
+`powershell.exe` 5.1. Measured twice on this machine: launched as
+`powershell -NoProfile -File` from a detached child, `Get-FileHash` was not a
+recognised command and the hash came back empty - `experiments/e2e/run.ps1`
+turned that into a loud `material FAIL` (its 4.5 design), and
+`scripts/windows-edited-export.ps1` let the step vanish and still said
+`stated=PASS skipped=6`. Same cause, two behaviours; the one that stays silent is
+the bug.
+
 ## Integration preconditions
 
 `orch integrate` refuses a dirty integration worktree and cannot resolve three
