@@ -55,6 +55,14 @@ minutes means swap or a target-lock collision, not a slow test.
 bash these scripts are tested against. Run the gates with Git Bash explicitly:
 `& 'D:\Programs\Git\bin\bash.exe' scripts/orch-gate.sh build`.
 
+`*.sh text eol=lf` only governs the checkout side, so it does not reach files
+already sitting in a working tree: on a checkout made before that rule existed,
+`git checkout -- '*.sh'` is what rewrites them, and until it is run the very
+defect the rule prevents is still there - a CRLF script breaks the inline `awk`
+programs inside it, under `set -e` the gate dies with no output and exit 1. That
+happened once to a merge gate; a gate that is red for a checkout reason is worse
+than a slow one, because it teaches everyone to re-run it.
+
 ## Integration preconditions
 
 `orch integrate` refuses a dirty integration worktree and cannot resolve three
