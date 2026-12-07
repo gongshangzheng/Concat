@@ -126,6 +126,7 @@ F. ~eol=lf~ 只在 checkout 侧生效，管不到已经躺在工作区里的文�
 - 每个任务收回后由 Planner 复跑闸门：~. D:\concat-deps\build-env.ps1~、~$env:CARGO_BUILD_JOBS=2~、工作区根 ~D:\code\concat\src~、~cargo check/test --profile quick~。不采信执行者的自述数字。
 - 需要真机的三条（面板、e2e、导出）以日志行、~ffprobe~ 输出、截图为证；「脚本退出 0」不是判据。
 - 反向自检是硬要求：每条新判据都要有一个「改坏了它会红」的实测（fixture 改一个 endMs、cue 的 end 挪 200 ms、把注册点改成两行以上）。
+- **炸掉一条证据链还不够，要换环境跑。** 2.3 第一版在 Planner 自己的 shell 里跑了三次都绿（同一 sha256、同一组像素差），但 Architect 换一个入口（job 壳里的 ~powershell -NoProfile -File~）一跑就塔：那个子进程里 ~Get-FileHash~ 不存在，于是 material 的 STEP 行没落、后六步连锁 SKIP、最后还写 ~stated=PASS~，exit 2。两条教训写进 2.3 的验收：(a) 证据链的根不能依赖模块自动加载（取哈希用 ~SHA256::Create()~ 流式算或 ~certutil~）；(b) 记录一步失败时不许「这一步消失」——Add-Step 抛异常必须落成 FAIL 并写明原因，对 null 空安全。**自述的绿不算绿，换环境跑出来的绿才算。**
 - 每个任务收回后先写 ~openspec task evidence~，再 ~task done~；顺序反了按未验处理。
 
 * 风险
@@ -142,6 +143,7 @@ F. ~eol=lf~ 只在 checkout 侧生效，管不到已经躺在工作区里的文�
 - 审片反馈面板的截图附件：4.4 的 ~screenshot~ 是「工程目录内的相对路径」，面板是否提供「截当前帧存进去」的一步，取决于这一轮的面板空间；不做也不算未达标，但要如实写进 Uncovered。
 - 稿件与词表的输入在 MCP 上是否需要一个「从文件读」的参数：目前一律传字符串，长稿会撑大请求。先这样，等出现真的长稿再说。
 - **~version.capabilities~ 里的 ~gpu~ 描述的是 ~preview.frame~ 背后的 monitor**（Architect 2026-12-07 定，本轮不做）。2.3 观察到：同一个进程里「导出日志写着用 RTX 5060 Ti / Dx12 绘制、NVENC 编码」与「~capabilities~ 里没有 ~gpu~」可以同时为真，不矛盾——~version()~ 写的是 ~if self.monitor.has_gpu() { capabilities.push("gpu") }~，既不是这台机器有没有 GPU，也不是 ~export.run~ 每个作业自己挑的那个合成器。让人误判的是 ~concat-api/src/message.rs~ 里那句「gpu when frames composite on one」太容易被读成机器能力；客户端若用它判断能不能导出，会误判。正确的修法是在 ~message.rs~ 补一句而不是改语义，而那个文件本轮是 1.1 的 :FILES:，动它就撞车；而且这条不值得占一个叶子，下一轮若有人碰 ~version~ 附近再顺手改。
+- **审片裁剪之后，字幕不再跟随画面**（Architect 2026-12-07 定：记录未裁决，不进本轮 scope）。~vedit-editorial~ 的 ~follow_heard~ 把「这一批自己搬过或截过的 cue」当成手动摆放的（~heard = None~），所以之后再截短画面 clip 不会顺带带走它后面的 cue。2.2 的正跑日志里「export: trimming c19 (lane t2) by 1.230 s moved the timeline by 0.060 s, because a clip that ends further along holds it」说的就是它。这是**产品语义问题，不是 bug 断言**：cue 是字幕、该不该继续跟随时间线上的裁切，是口径选择；下一轮由 Architect 单独决策。
 
 * 范围调整记录
 
@@ -152,3 +154,11 @@ F. ~eol=lf~ 只在 checkout 侧生效，管不到已经躺在工作区里的文�
 ** 2026-12-07 MCP 面依赖 API 面，且不与 vedit-zh 对齐起分支
 
 1.2 的 worktree 从 1.1 的分支 tip 起，不从 ~vedit-zh~ 起：~concat-mcp~ 的参数 schema 是从 API 的请求类型生成的，~script.compare~ / ~vocab.suggest~ 的方法名不存在时，工具目录里那两行连 schema 都取不到。合并顺序因此固定为先 1.1 后 1.2。
+
+** 2026-12-07 2.2 的判据③判在第二个工程上（Architect 认可）
+
+2.2 的第三条判据「剩余 cue 条数减少」放在短素材工程上永远为假：那一刀剪的是静音，~suggested~ 落在两个字之间的空隙里，一个字符都不带走，cue 只会被搬早或截短，条数不可能减少。写死就是一条假判据。所以它在同一个 ~wrap-20s.mp4~、同一份逐字稿、同一批 cue、同样关 linkage 的另一个工程 ~e2e-captions~ 上，用 ~editorial.cut {by:"chars", from:8, to:22}~ 剪掉一整段字（14 个字），在那里判条数（8→7）；短素材工程照样在裁剪后逐条对账（判据①②④）。这个判断——「判据放在哪条路径上才不是假的」——是执行者该做的，Architect 认可，两个工程的数字都进 ~steps.json~。
+
+** 2026-12-07 2.2 改了 export 步的机制，没改判据
+
+字幕轨落下之后，尾部的 cue 会先把 clip 末端挡住（见未决项那条），所以把时间线削到 10 s 要么多砍几刀、要么把砍不动的整条拿掉；旧口径「一次 ~trimClip~ 必须正好砍掉 X 秒，否则 FAIL」在带字幕的工程上会把**正确结果报成 FAIL**。Architect 认可改机制，附两条条件：判据表（~README.md~）必须写出这条路线与旧口径为何不成立；每一步必须打印实际路线与 trim 次数（~once~ / ~repeated: N trimClip (M of them short), K removeClips~ / ~whole-clip removal only~），让证据能区分「一刀砍到 10.000」与「多次/兜底砍到 10.000」——静默的兜底就是假绿。判据文本与其余四步一行未动。
