@@ -340,8 +340,8 @@ OneDrive, and the app asks Windows for the known folder instead of assuming
 
 `scripts/windows-edited-export.ps1` covers one gap the page would otherwise
 leave open: the export of a timeline that has been *edited*. It writes no
-fixture and needs no model. In about 16 s it builds a 20 s carrier - FFmpeg's `testsrc2` at 640x360,
-30 fps, with the repository's own Chinese read-aloud
+fixture and needs no model. In about 16 s it builds a 20 s carrier - FFmpeg's
+`testsrc2` at 640x360, 30 fps, with the repository's own Chinese read-aloud
 (`experiments/model-ab/fixtures/sample.wav`, 20.000 s, 16 kHz mono,
 sha256 `8525e2b9…0db9`) as its sound, encoded with `libopenh264` because this
 machine's LGPL FFmpeg build has no `libx264` - makes a project at the same frame,
