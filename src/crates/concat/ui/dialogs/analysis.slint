@@ -9,6 +9,11 @@
 // run goes on, and a candidate clicked moves the playhead to the cut it
 // suggests without the card going away.
 //
+// A candidate can also be ticked, and the ticked ones cut in one go: the mark
+// on the left of a row is the tick, the body of the row is the playhead, so a
+// person looking at a candidate can either go there or take it out, and the
+// button under the list says how many are ticked before anything happens.
+//
 // Everything a person reads here comes from Rust: the words of a stage, the
 // failure's own text - a model that is not installed names itself and the
 // files it is missing - and the list's times, which are the clip's own,
@@ -30,6 +35,8 @@ export struct AnalysisRowData {
     suggested: string,
     /// Its sentence, and the level of a breath.
     detail: string,
+    /// Ticked for the cut.
+    picked: bool,
 }
 
 /// The panel as Rust fills it.
@@ -54,6 +61,10 @@ export struct AnalysisData {
     message: string,
     /// A clip is chosen and no run is under way: the button is live.
     ready: bool,
+    /// How many of the candidates are ticked for the cut.
+    picked: int,
+    /// The button that cuts them, saying how many there are to cut.
+    cut-label: string,
 }
 
 /// The panel's data and its verbs, one global so the card and the window's
@@ -72,6 +83,10 @@ export global Analysis {
     callback cancel();
     /// A candidate clicked: the playhead goes to the cut it suggests.
     callback row-clicked(index: int);
+    /// A candidate's mark pressed: tick it for the cut, or untick it.
+    callback picked(index: int);
+    /// Cut the ticked candidates, as one step of the edit.
+    callback cut();
 }
 
 export component AnalysisPanel inherits Rectangle {
@@ -85,6 +100,8 @@ export component AnalysisPanel inherits Rectangle {
     callback run();
     callback cancel();
     callback row-clicked(index: int);
+    callback picked(index: int);
+    callback cut();
 
     visible: root.data.open;
 
@@ -269,19 +286,25 @@ export component AnalysisPanel inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                // The candidates: six at a time, scrolled. A click puts the
+                // The candidates: a few at a time, scrolled. A click puts the
                 // playhead on the suggested in-point, so the cut can be
-                // looked at where it will be made.
+                // looked at where it will be made; the mark on the left ticks
+                // one for the cut, which is the other thing a person does
+                // with a candidate. A refusal above the list takes two rows of
+                // room, so the button under it stays in the card rather than
+                // below the window.
                 if !root.data.running && root.rows.length > 0: ListView {
-                    height: Math.min(root.rows.length * 40px, 208px);
+                    height: Math.min(root.rows.length * 44px,
+                        root.data.message != "" ? 132px : 264px);
 
                     for row[index] in root.rows: Rectangle {
-                        height: 40px;
+                        height: 44px;
                         border-radius: Theme.r-sm;
-                        background: tap.has-hover ? Theme.field-hover : transparent;
+                        background: row.picked ? Theme.accent-soft
+                            : tap.has-hover ? Theme.field-hover : transparent;
 
                         VerticalLayout {
-                            padding-left: 8px;
+                            padding-left: 30px;
                             padding-right: 8px;
                             padding-top: 4px;
                             padding-bottom: 4px;
@@ -332,7 +355,49 @@ export component AnalysisPanel inherits Rectangle {
                             mouse-cursor: pointer;
                             clicked => { root.row-clicked(index); }
                         }
+
+                        // The tick, over the row's own tap: the mark takes
+                        // the press, the rest of the row keeps its meaning.
+                        Rectangle {
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            width: 16px;
+                            height: 16px;
+                            border-radius: Theme.r-sm;
+                            border-width: 1px;
+                            border-color: row.picked ? Theme.accent : Theme.line-strong;
+                            background: row.picked ? Theme.accent : Colors.transparent;
+
+                            if row.picked: VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        glyph: Glyph.check;
+                                        size: 11px;
+                                        weight: 2.6;
+                                        tint: Theme.on-accent;
+                                    }
+                                }
+                            }
+
+                            tick := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picked(index); }
+                            }
+                        }
                     }
+                }
+
+                // The cut: what the ticks are for. Nothing is touched until
+                // it is pressed, and one press is one step of undo.
+                if !root.data.running && root.rows.length > 0: Button {
+                    block: true;
+                    primary: true;
+                    glyph: Glyph.razor;
+                    label: root.data.cut-label;
+                    enabled: root.data.picked > 0;
+                    clicked => { root.cut(); }
                 }
             }
         }

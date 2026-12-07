@@ -33,14 +33,41 @@
 //! `<app data>/chinese-speech-models/` - unless `CONCAT_SPEECH_MODELS`
 //! names a folder, which is how a machine that keeps them elsewhere (a
 //! mirror on another volume) says so without a copy.
+//!
+//! # The cut
+//!
+//! A candidate that is ticked is one to cut; the button beside the list
+//! reads those ticks as a [`vedit_editorial::Selection::Candidates`] and hands
+//! the plan to the document as **one** [`Command::Batch`] - the same road the
+//! captions sheet's own edits take, so a cut is one step of undo and one
+//! undo puts the timeline back as it was, byte for byte.
+//!
+//! The plan needs the **transcript** the candidates were counted against and
+//! the candidates themselves, and the panel keeps both beside the list it
+//! shows: they are left by a run that finished and dropped when the next run
+//! starts, by the same rule as the list, so the three can never be of
+//! different runs. A transcript of a long take is a few thousand characters
+//! and a run finds a handful of candidates - nothing next to the sound the
+//! run had in memory while it ran - and holding them is what makes the tick
+//! and the button mean the same candidate the list says.
+//!
+//! A cut writes nothing on a refusal. A linked timeline, or a stretch the
+//! lanes do not cover, is [`vedit_editorial::plan`]'s own refusal, said in its
+//! own sentence behind a line of the interface's words: the panel does not
+//! turn the linkage off for the person, because that would be a second edit
+//! and the point of this button is one. Nothing is applied until the plan is
+//! whole, so the document never holds half a cut.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use concat_doc::commands::Command;
+use concat_doc::model::{ItemId, LaneId, SequenceId};
 use concat_media::samples::{AudioDecoder, AudioOptions, SampleFormat};
+use vedit_editorial::Snapshot;
 use vedit_speech::candidates as gaps;
-use vedit_speech::{Bundle, Kind, Limits, Span};
+use vedit_speech::{Bundle, Kind, Limits, Span, Transcript};
 
 use crate::doc_view;
 use crate::host::{on_ui_in_project, spawn_long_in_project};
@@ -82,6 +109,10 @@ pub enum AnalysisMsg {
     Finished(Box<Ended>),
     /// A candidate clicked: the playhead goes to its suggested in-point.
     Row(usize),
+    /// A candidate ticked, or unticked: one to cut, or no longer one.
+    Pick(i32),
+    /// Cut the ticked candidates, as one step.
+    Cut,
 }
 
 /// One thing a run is doing, as it reports.
@@ -110,6 +141,9 @@ pub enum Stop {
 #[derive(Debug)]
 pub struct Outcome {
     candidates: Vec<gaps::Candidate>,
+    /// The words the candidates were found in: what a cut counts its picks
+    /// into, and what says where on the clip's clock each one is.
+    transcript: Transcript,
     chars: usize,
     sentences: usize,
 }
@@ -135,6 +169,13 @@ struct Row {
     detail: String,
     /// Where on the timeline the suggested in-point is, in seconds.
     at: f64,
+}
+
+/// What a finished run leaves for the cut: the transcript the candidates were
+/// counted against, and the candidates the list's ticks index into.
+struct Heard {
+    transcript: Transcript,
+    candidates: Vec<gaps::Candidate>,
 }
 
 /// A clip the panel can analyse: one with sound, on the timeline.
@@ -247,6 +288,13 @@ pub struct AnalysisPane {
     /// The candidates of the last finished run. Emptied when a run starts,
     /// so a list on screen always belongs to the run being shown.
     found: Vec<Row>,
+    /// The transcript and the candidates the list was made from, kept by the
+    /// same rule and emptied with it: a cut counts its picks into these, and
+    /// they have to be the run the list is showing.
+    heard: Option<Heard>,
+    /// The rows of the list that are ticked for the cut, by their place in
+    /// it. Emptied with the list, since a tick is about a candidate.
+    picked: Vec<usize>,
 }
 
 impl AnalysisPane {
@@ -283,7 +331,7 @@ impl AnalysisPane {
                     self.stop();
                 }
                 self.clip = Some(source.id);
-                self.found.clear();
+                self.forget();
                 self.message.clear();
                 self.note.clear();
                 self.bar = Bar::default();
@@ -317,6 +365,14 @@ impl AnalysisPane {
                         let sentences = outcome.sentences;
                         let count = outcome.candidates.len();
                         self.found = self.rows_of(studio, &outcome.candidates);
+                        // The transcript and the candidates are kept with the
+                        // list, and go with it: a cut counts its ticks into
+                        // the run the list on screen came from.
+                        self.picked.clear();
+                        self.heard = Some(Heard {
+                            transcript: outcome.transcript,
+                            candidates: outcome.candidates,
+                        });
                         if count == 0 {
                             log::info!(
                                 "analysis: found no gaps · {} characters, {sentences} sentence(s)",
@@ -340,7 +396,7 @@ impl AnalysisPane {
                         log::error!("analysis: failed: {why}; nothing was written");
                         self.message = why;
                         self.note.clear();
-                        self.found.clear();
+                        self.forget();
                     }
                 }
             }
@@ -356,6 +412,25 @@ impl AnalysisPane {
                     );
                 }
             }
+            AnalysisMsg::Pick(index) => {
+                let Some(index) = usize::try_from(index)
+                    .ok()
+                    .filter(|index| *index < self.found.len())
+                else {
+                    return;
+                };
+                match self.picked.iter().position(|held| *held == index) {
+                    Some(at) => {
+                        self.picked.remove(at);
+                    }
+                    None => self.picked.push(index),
+                }
+                log::debug!(
+                    "analysis: {} candidate(s) ticked for the cut",
+                    self.picked.len()
+                );
+            }
+            AnalysisMsg::Cut => self.cut(studio),
         }
     }
 
@@ -380,6 +455,18 @@ impl AnalysisPane {
             note: self.note.as_str().into(),
             message: self.message.as_str().into(),
             ready: source.is_some() && running.is_none(),
+            picked: self.picked.len() as i32,
+            cut_label: self.cut_label().into(),
+        }
+    }
+
+    /// The words on the button that cuts the ticks: how many of them there
+    /// are, once there are any.
+    fn cut_label(&self) -> String {
+        if self.picked.is_empty() {
+            t("analysis.cut")
+        } else {
+            tf("analysis.cutPicked", &[&self.picked.len()])
         }
     }
 
@@ -387,11 +474,13 @@ impl AnalysisPane {
     pub fn rows(&self) -> Vec<AnalysisRowData> {
         self.found
             .iter()
-            .map(|row| AnalysisRowData {
+            .enumerate()
+            .map(|(index, row)| AnalysisRowData {
                 kind: row.kind.as_str().into(),
                 source: row.source.as_str().into(),
                 suggested: row.suggested.as_str().into(),
                 detail: row.detail.as_str().into(),
+                picked: self.picked.contains(&index),
             })
             .collect()
     }
@@ -431,6 +520,15 @@ impl AnalysisPane {
             return sources.iter().position(|source| source.id == clip);
         }
         (!sources.is_empty()).then_some(0)
+    }
+
+    /// Puts down everything a run left: the list, the words it was found in
+    /// and the ticks. The three go together, so a tick can never count a
+    /// candidate the list is not showing.
+    fn forget(&mut self) {
+        self.found.clear();
+        self.heard = None;
+        self.picked.clear();
     }
 
     /// Whether an answer for `token` is the one the panel is waiting for.
@@ -502,7 +600,7 @@ impl AnalysisPane {
         };
         run.cancel.store(true, Ordering::Relaxed);
         self.bar = Bar::default();
-        self.found.clear();
+        self.forget();
         self.message.clear();
         self.note = t("analysis.stopped");
         log::info!(
@@ -554,7 +652,7 @@ impl AnalysisPane {
         let cancel = Arc::new(AtomicBool::new(false));
         // A list from the last run belongs to that run: it goes before the
         // new one starts, so nothing half-true is ever on screen.
-        self.found.clear();
+        self.forget();
         self.message.clear();
         self.note.clear();
         self.bar = Bar::default();
@@ -623,6 +721,134 @@ impl AnalysisPane {
             })
             .collect()
     }
+
+    /// Cuts the ticked candidates as one step of the edit.
+    ///
+    /// The plan is made first, whole: a refusal writes nothing and the panel
+    /// says why in the words of what refused - a linked timeline is its own
+    /// sentence behind a line of the interface's words, and the panel does not
+    /// turn the linkage off for the person, because a cut is one step and that
+    /// would be two. The document is touched once, with the plan's commands as
+    /// one batch, so one undo puts the timeline back where it was.
+    fn cut(&mut self, studio: &mut Studio) {
+        let plan = match self.planned(studio) {
+            Ok(plan) => plan,
+            Err(why) => {
+                log::warn!("analysis: no cut was made: {why}; the timeline is unchanged");
+                self.message = why;
+                self.note.clear();
+                return;
+            }
+        };
+        let summary = &plan.summary;
+        let (count, lanes, captions) = (
+            self.picked.len(),
+            summary.lanes.len(),
+            summary.captions.len(),
+        );
+        let removed = summary.removed.display_seconds();
+        let (before, after) = (
+            summary.before.display_seconds(),
+            summary.after.display_seconds(),
+        );
+        studio.apply(Command::Batch {
+            commands: plan.commands,
+        });
+        // What was ticked was ticked about the candidates of the run the list
+        // shows, and the sound has moved under them: the list goes with the
+        // cut rather than staying up against a timeline it no longer matches.
+        self.forget();
+        // The plan's own arithmetic says where the timeline ends after it. The
+        // document is read back against that before the panel says the cut was
+        // made: a panel that said "cut" over an unchanged timeline would be the
+        // one lie this button could tell.
+        let now = timeline_end(studio.committed());
+        let taken = (now - after).abs() <= 0.05;
+        log::info!(
+            "analysis: cut {count} candidate(s) · removed {removed:.3} s · {before:.3} s → \
+             {after:.3} s · the timeline ends at {now:.3} s · {lanes} lane(s), {captions} \
+             caption(s) · one step of undo"
+        );
+        if taken {
+            self.message.clear();
+            self.note = tf("analysis.cutDone", &[&count, &format!("{removed:.3}")]);
+        } else {
+            log::error!(
+                "analysis: the timeline did not take the cut: it ends at {now:.3} s, and the plan \
+                 said {after:.3} s; nothing was said to have been cut"
+            );
+            self.message = t("analysis.cutNotTaken");
+            self.note.clear();
+        }
+    }
+
+    /// The cut the ticks ask for, against the timeline as it is, or the
+    /// sentence saying why there is none. It changes nothing: this is the
+    /// plan the button takes whole or does not take at all.
+    fn planned(&self, studio: &Studio) -> Result<vedit_editorial::Plan, String> {
+        let Some(heard) = self.heard.as_ref() else {
+            return Err(t("analysis.cutNothing"));
+        };
+        let mut indices = self.picked.clone();
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.is_empty() {
+            return Err(t("analysis.cutNothing"));
+        }
+        let Some(anchor) = self.clip.as_deref().and_then(doc_view::parse::<ItemId>) else {
+            return Err(t("analysis.clipGone"));
+        };
+        let document = studio.committed();
+        let Some(item) = document.items.get(anchor) else {
+            return Err(t("analysis.clipGone"));
+        };
+        let Some(sequence) = doc_view::sequence_of(document, item) else {
+            return Err(t("analysis.clipGone"));
+        };
+        let linked = voice_lanes(studio, sequence, item.lane);
+        let snapshot = Snapshot::of(document, sequence, anchor, &linked)
+            .map_err(|fail| refused(&fail.to_string()))?;
+        let selection = vedit_editorial::Selection::Candidates { indices };
+        vedit_editorial::plan(&vedit_editorial::Request {
+            snapshot: &snapshot,
+            transcript: &heard.transcript,
+            selection: &selection,
+            candidates: &heard.candidates,
+        })
+        .map_err(|fail| refused(&fail.to_string()))
+    }
+}
+
+/// A refusal of the crate's, behind a line of the interface's own words: what
+/// went wrong is said in the words of what refused, and that it is a refusal
+/// in ours.
+fn refused(why: &str) -> String {
+    tf("analysis.cutRefused", &[&why])
+}
+
+/// Where the timeline showing ends: the last end of any clip on it.
+fn timeline_end(doc: &concat_doc::model::Model) -> f64 {
+    doc_view::items(doc)
+        .iter()
+        .map(|(_, clip)| doc_view::end_s(clip))
+        .fold(0.0, f64::max)
+}
+
+/// The lanes a cut moves beside the picture: every lane of the sequence but
+/// the anchor's own and the caption lanes - a caption lane is cut by the plan
+/// itself, word by word - and only those that hold a clip with sound. A title
+/// or a silent overlay is not the voice and stays where it is; a music bed or
+/// a second microphone is, and moves with the speech it was placed against.
+fn voice_lanes(studio: &Studio, sequence: SequenceId, anchor_lane: LaneId) -> Vec<LaneId> {
+    let doc = studio.committed();
+    doc_view::lanes_of(doc, sequence)
+        .into_iter()
+        .filter(|lane| *lane != anchor_lane)
+        .filter(|lane| doc_view::lane(doc, *lane).is_some_and(|lane| lane.captions.is_none()))
+        .filter(|lane| {
+            doc_view::on_lane(doc, *lane).any(|(_, clip)| doc_view::has_sound(doc, clip))
+        })
+        .collect()
 }
 
 /// What a run is given: the clip's file, the window of it to read, and the
@@ -722,10 +948,13 @@ fn run(job: &Job, cancel: &AtomicBool, report: &dyn Fn(Step)) -> Result<Outcome,
     gaps::check(&transcript, envelope.as_deref(), limits)
         .map_err(|fail| Stop::Failed(fail.to_string()))?;
     let candidates = gaps::candidates(&transcript, envelope.as_deref(), limits);
+    let chars = transcript.chars.len();
+    let sentences = transcript.sentences.len();
     Ok(Outcome {
         candidates,
-        chars: transcript.chars.len(),
-        sentences: transcript.sentences.len(),
+        transcript,
+        chars,
+        sentences,
     })
 }
 

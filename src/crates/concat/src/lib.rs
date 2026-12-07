@@ -97,6 +97,7 @@ use panes::media_bin::MediaMsg;
 use panes::monitor::MonitorMsg;
 use panes::project::ProjectMsg;
 use panes::relink::RelinkMsg;
+use panes::review::ReviewMsg;
 use panes::settings::SettingsMsg;
 use panes::sounds::SoundsMsg;
 use panes::speech::SpeechMsg;
@@ -686,6 +687,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             .set_rows(ModelRc::from(models.caption_rows.clone()));
         app.global::<crate::ui::Analysis>()
             .set_rows(ModelRc::from(models.analysis_rows.clone()));
+        app.global::<crate::ui::Review>()
+            .set_rows(ModelRc::from(models.review_rows.clone()));
     }
 
     // Settings > About's block, gathered once: nothing in it changes while
@@ -2576,6 +2579,40 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.handle(Msg::Analysis(AnalysisMsg::Row(index)));
         }
     }));
+    analysis.on_picked(on_window!(|state, index: i32| {
+        state.handle(Msg::Analysis(AnalysisMsg::Pick(index)));
+    }));
+    analysis.on_cut(on_window!(|state| {
+        state.handle(Msg::Analysis(AnalysisMsg::Cut));
+    }));
+    // The review notes: the cards' answers, and the field's words. Its data
+    // and its rows are published by `Studio::publish`, as the analysis
+    // panel's are.
+    let review = app.global::<Review>();
+    review.on_closed(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Close));
+    }));
+    review.on_text_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Review(ReviewMsg::Text(text.to_string())));
+    }));
+    review.on_add(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Add));
+    }));
+    review.on_select(on_window!(|state, index: i32| {
+        state.handle(Msg::Review(ReviewMsg::Select(index)));
+    }));
+    review.on_clear(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Clear));
+    }));
+    review.on_save(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Save));
+    }));
+    review.on_status(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Status));
+    }));
+    review.on_remove(on_window!(|state| {
+        state.handle(Msg::Review(ReviewMsg::Remove));
+    }));
     app.on_voiceover_closed(on_window!(|state| {
         state.handle(Msg::Voiceover(VoiceoverMsg::Close));
     }));
@@ -2772,6 +2809,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
                         "template" => state.save_template(),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
+                        "review" => state.handle(Msg::Review(ReviewMsg::Toggle)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),
                         "close-project" => {
