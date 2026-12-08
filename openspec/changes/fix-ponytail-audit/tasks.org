@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO M1 数据与 sidecar 不丢东西
+* DOING M1 数据与 sidecar 不丢东西
 :PROPERTIES:
 :ID: 832ae3de-d38e-4303-8389-234a71979564
 :FILES: src/crates/concat-doc/src/save.rs src/crates/concat/src/panes/review.rs
@@ -20,6 +20,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+三条各有红→绿用例或 REJECTED 反例；陈旧 .new 不再回滚、不可读 sidecar 字节不变、裸相对名保存成功；cargo test -p concat-doc 绿
 
 * TODO M2 口播裁剪语义不再差一 tick
 :PROPERTIES:
@@ -39,6 +41,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+四条各有红→绿用例或 REJECTED 反例；`cargo test -p vedit-editorial` 与 `-p concat-doc` 绿。
 
 * TODO M3 API 写沙箱与模板边界
 :PROPERTIES:
@@ -57,6 +61,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+三条各有红→绿用例或 REJECTED 反例；越界写被拒、穿越字体名被拒、外来 job id 不取消他人导出；`cargo test -p concat-api` 绿。
 
 * TODO M4 语音与音频的边界与代价
 :PROPERTIES:
@@ -76,6 +82,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+四条各有红→绿用例或 REJECTED 反例；短音频不 panic、depth_db<0 不 panic、NaN 不污染后续窗口；`cargo test -p vedit-speech -p vedit-audio` 绿。
 
 * TODO M5 工程生命周期与代理
 :PROPERTIES:
@@ -93,6 +101,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+两条各有红→绿用例或 REJECTED 反例；切项目后 analysis 重置、sweep 不删在写分片。
 
 * TODO M6 导出拒绝坏输入
 :PROPERTIES:
@@ -110,6 +120,8 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+负时长与大 track 返回错误而非 panic/OOM；裸文件名输出成功；有红→绿或 REJECTED 证据。
 
 * TODO M7 脚本与门禁不再说谎
 :PROPERTIES:
@@ -128,3 +140,5 @@
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
+** Acceptance Criteria
+三条各有可复核证据；gate 覆盖 vedit-speech（或改为 cargo metadata 推导）；mirror 分片失败时非零退出。
