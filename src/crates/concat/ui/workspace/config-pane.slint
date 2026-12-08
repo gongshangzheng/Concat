@@ -2,13 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { I18n } from "../i18n.slint";
-import { Theme, SegmentedControl, Tip } from "../primitives/primitives.slint";
+import { Theme, SegmentedControl, Tip, EffectData } from "../primitives/primitives.slint";
 import { SectionTabs } from "../primitives/section-tabs.slint";
 import { Glyph } from "../icons.slint";
 import { Select } from "../primitives/select.slint";
 import { Pane, PaneBody, PaneScroll } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
-import { EffectData } from "../demo/effects-panel.slint";
 import {
     AdjustPanel, AppliedEntryData, AppliedParamData, AudioPanel, BackgroundRows, BeatsPanel, ProcessorRows,
     TransitionChoiceData,
@@ -125,11 +124,11 @@ component FactHeading inherits HorizontalLayout {
 }
 
 export component ConfigPane inherits Rectangle {
-    // ── the demo-era seams, kept so main.rs keeps compiling ──────────────
-    // The meter/mute machinery has nothing to drive since the demo effects
-    // panel left the pane; the properties stay declared because app.slint
-    // and main.rs read them for the life of the process. Strip the whole
-    // group when the Rust side sheds its demo plumbing.
+    // ── the effect seams, kept so main.rs keeps compiling ────────────────
+    // The meter/mute machinery has nothing to drive since the effects panel
+    // left the pane; the properties stay declared because app.slint and
+    // main.rs read them for the life of the process. Strip the whole group
+    // when the Rust side sheds its effect plumbing.
     in property <[EffectData]> video-effects;
     in property <[EffectData]> audio-effects;
     in property <float> level;
