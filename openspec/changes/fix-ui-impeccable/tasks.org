@@ -142,7 +142,7 @@ Herdr outcome: success; status: status idle
 :END:
 执行者：pi（t22r），提交 d5e46f82，worktree 干净。改动全在写域 ui/start.slint、ui/workspace/**、src/panes/**：新增 ui/workspace/model-gate.slint 并接进 speech-pane / timeline-pane；EmptyProjects 的药丸、时间线的 import-media 回调（timeline-pane.slint:184）、media-pane 的 acted、settings.rs 的 to_fetch/fetching/download 都已对上源码。验证：cargo check 日志 .orch/notes/check-5.log（Finished quick 1m32s，无 error）；实际 numstat 为 +476/-42（执行者报告里的 +397/-42 是笔误，已由监督者指出）。做成缺陷：实拍未做（本机 quick 链接阶段 ld 找不到 /opt/homebrew/Cellar/ffmpeg/8.0.1_4/lib，实际装的是 9.1 → ffmpeg-sys 的缓存输出过期，planner 已 cargo clean -p ffmpeg-sys-the-third 重编）；ui/dialogs/{speech,captions}.slint 里两处旧文案在写域外，已作为条目并入 U6。
 
-* DOING U4 信息架构收敛
+* DONE U4 信息架构收敛
 :PROPERTIES:
 :ID: 42851786-4246-4935-8953-9ec7b933e04e
 :FILES: src/crates/concat/ui/dock.slint src/crates/concat/ui/timeline/tray.slint src/crates/concat/ui/workspace/**
@@ -183,6 +183,16 @@ Herdr outcome: success; status: status idle
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /Volumes/LEGION_PSSD/Developer/worktrees/concat/orch-fix-ui-impeccable-4 (orch/fix-ui-impeccable/4)
 0.0%/1.0M (auto)                                                                                                                                                                     group/worker • high
+*** [PASS] 2026-12-08T18:47:51.240Z merged; the planner's own cargo check -p concat is green (exit 0, 1m12s, 20 crates, 0 errors); GUI photo not done
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b
+:RECORDED_AT: 2026-12-08T18:47:51.240Z
+:END:
+Conclusion: U4 的信息架构收敛已合并（合并提交 10f05050）；执行者提交 b621b6cb，4 个文件 +555/-338，全部落在 :FILES: 内（dock.slint / ui/timeline/tray.slint / ui/workspace/**），worktree 干净。tray 上限 24→10、库页签 10→6+More（菜单 125px，2 组）。未做 GUI 实拍与菜单键盘导航，按未完成记。
+Evidence: planner 自己跑 `cargo check --profile quick -p concat`（worktree 4，共享 target）→ exit 0、Finished 1m12s、20 个 Compiling/Checking、0 个 error（/tmp/u4-own-check.log）。注意：执行者的 check-u4.log（02:28）里有一次 build script 失败（exit 101），check-u4-final.log（02:43）只是 22 行的无活儿收尾（Finished 1.68s），单独不足以证明干净——所以用 planner 这次带重编的检查。diff 与报告数字一致。
+Uncovered: 无 GUI 实拍（要 cargo build -p concat 再起窗，40 分钟量级，未做）；More 菜单无键盘导航（执行者自述）；其它面板未审。
+Report: /Volumes/LEGION_PSSD/code/concat/.orch/notes/reviews/executor-reports/U4-42851786.md
 
 * TODO U6 正文前景不再用装饰灰
 :PROPERTIES:
