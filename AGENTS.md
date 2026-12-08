@@ -84,10 +84,11 @@ never during one, and do not keep a second copy of the tree "just in case".
 ### Where collaboration artifacts go
 
 Notes, reports, extracted evidence, pilot media and one-off harnesses live in
-`.orch/notes/` inside the checkout — a symlink at `../concat-notes` points
-there for the older sessions that were told that path. It is ignored by
-`.gitignore`, so it never dirties the tree, never reaches `orch integrate`, and
-never shows up in a gate. Do not invent sibling directories next to the
+`.orch/notes/` inside the checkout. It is ignored by `.gitignore`, so it never
+dirties the tree, never reaches `orch integrate`, and never shows up in a gate.
+There is no second location and no sibling directory beside the repository: the
+older name `../concat-notes` was retired, and a symlink there exists only while
+a worker still holds that path — delete it as the last one finishes. Do not invent sibling directories next to the
 repository, and do not put scratch into `docs/` or `openspec/`: tracked prose is
 for what the repository promises, not for what one session found out.
 
