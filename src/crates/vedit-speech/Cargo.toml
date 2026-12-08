@@ -17,6 +17,10 @@ description = "Chinese speech transcription for the vedit workflow: the model bu
 concat-infer = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+# `sha256` is `sha2`'s: `concat-host` links the same crate for the same check on
+# a finished download, so this crate reuses it instead of carrying its own
+# compression function.
+sha2 = "0.10"
 thiserror.workspace = true
 
 [features]
