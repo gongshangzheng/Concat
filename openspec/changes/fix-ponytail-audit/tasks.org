@@ -172,7 +172,7 @@ notes: ["split c8 at 5.017s, ...", "take 5.000s to 5.017s off lane t2: 1 piece(s
 注意 `Rem
 Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-2/.orch/report/efb0e944-230a-48d3-b00c-5236838971ea.md (10503 bytes, 160 lines)
 
-* DOING M3 API 写沙箱与模板边界
+* DONE M3 API 写沙箱与模板边界
 :PROPERTIES:
 :ID: 1bc64a4e-dba5-4f14-8ed9-0f1bb35c2a5f
 :FILES: src/crates/concat-api/src/lib.rs src/crates/vedit-templates/src/lib.rs
@@ -191,8 +191,16 @@ Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-2/.orch/repo
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 三条各有红→绿用例或 REJECTED 反例；越界写被拒、穿越字体名被拒、外来 job id 不取消他人导出；`cargo test -p concat-api` 绿。
+** Evidence
+*** [PASS] 2026-12-08T09:13:58.497Z merged; planner re-ran the crate's tests (--features schema): 81 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: f6e61d34638ea56eeab6aa8431a4087649899534808a0bb633c33bfaa2df7a9e
+:RECORDED_AT: 2026-12-08T09:13:58.497Z
+:END:
+执行者 t1y4 未写 .orch/report（其 worktree 已按其改动提交为 3be484d2 并入 main，cdde1789）。planner 复核：改动为 concat-api/src/lib.rs +236、vedit-templates/src/lib.rs +60（写沙箱 writable 覆盖 project.save/speech.speak/clips.freeze/media.peaks；check_bundled_fonts 加包含性校验；cancel 校验归属）。验证命令与结果：`cargo test --profile quick -p concat-api --features schema` → exit 0，81 passed / 0 failed（/tmp/m3-schema.log）。注意：不带 --features schema 时该 crate 的测试无法编译（editorial_tests.rs:578 等三处引用 crate::contract，属既有缺陷，非本任务引入，已在 f015e922 之前就存在）。
 
-* TODO M4 语音与音频的边界与代价
+* DONE M4 语音与音频的边界与代价
 :PROPERTIES:
 :ID: 4b29b989-2ef1-4f88-a6dd-39e2b18e6c3c
 :FILES: src/crates/vedit-speech/** src/crates/vedit-audio/**
@@ -212,8 +220,37 @@ Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-2/.orch/repo
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 四条各有红→绿用例或 REJECTED 反例；短音频不 panic、depth_db<0 不 panic、NaN 不污染后续窗口；`cargo test -p vedit-speech -p vedit-audio` 绿。
+** Evidence
+*** [BLOCKED] 2026-12-08T08:26:09.930Z orch blocked: Herdr outcome: needs-human; status: message
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 4ddf08bea3de3129b78bc59152ad78777e070a881bba07bdc3183f1e35ffd5f0
+:RECORDED_AT: 2026-12-08T08:26:09.930Z
+:END:
+[orch:4b29b989-2ef1-4f88-a6dd-39e2b18e6c3c:blocked:t1yk]
+Outcome: needs-human
+Terminal: t1yk
+Permission block (host-blocked): Herdr outcome: needs-human; status: message
+(no terminal output) Herdr worker executor-4-fix-ponytail-audit finished with outcome needs-human. Role 'executor' defaults to a pane-less background helper (no terminal.keep or pane.rename). hc read returned no terminal output.
+Permission request: task=id:4b29b989-2ef1-4f88-a6dd-39e2b18e6c3c attempt="fix-ponytail-audit-4-e9f46d87-043d-4f3e-87da-9c34a134a886" terminal="t1yk" action=unknown scope=unknown approval=unknown; no approval was given by orch.
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
 
-* TODO M5 工程生命周期与代理
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: message
+(no terminal output)
+*** [PASS] 2026-12-08T11:50:10.560Z merged; planner ran the crate tests: vedit-speech + vedit-audio green (19/22/16/3/9 passed)
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4ddf08bea3de3129b78bc59152ad78777e070a881bba07bdc3183f1e35ffd5f0
+:RECORDED_AT: 2026-12-08T11:50:10.560Z
+:END:
+执行者：codex（t1zy，pi 的 OpenCode Go 周额度耗尽后改派；agy 被用户禁止）。改动 6 个文件：ducking.rs（depth_db<0 不再 clamp(min>max) panic）、envelope.rs（单个 NaN 不再污染后续窗口，前缀和内存）、frontend.rs（帧数不足时不再无符号下溢）、sha256.rs（189 行手写实现换成已有的 sha2 依赖，−138 行）、Cargo.toml/Cargo.lock。四条新用例：a_negative_depth_leaves_the_bgm_alone_instead_of_panicking、one_nan_sample_does_not_poison_the_windows_after_it、a_one_or_two_frame_clip_splices_instead_of_underflowing、a_streamed_file_matches_the_bytes_in_one_piece。验证：cargo test --profile quick -p vedit-speech -p vedit-audio → exit 0，日志 nvy590（136.9 s）。
+
+* DOING M5 工程生命周期与代理
 :PROPERTIES:
 :ID: 1d5ecb9f-1ddf-4db9-88cf-4ef6596c1293
 :FILES: src/crates/concat/src/studio/project_files.rs src/crates/concat-host/src/proxy.rs
@@ -231,6 +268,25 @@ Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-2/.orch/repo
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 两条各有红→绿用例或 REJECTED 反例；切项目后 analysis 重置、sweep 不删在写分片。
+** Evidence
+*** [BLOCKED] 2026-12-08T08:26:45.304Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 807dd7e3dff880ae4735b48f460178c1ec54a9ce8cc6d45b22e788f03e336eec
+:RECORDED_AT: 2026-12-08T08:26:45.304Z
+:END:
+[orch:1d5ecb9f-1ddf-4db9-88cf-4ef6596c1293:blocked:t1ym]
+Outcome: success
+Terminal: t1ym
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
 
 * DONE M6 导出拒绝坏输入
 :PROPERTIES:
