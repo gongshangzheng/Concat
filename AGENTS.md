@@ -60,6 +60,37 @@ builds the same tree clean - measured on 1.3's branch, 282 + 5 tests then green.
 Both this and the `0xc0000409` abort above are the same lesson: on this machine,
 look at the build environment before believing a compile or link error.
 
+### Building in a worktree
+
+A worktree gets its own `src/target`; **do not point workers at the main
+checkout's target directory**. Two reasons, both measured on the 16 GB Mac:
+
+- cargo's artifact lock is a file lock: one build at a time per target. A
+  `concat` test binary — Slint, Skia, wgpu and whisper linked together at
+  `codegen-units=256` — took **49 minutes at 8 % CPU** while holding that lock,
+  and three other `cargo` runs sat at **0 % CPU** for the same 50 minutes
+  reading `Blocking waiting for file lock on artifact directory`. Nothing looked
+  busy; everything was parked.
+- fingerprints and dep-info record absolute paths, so an APFS clone
+  (`cp -c -R`) of one worktree's target into another does not warm it: the
+  paths differ and cargo rebuilds anyway. A cloned target buys disk, not time.
+
+So the rule is: **verify in proportion to the change**. A crate-level fix runs
+that crate's tests:
+
+```sh
+bash scripts/orch-gate.sh check     # types only, no codegen, no test binaries
+bash scripts/orch-gate.sh test      # the merged vedit-*/host/speech crates, --lib
+bash scripts/orch-gate.sh verify    # the above plus the bundled-font test
+bash scripts/orch-gate.sh verify --with-concat   # and the window's own tests
+```
+
+`--with-concat` is the one verb that builds the window's test binary: ask for it
+by name, run it in the main checkout, and put it in the background
+(`job_start`), because it owns the lock for half an hour. Editing `save.rs` and
+waiting 49 minutes for `concat`'s tests is the mistake this section exists to
+stop.
+
 ### Reclaiming build output
 
 `target/` is build output and is never hoarded. Measured on the Mac checkout:

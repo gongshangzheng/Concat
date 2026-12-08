@@ -12,7 +12,7 @@
 #    (`cargo check`, no codegen) and runs the tests it has, and leaves the full
 #    binary build to whoever needs a runnable app.
 #
-# Usage: scripts/orch-gate.sh build|typecheck|verify
+# Usage: scripts/orch-gate.sh build|typecheck|check|test|verify [--with-concat]
 
 set -euo pipefail
 
@@ -104,9 +104,32 @@ case "${1:-}" in
     else
       echo "orch-gate: no template test in this merge; the merged crates above were checked instead"
     fi
+    if [[ "${2:-}" == "--with-concat" ]]; then
+      echo "orch-gate: the window's own tests were asked for; this is the 40 minute build"
+      cargo test --profile quick -p concat --lib
+    else
+      echo "orch-gate: the window's tests were not run; pass --with-concat when a merge touches src/crates/concat"
+    fi
+    ;;
+  check)
+    # Types only, no codegen and no test binaries: what a fixer runs in its own
+    # worktree when the question is "did I break the merge".
+    echo "orch-gate: check covers: ${names[*]}"
+    cargo check --profile quick "${packages[@]}"
+    ;;
+  test)
+    # The merged crates' own tests. `concat` is not among them on purpose: its
+    # test binary links Slint, Skia, wgpu and whisper, which on the 16 GB Mac
+    # measured 38-49 minutes at 8% CPU and, because it holds cargo's artifact
+    # lock, parks every other build behind it. A UI-level run is asked for
+    # explicitly with `verify --with-concat`, in the main checkout, in the
+    # background.
+    echo "orch-gate: test covers: ${names[*]}"
+    cargo check --profile quick "${packages[@]}"
+    cargo test --profile quick "${packages[@]}" --lib
     ;;
   *)
-    echo "usage: $0 build|typecheck|verify" >&2
+    echo "usage: $0 build|typecheck|check|test|verify [--with-concat]" >&2
     exit 2
     ;;
 esac
