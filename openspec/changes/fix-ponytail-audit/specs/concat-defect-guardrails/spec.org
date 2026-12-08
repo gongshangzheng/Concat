@@ -1,0 +1,116 @@
+#+TITLE: Spec Delta — concat-defect-guardrails
+
+* Purpose
+
+`ponytail-audit` 报出的缺陷不是"改完就算"：每一条要留下能拦住它回来的检查，否则下一次重构会把它带回来。本 delta 把这些检查写成要求，散文不承担这条责任。所有条目都先过后置的证据门（复现或机制读完），过不了门的不修。
+
+* ADDED Requirements
+
+** Requirement: 保存是原子的，且不得回滚
+
+系统 SHALL 在保存成功后移除遗留的等待文件；打开项目时 MUST NOT 用比项目文件更旧的内容覆盖它。
+
+*** Scenario: 一次被拒的保存之后又成功保存
+- *GIVEN* 一次保存因项目文件被占用而 Held，留下 ~<name>.new~
+- *WHEN* 之后一次保存成功，随后再次打开该项目
+- *THEN* 打开的是最新内容，且陈旧的 ~.new~ 已不存在或被判定为更旧而忽略
+
+*** Scenario: 读不懂的 sidecar 不被覆盖
+- *GIVEN* 审片反馈文件 ~review.json~ 的内容本构建读不懂
+- *WHEN* 用户或 API 试图添加一条批注
+- *THEN* 请求被拒绝，文件字节不变
+
+** Requirement: 裁剪不得差一 tick
+
+当要切的片段长度恰好等于 ~MIN_LEN~ 时，系统 SHALL 要么真的切开、要么明确拒绝；MUST NOT 生成一条不会生效的 ~SplitClips~ 而让后续 ~TrimClip~ 按"已切"的前提执行。
+
+*** Scenario: 恰好等长的片段
+- *GIVEN* 一条长度恰为 ~MIN_LEN~ 的片段
+- *WHEN* 规划一次在该片段内落刀的裁剪
+- *THEN* 规划要么不含该刀，要么含一刀且切开的长度满足同一判据；不存在"发了一条 SplitClips 但片段没变"的规划
+
+** Requirement: 字幕与转写段的匹配落在时间窗内
+
+把 cue 文本匹配到转写片段时，系统 SHALL 只采纳与 cue 自身时间窗重叠的片段；没有重叠时 MUST 返回不匹配，MUST NOT 用全时间轴最近的一段顶替。
+
+*** Scenario: 同一句话在时间轴出现两次
+- *GIVEN* 转写里同一句文本出现两次，相隔数十秒
+- *WHEN* 剪掉其中一次之后重排字幕
+- *THEN* 另一处的 cue 不受影响；被剪掉的 cue 得到"不匹配"而不是被移到别处
+
+** Requirement: 改动 cue 长度必须重算逐词时间
+
+当命令缩短或延长 cue 时，系统 SHALL 同步更新该 cue 的逐词时间，使每个词的时间落在 cue 的新区间内。
+
+*** Scenario: 只删掉 cue 内部的一个停顿
+- *GIVEN* 一条带逐词时间的 cue，其内部含一段停顿
+- *WHEN* 只删掉该停顿
+- *THEN* cue 变短，且最后一个词的时间不晚于 cue 的新结尾
+
+** Requirement: API 的写操作经过写沙箱
+
+当 API 配置了可写根（~roots~）时，任何写入磁盘的请求——包括 ~project.save~、~speech.speak~、~clips.freeze~、~media.peaks~ 与导出——MUST 先通过可写校验；越界 MUST 以 ~Refused~ 拒绝。
+
+*** Scenario: 越界写被拒绝
+- *GIVEN* 一个只允许写临时目录的 API 会话
+- *WHEN* 调用方请求把项目保存到该目录之外
+- *THEN* 返回 ~Refused~，磁盘上没有新文件
+
+** Requirement: 模板资源不得逃出模板目录
+
+校验模板字体时，系统 MUST 拒绝解析后落在模板 ~assets/~ 目录之外的路径。
+
+*** Scenario: 字体名带上级目录
+- *GIVEN* 一份字体路径写成 ~assets/../../etc/passwd~ 的模板
+- *WHEN* 实例化该模板
+- *THEN* 请求被拒绝，错误里不回显宿主机上的任何文件内容
+
+** Requirement: 取消只针对调用方自己的任务
+
+取消后台任务时，系统 MUST 校验该任务属于调用方；MUST NOT 因为名字相同就取消共享的导出或分析服务。
+
+*** Scenario: 拿别人的任务 id 取消
+- *GIVEN* 桌面窗口正在导出一个工程
+- *WHEN* 一个 socket 客户端用同一个任务 id 请求取消
+- *THEN* 导出继续；请求得到拒绝或 ~NotFound~
+
+** Requirement: 音频处理的输入域闭合
+
+帧数不足以构成一帧、~depth_db~ 为负、样本含 ~NaN~ 时，系统 SHALL 返回错误或明确降级；MUST NOT panic，MUST NOT 让一个坏样本污染其后所有窗口。
+
+*** Scenario: 短音频与负深度
+- *GIVEN* 一段 25–44 ms 的 16 kHz 音频，以及 ~depth_db = -3~
+- *WHEN* 分别跑前处理与 ducking
+- *THEN* 两者都不 panic；前处理补齐尾部，ducking 返回错误或按 0 dB 处理
+
+*** Scenario: 一个 NaN 样本
+- *GIVEN* 一段音频中间有单个 ~NaN~
+- *WHEN* 计算响度包络
+- *THEN* 后续窗口仍然是有限值，不出现整段静音
+
+** Requirement: 正在写的文件不被清理扫描删除
+
+代理转码写临时分片时，系统 MUST 让清理扫描看见该文件；扫描 MUST NOT 删除正在写入的文件。
+
+*** Scenario: 转码中途扫描
+- *GIVEN* 一次代理转码正在进行，分片已落盘未改名
+- *WHEN* 清理扫描运行
+- *THEN* 分片仍在，转码完成后 rename 成功
+
+** Requirement: 门禁覆盖范围来自构建事实
+
+合并门禁检查哪些 crate，MUST 由 ~cargo metadata~ 推导；MUST NOT 由脚本里手写的名单决定。
+
+*** Scenario: 新增了一个 crate
+- *GIVEN* 合并带入一个此前未被门禁检查的 crate
+- *WHEN* 跑门禁的 ~typecheck~ 动词
+- *THEN* 该 crate 被检查；把它的编译错误引入时门禁变红
+
+** Requirement: 脚本不得在失败时报成功
+
+模型镜像与冒烟脚本在分片下载或哈希失败时 MUST 以非零状态收尾；MUST NOT 打印 PASS。
+
+*** Scenario: 分片参数正确性
+- *GIVEN* 一个大于分片阈值的模型资产
+- *WHEN* 跑镜像脚本的下载路径
+- *THEN* 分片的起始/结束偏移与截止时间都落在正确位置；失败时脚本非零退出

@@ -1,0 +1,130 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO M1 数据与 sidecar 不丢东西
+:PROPERTIES:
+:ID: 832ae3de-d38e-4303-8389-234a71979564
+:FILES: src/crates/concat-doc/src/save.rs src/crates/concat/src/panes/review.rs
+:RESOURCES: save-review
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #1 陈旧 .new 使下次打开静默回滚（数据丢失，最高优先）
+- #5 不可读 review.json 被覆盖（store() 无只读门）
+- #14 裸相对文件名保存后 flush_folder("") 报失败
+
+证据门怎么过：save.rs 写一条能红的用例：一次 Held 保存留下 .new，随后一次成功保存，再次 open 必须拿到**新**内容（现在拿到旧的）。review.rs 写一条：sidecar 是不可读文本时 add/store 拒绝，且文件字节不变。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M2 口播裁剪语义不再差一 tick
+:PROPERTIES:
+:ID: efb0e944-230a-48d3-b00c-5236838971ea
+:FILES: src/crates/vedit-editorial/** src/crates/concat-doc/src/commands/clips.rs
+:RESOURCES: editorial
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #2 MIN_LEN 边界 < vs <= 导致 SplitClips 空操作后误裁
+- #3 captions::matched 无重叠/距离上限，误认 60 秒处同文本
+- #4 删停顿只 TrimClip，title.words 落在新尾端之外
+- #16 词表自荐自己、| case 下 0.90 分支不可达
+
+证据门怎么过：#2 造两刀之间恰好 MIN_LEN 的素材；#3 造同文本出现两次的 transcript 并剪掉其中一次；#4 造 cue 内含停顿、只删停顿；#16 造 was==correct 与仅大小写差异两种输入。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M3 API 写沙箱与模板边界
+:PROPERTIES:
+:ID: 1bc64a4e-dba5-4f14-8ed9-0f1bb35c2a5f
+:FILES: src/crates/concat-api/src/lib.rs src/crates/vedit-templates/src/lib.rs
+:RESOURCES: api-sandbox
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #7 project.save / speech.speak / clips.freeze / media.peaks 绕过 writable
+- #8 check_bundled_fonts 的 assets/../../ 路径穿越
+- #13 cancel(job) 取消共享服务而不校验归属
+
+证据门怎么过：三条都要能红：设 roots 为临时目录后请求写外部路径应被拒；模板字体名 assets/../../x 应被拒；给一个不属于自己的 job id 不得取消 export。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M4 语音与音频的边界与代价
+:PROPERTIES:
+:ID: 4b29b989-2ef1-4f88-a6dd-39e2b18e6c3c
+:FILES: src/crates/vedit-speech/** src/crates/vedit-audio/**
+:RESOURCES: audio-speech
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #9 apply_lfr 内层减法下溢（短音频）
+- #17 ducking 在 depth_db < 0 时 clamp(min>max) panic
+- #19 vedit-speech/sha256.rs 与 sha2 依赖重复
+- #20 包络前缀和 2× 内存、NaN 污染后续窗口
+
+证据门怎么过：#9 用 400–719 样本的 16 kHz 音频跑 apply_lfr（debug 下现在 panic，修后不 panic 且尾部补齐）；#17 depth_db = -3.0 跑一次；#20 一个 NaN 样本后所有窗口不得全变 -120 dB。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M5 工程生命周期与代理
+:PROPERTIES:
+:ID: 1d5ecb9f-1ddf-4db9-88cf-4ef6596c1293
+:FILES: src/crates/concat/src/studio/project_files.rs src/crates/concat-host/src/proxy.rs
+:RESOURCES: studio-host
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #6 release_project 不重置 analysis/review（切项目后分析卡死、旧转写误剪新项目）
+- #10 sweep 删掉正在编码的 .part.mp4
+
+证据门怎么过：#6 打开项目 A 起分析、切到 B，断言 analysis 已重置且 job 被取消；#10 让 write() 停在写出 .part.mp4 的位置再调 sweep，断言文件仍在。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M6 导出拒绝坏输入
+:PROPERTIES:
+:ID: 03f3c7ca-4d6e-4680-9f94-46beb04d3ba7
+:FILES: src/crates/concat-export/**
+:RESOURCES: export
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #15 负时长 clip 未拦、超大 track 序号直接分配（panic / OOM）
+- #14 导出侧对裸相对输出路径的目录处理
+
+证据门怎么过：反序列化一条负时长 clip 与一条 track 很大的请求，断言返回错误而不是 panic/OOM；裸文件名输出应成功。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+
+* TODO M7 脚本与门禁不再说谎
+:PROPERTIES:
+:ID: 75c5f46e-efd4-4aa7-8930-2cee3237b93b
+:FILES: models/mirror.sh scripts/orch-gate.sh experiments/e2e/run.ps1 scripts/windows-edited-export.ps1 scripts/windows-zh-smoke.ps1
+:RESOURCES: scripts
+:END:
+
+本条目的清单（每条必须先过证据门）：
+
+- #11 mirror.sh 分片实参错位却报 PASS
+- #12 orch-gate.sh crate 名单手写、缺 vedit-speech、has_package 精确匹配失效
+- #18 run.ps1 仍用 Get-FileHash（兄弟脚本已修）
+
+证据门怎么过：#11 用本地 http 服务 + 一个 >16 MiB 的假资产跑分片路径；#12 断言 gate 覆盖 vedit-speech（或改成从 cargo metadata 推导后跑一遍 verify）；#18 在 PowerShell 5.1 裸壳里跑 run.ps1 的哈希函数。
+
+只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
+闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。

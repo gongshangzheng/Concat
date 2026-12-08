@@ -1,0 +1,42 @@
+#+TITLE: Proposal — 把 ponytail-audit 的 20 条逐条核实后修掉
+
+* Why
+
+2026-12-08 用 agy（Gemini 4 Neon）跑 `ponytail-audit` 审这个仓库，报了 55 条候选、Top 20
+（12 Must / 6 Should / 2 Nice）。审计报告是**自述**，不是事实：这一轮已经出现过两种偏差——
+一条我浅读后误判为"设计如此"，读全三条路径后确认是**数据回滚**；另一条的 `create_dir_all("")`
+断言实测为假（返回 `Ok(())`），真正的缺陷在它旁边（`File::open("")`）。
+
+所以本变更不做"照单全修"，而是：**每条先过证据门（复现，或把机制读到因果链），过不了门的不改**，
+并把能变成测试的变成测试。20 条里 15 条已确认、3 条部分成立、2 条被改写了说法。
+
+* What changes
+
+七个任务，按文件所有权切分，彼此不重叠：
+
+1. **数据与 sidecar**（`concat-doc/save.rs`、`panes/review.rs`）：陈旧 `.new` 导致的静默回滚、
+   不可读 `review.json` 被覆盖、裸相对路径保存后 `flush_folder("")` 失败。
+2. **口播裁剪语义**（`vedit-editorial`、`concat-doc/commands/clips.rs`）：`MIN_LEN` 边界不一致、
+   `captions::matched` 无重叠/距离上限、删停顿不更新 `title.words`、词表自荐与不可达分支。
+3. **API 与模板的边界**（`concat-api/lib.rs`、`vedit-templates/lib.rs`）：写沙箱绕过、字体路径穿越、
+   `cancel(job)` 误杀共享任务。
+4. **语音与音频**（`vedit-speech`、`vedit-audio`）：短音频下溢、`clamp(min>max)` panic、
+   重复的 SHA-256、包络前缀和的 2× 内存与 NaN 污染。
+5. **工程生命周期**（`studio/project_files.rs`、`concat-host/proxy.rs`）：切项目不重置分析/审片、
+   `sweep` 删掉正在编码的 `.part.mp4`。
+6. **导出**（`concat-export`）：负时长不拦、超大 `track` 直接分配。
+7. **脚本与门禁**（`models/mirror.sh`、`scripts/orch-gate.sh`、三份 Windows 脚本）：分片参数错位却报 PASS、
+   门禁 crate 名单手写漏 `vedit-speech`、`Get-FileHash` 的修复漂移。
+
+* Non-goals
+
+- 不重构、不动公共 API 形状、不改 `openspec/**` 与 `AGENTS.md`。
+- 不修 `ponytail-audit` 的 Should/Nice 之外的其余 35 条候选（另开变更）。
+- 不"顺手"改 `create_dir_all("")`（实测无缺陷）。
+
+* Impact
+
+- 行为：保存不再回滚；裁剪边界不再差一 tick；API 写操作进沙箱；代理转码不再被扫掉。
+- 风险：`captions::matched` 加重叠约束后，历史项目里"文本出现两次"的 cue 可能不再命中——
+  需要一条既有工程的回归样本。
+- 门禁：`scripts/orch-gate.sh` 的 crate 名单改成从 `cargo metadata` 推导，列表不再手写。
