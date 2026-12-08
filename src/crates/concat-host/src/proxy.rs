@@ -218,8 +218,8 @@ fn set_progress(media: &str, done: Option<f32>) {
 /// Removes the proxies under `project` that `keep` does not name: the
 /// copies of media no longer in the project, or read as a range they no
 /// longer are. Nothing else sweeps this folder, and there is a proxy of
-/// every video the project ever held (audit 2026-09-23, #15). One being written is left for its writer.
-/// Returns how many files went.
+/// every video the project ever held (audit 2026-09-23, #15). One being written is left for its writer, and so is
+/// the file that writer is writing ([`partial_of`]). Returns how many files went.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let dir = project.join("cache").join("proxy");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -231,15 +231,47 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "mp4")
-            && !keep.contains(&path)
-            && !writing.contains(&path)
-            && std::fs::remove_file(&path).is_ok()
-        {
+        if !path.extension().is_some_and(|extension| extension == "mp4") {
+            continue;
+        }
+        // A copy being written is not its target's name yet: it is
+        // [`partial_of`]'s, which keeps the `mp4` extension the muxer needs,
+        // so the extension says nothing about whether the bytes are whole -
+        // and `writing` names the target, never that file. A sweep matching
+        // the extension alone deleted the encoder's output under it, the
+        // rename that puts it in place then failed, and the proxy was lost
+        // (audit 2026-12-08, #10). A partial file whose target nobody is
+        // writing is a write that died: it goes with the rest of the cache.
+        let target = whole_of(&path);
+        if keep.contains(&path) || writing.contains(&path) || writing.contains(&target) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }
     removed
+}
+
+/// The name a proxy's bytes are written under until they are whole: the
+/// target's, with `part` in place of its extension - still an `mp4`, so the
+/// muxer knows the format it writes.
+fn partial_of(target: &Path) -> PathBuf {
+    target.with_extension("part.mp4")
+}
+
+/// The proxy a file in the folder belongs to: the encoder's output for a
+/// proxy ([`partial_of`]'s name) belongs to that proxy, and every other file
+/// is its own. [`sweep`] needs it because a half-written copy carries the
+/// same `mp4` extension as a whole one.
+fn whole_of(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return path.to_path_buf();
+    };
+    match name.strip_suffix(".part.mp4") {
+        Some(stem) => path.with_file_name(format!("{stem}.mp4")),
+        None => path.to_path_buf(),
+    }
 }
 
 /// Writes the proxy of `source`, read as `range`, at `size` to `target`:
@@ -270,7 +302,7 @@ pub fn write(
     }
     // Written beside the target under a name the muxer still knows the
     // format of, and moved into place only when whole.
-    let partial = target.with_extension("part.mp4");
+    let partial = partial_of(target);
     let options = DecodeOptions::default()
         .scaled_to(width, height)
         .in_software()
@@ -582,6 +614,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A sweep keeps what is named and what is being written - the target
+    /// *and* the file the encoder is writing for it. Those two are not the
+    /// same name: `write` puts the bytes in `X.part.mp4` and renames them to
+    /// `X.mp4` when they are whole, so the half-written file carries the
+    /// `mp4` extension a sweep matched on and was deleted under its writer
+    /// (audit 2026-12-08, #10). A partial whose writer is gone is a write
+    /// that died, and goes with the rest.
     #[test]
     fn a_sweep_keeps_what_is_named_and_what_is_being_written() {
         let scratch =
@@ -591,8 +630,16 @@ mod tests {
         let kept = dir.join("1111111111111111.mp4");
         let stale = dir.join("2222222222222222.mp4");
         let busy = dir.join("3333333333333333.mp4");
-        let partial = dir.join("4444444444444444.mp4.part");
-        for file in [&kept, &stale, &busy, &partial] {
+        // What the encoder writes while it writes: same extension, another
+        // name, which is the whole of the bug.
+        let part = partial_of(&busy);
+        let orphan = partial_of(&stale);
+        let other = dir.join("4444444444444444.mp4.part");
+        assert_eq!(part.extension(), Some(std::ffi::OsStr::new("mp4")));
+        assert_eq!(whole_of(&part), busy, "a partial belongs to its target");
+        assert_eq!(whole_of(&busy), busy, "a whole one is its own");
+        assert_eq!(whole_of(&other), other, "another name is its own");
+        for file in [&kept, &stale, &busy, &part, &orphan, &other] {
             std::fs::write(file, b"x").expect("writes");
         }
         writing()
@@ -600,9 +647,18 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(busy.clone());
         let keep: HashSet<PathBuf> = [kept.clone()].into_iter().collect();
-        assert_eq!(sweep(&scratch, &keep), 1);
-        assert!(kept.is_file() && busy.is_file() && partial.is_file());
-        assert!(!stale.is_file());
+        let removed = sweep(&scratch, &keep);
+        assert!(
+            part.is_file(),
+            "the encoder's output stayed where its writer left it"
+        );
+        assert!(kept.is_file() && busy.is_file(), "named and named-again");
+        assert!(other.is_file(), "a name that is not a proxy is not swept");
+        assert!(!stale.is_file() && !orphan.is_file(), "stale copies go");
+        assert_eq!(
+            removed, 2,
+            "the stale copy and the write that died, and nothing else"
+        );
         writing()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
