@@ -26,16 +26,63 @@ cd src
 export CARGO_INCREMENTAL=0
 export CARGO_BUILD_JOBS="${ORCH_CARGO_JOBS:-4}"
 
-has_package() {
-  cargo metadata --no-deps --format-version 1 2>/dev/null | tr ',' '\n' | grep -qxF "\"name\":\"$1\""
+# Which crates the gate covers: every `vedit-*` crate the merged tree has, plus
+# the two host crates whose tests carry the evidence for them. This used to be
+# a list written out by hand, and it still said `vedit-templates
+# vedit-editorial vedit-audio` after `vedit-speech` had landed, so a merge could
+# add a crate and no gate would ever look at it. The list now comes from the
+# metadata `cargo` itself resolves, and is filtered by role rather than
+# enumerated.
+#
+# The derivation also has to be robust: the old test grepped one exact line of
+# compact JSON (`"name":"concat-host"`), but `tr ',' '\n'` leaves the `{` that
+# opens the package object on that same line, so nothing ever matched and every
+# stage silently lost its `-p` arguments. `cargo check` with no `-p` then checks
+# the whole workspace, Slint/Skia window included - the slow build this script
+# exists to avoid.
+workspace_packages() {
+  cargo metadata --no-deps --format-version 1 2>/dev/null |
+    python3 -c '
+import json
+import sys
+
+try:
+    packages = json.load(sys.stdin)["packages"]
+except ValueError:
+    sys.exit("orch-gate: cargo metadata printed no JSON to read")
+print("\n".join(sorted({package["name"] for package in packages})))
+'
 }
 
+command -v python3 >/dev/null || {
+  echo "orch-gate: python3 is not on PATH; it is what turns cargo metadata into the crate list" >&2
+  exit 1
+}
+
+members="$(workspace_packages)" || {
+  echo "orch-gate: cargo metadata failed; the gate cannot say which crates this merge brought" >&2
+  exit 1
+}
+[[ -n "$members" ]] || {
+  echo "orch-gate: cargo metadata listed no packages" >&2
+  exit 1
+}
+
+has_package() {
+  printf '%s\n' "$members" | grep -qxF -- "$1"
+}
+
+names=()
 packages=()
-for name in concat-host concat-speech vedit-templates vedit-editorial vedit-audio; do
-  if has_package "$name"; then
-    packages+=(-p "$name")
-  fi
-done
+while IFS= read -r name; do
+  [[ -n "$name" ]] || continue
+  names+=("$name")
+  packages+=(-p "$name")
+done < <(printf '%s\n' "$members" | grep -E '^(vedit-.*|concat-host|concat-speech)$' || true)
+if ((${#packages[@]} == 0)); then
+  echo "orch-gate: the merged tree has no vedit-*/concat-host crate to gate" >&2
+  exit 1
+fi
 
 case "${1:-}" in
   build)
@@ -43,14 +90,19 @@ case "${1:-}" in
     cargo check --profile quick -p concat
     ;;
   typecheck)
+    echo "orch-gate: typecheck covers: ${names[*]}"
     cargo check --profile quick "${packages[@]}"
     ;;
   verify)
+    # The merged crates are checked first, so this stage names every crate the
+    # merge brought - `vedit-speech` included, which the handwritten list had
+    # been missing since it landed.
+    echo "orch-gate: verify covers: ${names[*]}"
+    cargo check --profile quick "${packages[@]}"
     if has_package vedit-templates; then
       cargo test --profile quick -p concat-host --test templates_bundled_fonts
     else
-      echo "orch-gate: no template test in this merge; checking the merged crates instead"
-      cargo check --profile quick "${packages[@]}"
+      echo "orch-gate: no template test in this merge; the merged crates above were checked instead"
     fi
     ;;
   *)

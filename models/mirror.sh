@@ -190,18 +190,38 @@ file_size() {
 # as parallel byte ranges into part files and joined afterwards: still a
 # download from the release, still checked against the digest below, and a
 # part resumed is a part not fetched again.
+#
+# One byte range of that asset, and the reason it ended, in "$dir/$index.status":
+# `ok`, `timeout`, or `range` (the worker never accepted the geometry it was
+# given). The caller needs that reason because the two failures are not the
+# same thing: a part that ran out of time is a network shortfall to record, and
+# a part that was never asked for the right bytes is a bug in this script - one
+# that used to be recorded as a shortfall and then reported as a PASS.
+#
+# The arguments are (url, dir, index, start, end, deadline). They are passed in
+# over `bash -c`, which reads them back by position: a caller that hands
+# `deadline` where `index` belongs fetches nothing, and its worker still exits
+# 0.
 fetch_range() {
   local url="$1" dir="$2" index="$3" start="$4" end="$5" deadline="$6"
-  local part="$dir/$index"
+  local part="$dir/$index" status="$dir/$index.status"
   local want=$(( end - start + 1 )) have
+  printf 'range\n' >"$status"
+  if (( want <= 0 )); then
+    return 1
+  fi
   while (( $(date +%s) < deadline )); do
     have=0
     [[ -f "$part" ]] && have=$(file_size "$part")
-    (( have >= want )) && return 0
+    if (( have >= want )); then
+      printf 'ok\n' >"$status"
+      return 0
+    fi
     curl -sSL --fail --http1.1 --connect-timeout 15 \
       --speed-limit 1024 --speed-time 45 --max-time 240 \
       -r "$(( start + have ))-$end" "$url" >>"$part" || sleep 2
   done
+  printf 'timeout\n' >"$status"
   return 1
 }
 export -f fetch_range
@@ -235,21 +255,47 @@ fetch_asset() {
     start=$(( end + 1 ))
     index=$(( index + 1 ))
   done
+  # The line xargs appends after the script is the plan's own fields, so the
+  # positional map is $0/$1 = url, directory; $2 = deadline; $3/$4/$5 = index,
+  # start, end. fetch_range wants (url, dir, index, start, end, deadline): two
+  # of these used to swap places here, and every worker then got the epoch
+  # number as its part index, fetched nothing, and was counted as a slow
+  # network by the shortfall check below.
   printf '%s\n' "${jobs[@]}" |
-    xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" $2 $3 $4 $5' "$url" "$dir" "$deadline" ||
+    xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" "$3" "$4" "$5" "$2"' "$url" "$dir" "$deadline" ||
     true
-  # Every part has to be exactly its own length, or the join is nonsense.
-  local i full=1 part_start=0
+  # Every part has to be exactly its own length, or the join is nonsense. The
+  # status says which kind of trouble this was: a part that timed out is the
+  # network's, and the caller records it as a shortfall and carries on; a part
+  # the workers were never given the right bytes for (or one that came back the
+  # wrong length) is this script's own mistake, and it ends the run instead of
+  # turning into a PASS with a footnote.
+  local i part_start part_end want_part have status short=0
   for (( i = 0; i < index; i++ )); do
     part_start=$(( i * chunk ))
-    local part_end=$(( part_start + chunk - 1 ))
+    part_end=$(( part_start + chunk - 1 ))
     (( part_end >= want )) && part_end=$(( want - 1 ))
-    if [[ ! -f "$dir/$i" ]] || (( $(file_size "$dir/$i") != part_end - part_start + 1 )); then
-      full=0
-      break
-    fi
+    want_part=$(( part_end - part_start + 1 ))
+    status="$(cat "$dir/$i.status" 2>/dev/null || echo missing)"
+    case "$status" in
+      ok)
+        have=0
+        [[ -f "$dir/$i" ]] && have=$(file_size "$dir/$i")
+        if (( have != want_part )); then
+          rm -rf "$dir"
+          fail "sharded download of $(basename "$out"): part $i holds $have bytes, the plan says $want_part (bytes $part_start-$part_end)"
+        fi
+        ;;
+      timeout)
+        short=1
+        ;;
+      *)
+        rm -rf "$dir"
+        fail "sharded download of $(basename "$out"): part $i (bytes $part_start-$part_end) ended with status '$status', so the ranges the workers were given are not this plan's"
+        ;;
+    esac
   done
-  if (( ! full )); then
+  if (( short )); then
     echo "    gave up on $(basename "$out") after ${DOWNLOAD_TIMEOUT}s" >>"$REPORT"
     rm -rf "$dir"
     return 1
