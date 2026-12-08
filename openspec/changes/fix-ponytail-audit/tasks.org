@@ -519,3 +519,33 @@ index = deadline(约 1.7e9)   start = index(0/1/2)   end = start(0/8388608/16777
 旧的校验只看 part 文件长度（不存在 → `full=0`），于是 `fetch_asset` 返回 1，
 调用方把它当作"网络太慢"记进 `short[]`
 Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-7/.orch/report/75c5f46e-efd4-4aa7-8930-2cee3237b93b.md (17684 bytes, 307 lines)
+
+* DONE M8 比 tick 还细的速率不是速率
+:PROPERTIES:
+:ID: 388242fb-31e3-4f51-8036-68c15f29050a
+:FILES: src/crates/concat-doc/src/time.rs
+:RESOURCES: rate-grid
+:END:
+
+由 R2（engineering reviewer）的**反例搜索**发现，不是人眼审出来的：`Rate::new(705_600_001, 1)`
+让网格塌陷——`frame_start(0)` 与 `frame_start(1)` 落在同一个 tick，`frame_at(frame_start(k))` 返回 `k+1`。
+文件里速率就是两个整数，分母可以到 `u32::MAX`，所以这个形态是可达的。
+
+- 反例：`Rate::new(705_600_001, 1)` 网格塌陷（真跑出来的，不是推演）
+- 修法：`Rate::new` 在 `num > TICKS_PER_SECOND * den` 时返回 `RateError::FinerThanATick`
+- 副作用（记账）：原有两个用 `Rate::new(u32::MAX, 1)` 测 128 位极值的用例改用边界速率
+  `Rate::new(705_600_000, 1)`（一帧一 tick，仍是 76 位乘积），"一 tick 内挤 6 帧"的覆盖面
+  随该状态一起消失——它现在是非法状态。
+
+证据门：红→绿。红＝去掉那三行守卫时 `a_rate_finer_than_the_tick_is_refused` 失败
+（`assertion failed: Rate::new(705_600_001, 1).is_err()`）；绿＝带守卫时全量 `-p concat-doc` 92 lib + 237 通过。
+** Acceptance Criteria
+红→绿成立：移除守卫时 a_rate_finer_than_the_tick_is_refused 失败，恢复后 cargo test -p concat-doc 全绿（92 lib + 237）；非法速率被 Rate::new 与 serde 双双拒绝；边界速率（num=TICKS_PER_SECOND, den=1）仍可用且 frame_len=1；只改 time.rs。
+** Evidence
+*** [PASS] 2026-12-08T13:06:32.954Z red->green proven by the planner; 92 lib + 237 doc tests green
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: df3cc0cbd03c70b3c3cae139c471112ddb8b90817ff2c68f08fae0c8dd042dd1
+:RECORDED_AT: 2026-12-08T13:06:32.954Z
+:END:
+执行者：t1ww（R2 reviewer）。修法：Rate::new 在 num > TICKS_PER_SECOND*den 时 Err(RateError::FinerThanATick)，新增枚举项与 Display。planner 亲自复现：临时移除那三行守卫 → a_rate_finer_than_the_tick_is_refused FAILED（assertion failed: Rate::new(705_600_001, 1).is_err()）；恢复守卫 → cargo test -p concat-doc --lib 92 passed、全量 329 passed。仅改 time.rs。副作用记账：两个 u32::MAX 极值用例改为边界速率 705_600_000/1，'一 tick 内挤 6 帧'的覆盖随该非法状态消失。
