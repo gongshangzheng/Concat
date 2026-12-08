@@ -19,7 +19,7 @@
 证据门怎么过：save.rs 写一条能红的用例：一次 Held 保存留下 .new，随后一次成功保存，再次 open 必须拿到**新**内容（现在拿到旧的）。review.rs 写一条：sidecar 是不可读文本时 add/store 拒绝，且文件字节不变。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M2 口播裁剪语义不再差一 tick
 :PROPERTIES:
@@ -38,7 +38,7 @@
 证据门怎么过：#2 造两刀之间恰好 MIN_LEN 的素材；#3 造同文本出现两次的 transcript 并剪掉其中一次；#4 造 cue 内含停顿、只删停顿；#16 造 was==correct 与仅大小写差异两种输入。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M3 API 写沙箱与模板边界
 :PROPERTIES:
@@ -56,7 +56,7 @@
 证据门怎么过：三条都要能红：设 roots 为临时目录后请求写外部路径应被拒；模板字体名 assets/../../x 应被拒；给一个不属于自己的 job id 不得取消 export。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M4 语音与音频的边界与代价
 :PROPERTIES:
@@ -75,7 +75,7 @@
 证据门怎么过：#9 用 400–719 样本的 16 kHz 音频跑 apply_lfr（debug 下现在 panic，修后不 panic 且尾部补齐）；#17 depth_db = -3.0 跑一次；#20 一个 NaN 样本后所有窗口不得全变 -120 dB。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M5 工程生命周期与代理
 :PROPERTIES:
@@ -92,7 +92,7 @@
 证据门怎么过：#6 打开项目 A 起分析、切到 B，断言 analysis 已重置且 job 被取消；#10 让 write() 停在写出 .part.mp4 的位置再调 sweep，断言文件仍在。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M6 导出拒绝坏输入
 :PROPERTIES:
@@ -109,7 +109,7 @@
 证据门怎么过：反序列化一条负时长 clip 与一条 track 很大的请求，断言返回错误而不是 panic/OOM；裸文件名输出应成功。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 
 * TODO M7 脚本与门禁不再说谎
 :PROPERTIES:
@@ -127,4 +127,4 @@
 证据门怎么过：#11 用本地 http 服务 + 一个 >16 MiB 的假资产跑分片路径；#12 断言 gate 覆盖 vedit-speech（或改成从 cargo metadata 推导后跑一遍 verify）；#18 在 PowerShell 5.1 裸壳里跑 run.ps1 的哈希函数。
 
 只改本任务 :FILES: 内的文件；不重构、不动公共 API 形状、不改 openspec/** 与 AGENTS.md。
-闸门：`source .cargo-env.sh`、`CARGO_BUILD_JOBS=2`、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
