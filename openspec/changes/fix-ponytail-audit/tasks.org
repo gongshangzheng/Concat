@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING M1 数据与 sidecar 不丢东西
+* DONE M1 数据与 sidecar 不丢东西
 :PROPERTIES:
 :ID: 832ae3de-d38e-4303-8389-234a71979564
 :FILES: src/crates/concat-doc/src/save.rs src/crates/concat/src/panes/review.rs
@@ -22,8 +22,59 @@
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 三条各有红→绿用例或 REJECTED 反例；陈旧 .new 不再回滚、不可读 sidecar 字节不变、裸相对名保存成功；cargo test -p concat-doc 绿
+** Evidence
+*** [PASS] 2026-12-08T08:21:49.591Z executor report + planner's own test run on the merged tree
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b3c385b459d64ad5af0baeef1142bdf5a8e08611ca7bf5cc4ae23ad4eb724930
+:RECORDED_AT: 2026-12-08T08:21:49.591Z
+:END:
+# Executor report — M1 数据与 sidecar 不丢东西
 
-* DOING M2 口播裁剪语义不再差一 tick
+Task: `832ae3de-d38e-4303-8389-234a71979564` (position 1), change `fix-ponytail-audit`
+Branch: `orch/fix-ponytail-audit/1`
+Scope touched: `src/crates/concat-doc/src/save.rs`, `src/crates/concat/src/panes/review.rs` only
+(`git status --short` lists exactly these two files).
+
+## Verdict per audited item
+
+All three items reproduced red, fixed minimally, and re-run green. No item needed `REJECTED`.
+
+### #1 陈旧 .new 使下次打开静默回滚 (data loss) — FIXED
+
+Mechanism read end to end and confirmed in code:
+
+- `save_on` writes `<name>.saving-<pid>`, flushes, reads back, then `swap_in`.
+- `swap_in` renames the checked file over the project's file, and **never removed a
+  `<name>.new` left by an earlier `Held` save**.
+- `open_on` adopts *any* existing `<name>.new` unconditionally (`if disk.exists(&waiting)`
+  → `adopt_on`), so the next open rolled the project back to the older held save.
+
+Fix (`save.rs`, `swap_in`, after the replace loop, before the folder flush):
+
+```rust
+    // A save that was held earlier ([`SaveError::Held`]) left its bytes
+    // beside the project as `.new`; they are older than the save just put in
+    // place, and the next [`open`] would adopt them over it, rolling the
+    // project back. They go, before the folder is flushed, so the removal
+    // lasts as the rename does.
+    disk.remove(&companion(path, ".new"));
+```
+
+Placed after the rename (so a save that is held again still has a `.new`) and before
+`flush_folder` (so the removal is made durable by the same folder flush as the rename).
+`adopt_on` passes `.new` as `ready`, where the rename has already consumed it, so the
+remove is a no-op there.
+
+Evidence (red → green), test `save::tests::a_save_after_a_held_one_does_not_roll_the_next_open_back`:
+it performs a real `Held` save (refused rename past `PATIENCE`), lets the file go, saves
+`after`, then opens and compares the opened document.
+
+- Red (fix reverted), `cargo test --profile quick -p concat-doc --lib save::`:
+  `test ... FAILED` — `"the open rolled back to t
+Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-1/.orch/report/832ae3de-d38e-4303-8389-234a71979564.md (8717 bytes, 167 lines)
+
+* DONE M2 口播裁剪语义不再差一 tick
 :PROPERTIES:
 :ID: efb0e944-230a-48d3-b00c-5236838971ea
 :FILES: src/crates/vedit-editorial/** src/crates/concat-doc/src/commands/clips.rs
@@ -62,6 +113,64 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+*** [PASS] 2026-12-08T08:21:49.823Z executor report + planner's own test run on the merged tree
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e760f0e3c669a4c1ca1072f21df3dd7e03e29cb04e68a696141a27c53179903b
+:RECORDED_AT: 2026-12-08T08:21:49.823Z
+:END:
+# M2 口播裁剪语义不再差一 tick — 执行报告
+
+- 任务：`fix-ponytail-audit` / id:efb0e944-230a-48d3-b00c-5236838971ea（position 2）
+- 分支：`orch/fix-ponytail-audit/2`，WIP 提交 `2afd8681`
+- 写入范围：只动了 `src/crates/vedit-editorial/**`（5 个文件：`src/captions.rs`、`src/plan.rs`、`src/vocab/mod.rs`、`tests/plan.rs`、`tests/vocab.rs`）。
+  `src/crates/concat-doc/src/commands/clips.rs` **一个字都没改**（见 #2 的取舍说明）；公共 API 形状未动。
+- 四条都走的是"能复现"路线：先写红用例、跑红、修、跑绿。下面每条都带红→绿的原文。
+
+## 闸门
+
+```sh
+source .cargo-env.sh
+export CARGO_BUILD_JOBS=2
+export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target
+cd src
+cargo test --profile quick -p vedit-editorial
+cargo test --profile quick -p concat-doc
+```
+
+结果（修后）：
+
+- `-p vedit-editorial`：lib 58、pace 3、plan 30、script 7、transcript_fixture 5、vocab 36、doc-test 5，全部 ok，0 failed。
+- `-p concat-doc`：12 个 test binary 全 ok，0 failed。
+- `cargo fmt -p vedit-editorial -- --check`：干净（先 `cargo fmt -p vedit-editorial` 重排过我自己的两处换行）。
+- 全程没有跑 `-p concat` 全量构建。构建期间等过一次 cargo 文件锁（正常）。
+
+---
+
+## #2 MIN_LEN 边界 `<` vs `<=`：SplitClips 空操作后误裁 — 已修
+
+**机制（读完两处判据后成立）**
+
+`concat-doc` 的 `split_one` 只在 `at > item.start + margin` 时才切（`clips.rs:398`），也就是**恰好等于** `MIN_LEN` 的一侧会被拒。而 `plan.rs` 的 `too_short` 用 `ticks < MIN_LEN` 判，恰好等长时认为"可以切"，于是发出 `SplitClips`。命令静默返回 `None`（空操作），plan 却按"已切开"继续：
+
+- `inside` 用快照里的旧片段 id，边界那一片（本应被切开、只取走一 tick）整个进 `RemoveClips`；
+- 或 `head` 分支的 `ends = hi`（假设 split 发生），`TrimClip` 把整条尾巴一直裁到 `lo`。
+
+用户看到：选了 1 帧，整段（5 s）没了。
+
+**红用例**（`tests/plan.rs::a_cut_that_leaves_exactly_a_frame_of_the_next_piece_is_refused_and_not_planned`）
+素材：10 s 素材在 5.0 s 处 `SplitClips` 成两段；transcript 只有 1 个字符，时间恰好 `5000 ms – 5000 ms + 1/60 s`；`Selection::Chars { 0..1 }`。修前 plan 不报错：
+
+```
+panicked at .../tests/plan.rs:287:14:
+planned anyway: Plan { commands: [SplitClips { items: [c8], at: Tick(3539760000) },
+RemoveClips { items: [c8], ripple: true }], summary: ... cuts: [Cut { start: Tick(3528000000),
+end: Tick(3539760000), text: "一" }], removed: TickDur(11760000) ...
+notes: ["split c8 at 5.017s, ...", "take 5.000s to 5.017s off lane t2: 1 piece(s) ..."] }
+```
+
+注意 `Rem
+Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-2/.orch/report/efb0e944-230a-48d3-b00c-5236838971ea.md (10503 bytes, 160 lines)
 
 * DOING M3 API 写沙箱与模板边界
 :PROPERTIES:
@@ -123,7 +232,7 @@ Herdr outcome: success; status: status idle
 ** Acceptance Criteria
 两条各有红→绿用例或 REJECTED 反例；切项目后 analysis 重置、sweep 不删在写分片。
 
-* DOING M6 导出拒绝坏输入
+* DONE M6 导出拒绝坏输入
 :PROPERTIES:
 :ID: 03f3c7ca-4d6e-4680-9f94-46beb04d3ba7
 :FILES: src/crates/concat-export/**
@@ -164,8 +273,62 @@ Herdr outcome: success; status: status idle
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ~/.worktrees/concat/orch-fix-ponytail-audit-6 (orch/fix-ponytail-audit/6)
 0.0%/1.0M (auto)                                                                                                                                                  opencode-go/deepseek-v4.1-flash • high
+*** [PASS] 2026-12-08T08:21:50.065Z executor report + planner's own test run on the merged tree
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4686b465d826dc8a4c3b5999d3846f665baf4a6bf24d3e998d88183f83e7a020
+:RECORDED_AT: 2026-12-08T08:21:50.065Z
+:END:
+# M6 导出拒绝坏输入 — executor report
 
-* DOING M7 脚本与门禁不再说谎
+- Change: `fix-ponytail-audit`, task id `03f3c7ca-4d6e-4680-9f94-46beb04d3ba7` (position 6)
+- Workspace: `/Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-6`
+- Branch: `orch/fix-ponytail-audit/6`
+- Commit: `f638b073 export: refuse a clip of negative length and a track the stack cannot hold`
+- Run-id: `fix-ponytail-audit-6-f2a39dd6-3645-4af6-9085-ad68d914d9c8`
+
+## 结论
+
+条目 #15 确认成立并修掉（两个真实 panic，已复现）；条目 #14 **REJECTED**——导出侧对裸相对输出路径的处理本来就是对的，
+实测一次裸名导出成功，加了一条整段导出用例把它钉住。没有改公共 API 形状，没有动 `openspec/**` 与 `AGENTS.md`。
+
+## #15 负时长 clip、超大 track（红 → 绿）
+
+### 红（改之前，先写的用例）
+
+`cargo test --profile quick -p concat-export --lib -- a_request_`：
+
+```
+running 2 tests
+test tests::a_request_naming_an_enormous_track_is_refused ... FAILED
+test tests::a_request_with_a_clip_of_negative_length_is_refused ... FAILED
+
+---- tests::a_request_naming_an_enormous_track_is_refused stdout ----
+thread '...' panicked at crates/concat-export/src/resolve.rs:350:51:
+index out of bounds: the len is 0 but the index is 18446744073709551615
+
+---- tests::a_request_with_a_clip_of_negative_length_is_refused stdout ----
+thread '...' panicked at crates/concat-core/src/time.rs:445:9:
+TimeRange duration must not be negative
+
+test result: FAILED. 0 passed; 2 failed
+```
+
+因果链（读代码确认，不靠猜）：
+
+1. `render_on` 只查了 `clips.is_empty()`、帧率、帧尺寸；`ExportClip.duration` 与 `.track` 从 JSON 直接进引擎。
+2. 负时长：`resolve::clip_end` 把结束时间量化成 `Rational` 后减起点，得到负 `duration`；
+   `build_timeline` 里 `if duration.is_zero()` 放行负值，`concat_core::timeline::Clip::new` 收下它，
+   引擎在构造 `TimeRange` 时**断言 panic**（`concat-core/src/time.rs:445`）。
+3. 超大 track：`build_timeline` 先算
+   `let lanes = visible.iter().map(|c| c.track).max().unwrap_or(0) + 1;` 再 `(0..lanes).map(add_track).collect()`。
+   于是 `track = 1_000_000` 要建一百万个 track（OOM 路径）；`track = usize::MAX` 在 release（`quick` 继承 release，
+   overflow-checks 关）里 `+1` 回绕成 0，`tracks[usize::MAX]` 直接 index panic（上面那条）。
+4. `resolve_transitions_at` 里的 `next_lane = max + 1` 与 `on_their_own_lanes` 的 `clip.track *= 2` 是同一族的
+   加/乘溢出，
+Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-6/.orch/report/03f3c7ca-4d6e-4680-9f94-46beb04d3ba7.md (8893 bytes, 163 lines)
+
+* DONE M7 脚本与门禁不再说谎
 :PROPERTIES:
 :ID: 75c5f46e-efd4-4aa7-8930-2cee3237b93b
 :FILES: models/mirror.sh scripts/orch-gate.sh experiments/e2e/run.ps1 scripts/windows-edited-export.ps1 scripts/windows-zh-smoke.ps1
@@ -236,3 +399,60 @@ Herdr outcome: needs-human; status: status blocked
  ↑↓ navigate  enter select  escape/ctrl+c cancel
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+*** [PASS] 2026-12-08T08:21:50.326Z executor report + planner's own test run on the merged tree
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: dcebdf0615880e386cc39f451dfce4ff403d9b07bcae9a05b6caaa15696509a2
+:RECORDED_AT: 2026-12-08T08:21:50.326Z
+:END:
+# M7 脚本与门禁不再说谎 — 执行报告
+
+- 任务：id:75c5f46e-efd4-4aa7-8930-2cee3237b93b（fix-ponytail-audit，第 7 位）
+- 工作区：`/Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-7`
+- 分支：`orch/fix-ponytail-audit/7`
+- 角色：executor（planner-executor 同会话）
+- 只改了 `:FILES:` 白名单内的 3 个文件：`models/mirror.sh`、`scripts/orch-gate.sh`、`experiments/e2e/run.ps1`。
+  `scripts/windows-edited-export.ps1`（早已改成 .NET SHA256）与
+  `scripts/windows-zh-smoke.ps1`（根本不做哈希）确认无需改动，未触碰。
+- 未改 `openspec/**`、`AGENTS.md`、`models/manifest.toml`，未动公共 API 形状。
+  `.orch/` 由 `.git/info/exclude` 排除，工作树只有上面 3 个 M 文件。
+
+## 结论
+
+三条都已红→绿，且各有可复核证据：
+
+| 条目 | 结论 | 一句话证据 |
+| --- | --- | --- |
+| #11 分片实参错位却报 PASS | 已修 | 旧脚本对同一 17 MiB 资产发出 **0** 个 HTTP 请求并 rc=1；新脚本发出 3 个正确 range，拼接后 sha256 == 服务端 sha256，rc=0；错位计划/返回错长度时 `fail` 非零退出 |
+| #12 手写 crate 名单 + has_package 失效 | 已修 | 旧 `has_package` 对四个 crate 全部 false，`typecheck` 退化成无 `-p` 的全工作区检查；新脚本从 `cargo metadata` 推导，真实 `verify` 26.7 s 退出 0，覆盖行含 `vedit-speech` |
+| #18 run.ps1 仍用 Get-FileHash | 已修 | 函数体内命令调用数 2 → 0；在没有任何 cmdlet 的 shell 里 `Get-FileHash` 抛 `CommandNotFoundException`、旧函数拿不到摘要，新函数返回与 `shasum` 一致的摘要 |
+
+闸门：`ORCH_CARGO_JOBS=2 bash scripts/orch-gate.sh verify` 在真实 cargo、真实工作区上
+运行 **exit 0**，wall 26.7 s（cargo 22.48 s + 测试链接 2.43 s），
+`templates_bundled_fonts` 1 passed。日志：`.orch/notes/gate/real-verify.log`。
+
+---
+
+## #11 `models/mirror.sh` 分片实参错位却报 PASS
+
+### 根因
+
+`fetch_range` 的签名是 `(url, dir, index, start, end, deadline)`（6 个位置参数），
+而 `fetch_asset` 的并行调用是：
+
+```bash
+xargs -P 6 -L 1 bash -c 'fetch_range "$0" "$1" $2 $3 $4 $5' "$url" "$dir" "$deadline"
+```
+
+`bash -c` 的 `$0/$1/$2` 是脚本名之后的三个初始实参（url、dir、**deadline**），
+xargs 追加的 `index start end` 落在 `$3/$4/$5`。于是每个 worker 收到的是
+
+```
+index = deadline(约 1.7e9)   start = index(0/1/2)   end = start(0/8388608/16777216)   deadline = end(8388607/16777215/17825791)
+```
+
+`want = end - start + 1` 变成 1 或负数，`deadline` 是 1970 年的 epoch，`while (( $(date +%s) < deadline ))`
+一次都不执行 —— **一个字节都没下载，一次 HTTP 请求都没发**，worker 直接 `return 1`。
+旧的校验只看 part 文件长度（不存在 → `full=0`），于是 `fetch_asset` 返回 1，
+调用方把它当作"网络太慢"记进 `short[]`
+Report: /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-7/.orch/report/75c5f46e-efd4-4aa7-8930-2cee3237b93b.md (17684 bytes, 307 lines)
