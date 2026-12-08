@@ -179,14 +179,24 @@ pub fn template_dir(library: &Path, name: &str) -> PathBuf {
 ///
 /// A font outside `assets/` is not checked here: it is not part of the
 /// bundle, and the packer refuses to make one that names a file it did not
-/// copy. Returns the first missing face so an instantiation can stop before
-/// it makes a project folder.
+/// copy. A font name under `assets/` that climbs back out of it -
+/// `assets/../../etc/passwd` - is refused by its name alone, before there is
+/// any file to look at, so a template cannot read the host's files through
+/// this check (audit #8). Returns the first missing face so an instantiation
+/// can stop before it makes a project folder.
 pub fn check_bundled_fonts(bundle: &Path, fonts: &[concat_doc::model::Font]) -> Result<(), String> {
+    let assets = bundle.join("assets");
     for font in fonts {
         let Some(relative) = font.path.strip_prefix("assets/") else {
             continue;
         };
-        let file = bundle.join("assets").join(relative);
+        if !is_beneath(relative) {
+            return Err(format!(
+                "the template's font {:?} does not stay inside the template's assets: {:?}",
+                font.family, font.path
+            ));
+        }
+        let file = assets.join(relative);
         if !file.is_file() {
             return Err(format!(
                 "the template's font {:?} is missing: {}",
@@ -194,8 +204,25 @@ pub fn check_bundled_fonts(bundle: &Path, fonts: &[concat_doc::model::Font]) -> 
                 file.display()
             ));
         }
+        // A link under `assets/` that points out of it is the same escape
+        // by another route, and only the resolved path shows it.
+        if let (Ok(real), Ok(root)) = (file.canonicalize(), assets.canonicalize())
+            && !real.starts_with(&root)
+        {
+            return Err(format!(
+                "the template's font {:?} does not stay inside the template's assets: {:?}",
+                font.family, font.path
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether `relative` names a file inside the folder it is joined to:
+/// every part of it is an ordinary name, so no `..` can climb out.
+fn is_beneath(relative: &str) -> bool {
+    let mut parts = Path::new(relative).components();
+    parts.clone().next().is_some() && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 #[cfg(test)]
@@ -320,5 +347,32 @@ mod tests {
             path: "/system/fonts/HankenGrotesk-Regular.ttf".to_owned(),
         }];
         check_bundled_fonts(scratch.path(), &fonts).expect("not a bundled path");
+    }
+
+    /// The check reads a name, not just a file that happens to be there: a
+    /// font that climbs out of `assets/` is refused even when the file it
+    /// lands on exists, and the refusal quotes the name, never the file
+    /// (audit #8).
+    #[test]
+    fn a_font_name_that_climbs_out_of_the_assets_folder_is_refused() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let bundle = scratch.path().join("bundle");
+        std::fs::create_dir_all(bundle.join("assets")).expect("dirs");
+        // One step above `assets/`: still inside the template, but not part
+        // of its bundle. Two: a file of the host's.
+        std::fs::write(bundle.join("secret.otf"), b"not a face").expect("writes");
+        std::fs::write(scratch.path().join("host.otf"), b"not a face").expect("writes");
+
+        for path in ["assets/../secret.otf", "assets/../../host.otf"] {
+            let fonts = vec![Font {
+                family: "Escaping".to_owned(),
+                path: path.to_owned(),
+            }];
+            let error = check_bundled_fonts(&bundle, &fonts)
+                .expect_err("a font above assets/ is not the template's");
+            assert!(error.contains("Escaping"), "{error}");
+            assert!(error.contains(path), "{error}");
+            assert!(!error.contains("not a face"), "{error}");
+        }
     }
 }
