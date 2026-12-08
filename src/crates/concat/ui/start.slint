@@ -30,8 +30,8 @@ import { SegmentedControl } from "primitives/segmented-control.slint";
 //   one in its folder or forget it, a missing folder shown as missing, and
 //   a search and a sort once there are more than a page of them;
 // - the links: the guides, the shortcuts, the repository, the Discord and
-//   how to report a problem, one line each, and what is new in this
-//   version on a card that opens the post about it.
+//   how to report a problem, one line each, and Concat's home on the web
+//   on a card that opens the site.
 //
 // The settings are behind the title strip's gear, as they are in the
 // editor.
@@ -49,8 +49,8 @@ import { SegmentedControl } from "primitives/segmented-control.slint";
 // wrap:
 //
 // - wide, a desk's window from 680px up: a sidebar that stays put, with
-//   the verbs at its head and the news and the links at its foot, and the
-//   projects as a grid in a panel beside it that scrolls on its own;
+//   the verbs at its head and the links at its foot, and the projects as a
+//   grid in a panel beside it that scrolls on its own;
 // - narrow, a phone held upright: stacked the way a phone's own apps are -
 //   New project across the width, the projects as a list of rows with the
 //   forget cross on every one, since there is no hover to reveal it with,
@@ -1389,37 +1389,6 @@ component SideLink inherits Pressable {
     }
 }
 
-// A word that goes somewhere: the version line's release notes.
-component TextLink inherits Pressable {
-    in property <string> text;
-
-    label: root.text;
-    radius: Theme.r-xs;
-    width: link-text.preferred-width + 14px;
-    height: 22px;
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 3px;
-
-        link-text := Text {
-            text: root.text;
-            color: root.lit ? Theme.fg : Theme.fg-muted;
-            font-size: Theme.fs-sm;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                glyph: Glyph.arrow-up-right;
-                size: 11px;
-                tint: root.lit ? Theme.fg : Theme.fg-muted;
-            }
-        }
-    }
-}
-
 // The order the projects are in: two words in a well, the one in force on
 // a raised thumb. The search field's height, corners and ground, so the
 // two read as one set of tools.
@@ -1800,8 +1769,8 @@ component NewsCard inherits Pressable {
 // Two panels on the window's ground, the shape a creative tool's home has:
 //
 // - a sidebar that stays put: the verbs at its head - New project, Open
-//   project and, where CapCut has drafts here, Import - then what is new in
-//   this version, and the page's links as a column of lines at its foot;
+//   project and, where CapCut has drafts here, Import - and the page's
+//   links as a column of lines at its foot;
 // - the projects, in a panel of their own that takes every pixel the
 //   sidebar leaves and scrolls by itself, so the verbs and the links never
 //   leave the screen however many projects there are.
@@ -1811,7 +1780,6 @@ component WideHome inherits Rectangle {
     in property <string> query;
     in property <int> sort;
     in property <bool> busy;
-    in property <string> version;
     /// CapCut has drafts on this machine, which can come in as projects.
     in property <bool> capcut;
 
@@ -1847,14 +1815,6 @@ component WideHome inherits Rectangle {
         border-radius: 18px;
         background: Theme.launch-panel;
 
-        property <int> verbs: root.capcut ? 3 : 2;
-        property <length> verbs-h: self.verbs * 44px + (self.verbs - 1) * 8px;
-        property <length> links-h: Links.desk.length * 34px;
-        property <length> news-h: 156px;
-        /// The news card is the one thing here a short window can do
-        /// without: the verbs and the links keep their room first.
-        property <bool> news: self.height >= self.verbs-h + self.links-h + self.news-h + 64px;
-
         VerticalLayout {
             padding: 12px;
             spacing: 8px;
@@ -1882,14 +1842,6 @@ component WideHome inherits Rectangle {
             }
 
             Rectangle { vertical-stretch: 1; }
-
-            if side.news: NewsCard {
-                height: side.news-h;
-                small: true;
-                title: I18n.t("start.onTheWeb");
-                note: I18n.t("start.onTheWebNote");
-                clicked => { root.link("website"); }
-            }
 
             VerticalLayout {
                 padding-top: 4px;
@@ -2061,7 +2013,6 @@ component NarrowHome inherits Rectangle {
     in property <int> recents-total;
     in property <string> query;
     in property <bool> busy;
-    in property <string> version;
     in property <bool> capcut;
 
     callback compose();
@@ -2251,8 +2202,6 @@ export component StartScreen inherits Rectangle {
     in property <int> sort;
     /// A project is being made: every verb on the page waits for it.
     in property <bool> busy;
-    /// "0.2.7"
-    in property <string> version;
     /// CapCut has drafts on this machine.
     in property <bool> capcut;
 
@@ -2284,7 +2233,6 @@ export component StartScreen inherits Rectangle {
         query: root.query;
         sort: root.sort;
         busy: root.busy;
-        version: root.version;
         capcut: root.capcut;
         compose => { root.compose(); }
         open => { root.open(); }
@@ -2304,7 +2252,6 @@ export component StartScreen inherits Rectangle {
         recents-total: root.recents-total;
         query: root.query;
         busy: root.busy;
-        version: root.version;
         capcut: root.capcut;
         compose => { root.compose(); }
         open => { root.open(); }
