@@ -39,7 +39,7 @@ use crate::host::{on_ui_in_project, spawn_long_in_project};
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::panes::pace::{Pace, Stage, Timings};
-use crate::panes::settings::installed;
+use crate::panes::settings::{fetching, installed, to_fetch};
 use crate::studio::Studio;
 use crate::ui::{CaptionRowData, CaptionsSheetData};
 
@@ -772,9 +772,64 @@ impl CaptionsPane {
         studio.notify(&tf("captions.addedCaptions", &[&count]), false);
     }
 
+    /// Starts the fetch of the transcriber this panel would listen with,
+    /// on the settings' own downloader: the model the preferences name,
+    /// else the first this machine can get. A panel with no model is a
+    /// panel that cannot caption, so the press that found that out fetches
+    /// it instead of naming the sheet it lives behind.
+    fn fetch(&mut self, studio: &mut Studio) {
+        let wanted = studio.prefs.transcriber_model.clone();
+        let transcribers = &studio.settings.transcribers;
+        let model = wanted
+            .as_deref()
+            .and_then(|id| to_fetch(transcribers, |model| model.id == id))
+            .or_else(|| to_fetch(transcribers, |_| true));
+        let Some(model) = model else {
+            // Nothing to fetch: the sentence still says where the models
+            // come from, for a machine whose list is empty or whose
+            // models have to be put on disk by hand.
+            self.message = t("captions.downloadTranscriberModelFirst");
+            return;
+        };
+        let id = model.id.clone();
+        let running = model.fetched.is_some();
+        if !running {
+            studio.settings.download(&id, &studio.host);
+        }
+    }
+
+    /// The notice line while the transcriber is coming down, and none
+    /// while it is not: the downloader's own account of it, so the sheet
+    /// and the settings page agree to the megabyte.
+    fn download_line(&self, studio: &Studio) -> Option<String> {
+        let wanted = studio.prefs.transcriber_model.clone();
+        let transcribers = &studio.settings.transcribers;
+        let model = wanted
+            .as_deref()
+            .and_then(|id| to_fetch(transcribers, |model| model.id == id))
+            .or_else(|| to_fetch(transcribers, |_| true))?;
+        let progress = fetching(model)?;
+        Some(tf(
+            "clipInspector.fetchingTheModel",
+            &[&format!("{:.0}", progress * 100.0)],
+        ))
+    }
+
     /// The sheet's clip through the transcriber on a worker, reporting into
     /// the sheet as it goes.
     fn run_sound(&mut self, studio: &mut Studio) {
+        // The model first: nothing this panel does works without one, so a
+        // run with no transcriber is a fetch of it rather than a sentence
+        // pointing at Settings. Asked for here, on the press that found it
+        // missing; the panel's notice line carries the progress while it
+        // comes down (see `download_line`).
+        let Some((model, megabytes)) = installed(&studio.settings.transcribers)
+            .get(self.model)
+            .map(|model| (model.id.clone(), model.megabytes))
+        else {
+            self.fetch(studio);
+            return;
+        };
         // The clip the panel shows, and no other: see `subject_clip`.
         let heard_in = self.subject_clip(studio, &sources(studio));
         let Some(clip) = heard_in.as_ref().and_then(|id| studio.clip(id)).cloned() else {
@@ -794,13 +849,6 @@ impl CaptionsPane {
             || doc_view::len_s(&clip) * speed.abs(),
             |(_, span)| doc_view::dur_secs(span).abs(),
         );
-        let Some((model, megabytes)) = installed(&studio.settings.transcribers)
-            .get(self.model)
-            .map(|model| (model.id.clone(), model.megabytes))
-        else {
-            self.message = t("captions.downloadTranscriberModelFirst");
-            return;
-        };
         let request = concat_speech::transcribe::TranscribeRequest {
             path: media.path.clone(),
             audio_stream: stream,
@@ -943,7 +991,10 @@ impl CaptionsPane {
             }
             .into(),
             ready: !installed(&studio.settings.transcribers).is_empty(),
-            message: self.message.as_str().into(),
+            message: match self.download_line(studio) {
+                Some(line) => line.into(),
+                None => self.message.as_str().into(),
+            },
         }
     }
 }

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// A panel that cannot work yet because a model is not on this machine, and
+// the one press that fixes it.
+//
+// It exists because a panel with no model used to say only that the model
+// lived in Settings, which is a sentence about where the answer is rather
+// than an answer: a person reading it has to leave the thing they were
+// doing, find the sheet, find the page, find the row, and come back. The
+// downloader is the same one the sheet uses (`SettingsPane::download`), so
+// the panel fetches the model itself and the progress it shows is the
+// downloader's own - the same megabytes, the same unpacking.
+//
+// Drawn in place of, or above, the panel's own content; it is the panel's
+// one line while there is nothing else the panel can say.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+
+export component ModelGate inherits Rectangle {
+    /// What is missing, in the panel's words: "None installed" where no
+    /// better line exists.
+    in property <string> missing: I18n.t("common.noneInstalled");
+    /// The panel's notice: while a fetch runs this is the downloader's
+    /// progress, so the line under the title moves as the model arrives.
+    in property <string> note;
+    /// What the press does. The panel behind it starts the fetch; a press
+    /// while one already runs does nothing, so the button cannot start
+    /// the same fetch twice.
+    callback download();
+
+    height: body.preferred-height;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.raised;
+
+    body := HorizontalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: Glyph.waveform;
+                size: 16px;
+                tint: Theme.fg-muted;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.note != "" ? root.note : root.missing;
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                label: I18n.t("settings.download");
+                glyph: Glyph.import;
+                clicked => { root.download(); }
+            }
+        }
+    }
+}
