@@ -367,6 +367,37 @@ fn a_hit_that_differs_only_in_case_is_sure_of_itself() {
 }
 
 #[test]
+fn a_variant_that_folds_to_the_terms_own_spelling_suggests_nothing() {
+    // `AI=ai` without `| case` also reads the acronym itself as the variant, so
+    // the list used to offer to write `AI` where the transcript already says
+    // `AI`. There is nothing to rewrite, and a suggestion that says so is noise
+    // a person has to refuse.
+    let itself = case("AI剪辑那个", "AI=ai");
+    assert!(itself.found.is_empty(), "{:?}", itself.found);
+    // The other case of the same letters is a suggestion, though: that one
+    // writes something the cue does not say yet.
+    let other = case("ai剪辑那个", "AI=ai");
+    assert_eq!(other.found.len(), 1, "{:?}", other.found);
+}
+
+#[test]
+fn a_case_only_difference_is_judged_the_same_with_or_without_the_flag() {
+    // `| case` says what counts as the same word when the transcript is
+    // searched. It says nothing about how sure the list is once it has found
+    // one, and judging by the flag made the 0.90 "other case" answer
+    // unreachable for a term that asked for its case.
+    for words in ["AI=ai | case", "AI=ai"] {
+        let hit = case("ai剪辑那个", words);
+        assert_eq!(hit.found.len(), 1, "{words}: {:?}", hit.found);
+        assert_eq!(
+            hit.found[0].confidence, 0.90,
+            "{words}: `ai` for `AI` is a keyboard, not a different word: {:?}",
+            hit.found[0]
+        );
+    }
+}
+
+#[test]
 fn a_one_character_hit_is_the_least_sure_and_is_left_to_a_person() {
     // 在 is a perfectly good preposition: the list offers, and does not tick.
     let case = case("在处理画面。", "再=在");
@@ -448,19 +479,26 @@ fn a_word_list_is_read_from_lines_with_comments_blank_lines_and_flags() {
 #[test]
 fn a_case_sensitive_term_matches_only_its_own_case() {
     // `AI` is the acronym; `ai` and `Ai` are heard as it, and nothing else. The
-    // case is part of the word here, so a hit is two characters of a term and
-    // not a difference of keyboard: 0.85, not the 0.90 a case difference gets
-    // from a term that does not ask for the case.
-    let case = case("ai剪辑，Ai剪辑", "AI=ai,Ai | case");
-    assert_eq!(case.found.len(), 2, "{:?}", case.found);
-    assert_eq!(case.found[0].confidence, 0.85);
-    // The same term without the flag reads `AI` as `ai` too, which is what the
-    // flag is for.
+    // case is part of the word here, so `AI` itself is not a hit: that is what
+    // the flag is for. How sure the list is of a hit it did make does not ask
+    // the flag - `ai` for `AI` is the same letters in another case, 0.90.
+    let asked = case("ai剪辑，Ai剪辑", "AI=ai,Ai | case");
+    assert_eq!(asked.found.len(), 2, "{:?}", asked.found);
+    assert_eq!(asked.found[0].confidence, 0.90);
+    let acronym = case("AI剪辑", "AI=ai | case");
+    assert!(
+        acronym.found.is_empty(),
+        "the acronym is not its own variant under the flag: {:?}",
+        acronym.found
+    );
+    // The same term without the flag reads `AI` as `ai` too - and the one the
+    // transcript already spells right is no suggestion at all.
     let loose = case_with("ai剪辑，AI剪辑", "AI=ai", true);
     assert_eq!(
         loose.found.len(),
-        2,
-        "without the flag the acronym is a variant as well: {:?}",
+        1,
+        "without the flag the acronym is a variant as well, and the one the \
+         transcript already says is nothing to rewrite: {:?}",
         loose.found
     );
 }
