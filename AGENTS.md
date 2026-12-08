@@ -54,6 +54,37 @@ builds the same tree clean - measured on 1.3's branch, 282 + 5 tests then green.
 Both this and the `0xc0000409` abort above are the same lesson: on this machine,
 look at the build environment before believing a compile or link error.
 
+### Reclaiming build output
+
+`target/` is build output and is never hoarded. Measured on the Mac checkout:
+28 GB in `src/target`, of which 19 GB was `quick/incremental` alone. It is also
+regenerable, so a big tree is not evidence of work in progress.
+
+```sh
+bash scripts/reclaim-target.sh                      # what would go, and its size
+bash scripts/reclaim-target.sh --delete             # reclaim it, after a quiet gate
+bash scripts/reclaim-target.sh --delete --now       # when you know nothing builds
+bash scripts/reclaim-target.sh --delete --just-incremental
+```
+
+The script waits until no `rustc`/`cargo` has run for 300 s (`--quiet-for`)
+before it removes anything, because deleting a tree out from under a running
+`cargo` turns a measurement or a gate into a mystery failure. It refuses to wait
+for ever: after two hours it exits 3 with nothing removed.
+
+The policy, for agents as much as for people: reclaim after a build session,
+never during one, and do not keep a second copy of the tree "just in case".
+
+### Where collaboration artifacts go
+
+Notes, reports, extracted evidence, pilot media and one-off harnesses live in
+`.orch/notes/` inside the checkout — a symlink at `../concat-notes` points
+there for the older sessions that were told that path. It is ignored by
+`.gitignore`, so it never dirties the tree, never reaches `orch integrate`, and
+never shows up in a gate. Do not invent sibling directories next to the
+repository, and do not put scratch into `docs/` or `openspec/`: tracked prose is
+for what the repository promises, not for what one session found out.
+
 ## Gates
 
 `scripts/orch-gate.sh build|typecheck|verify` is what `orch integrate` runs. It
