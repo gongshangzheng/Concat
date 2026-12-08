@@ -100,7 +100,7 @@ pub fn duck(envelope: &Envelope, params: &DuckingParams, length: f64) -> DuckPla
     }
     spans.retain(|span| span.end > span.start);
 
-    let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+    let floor = duck_floor(params.depth_db);
     let ideal: Vec<DuckKey> = sample_curve(&spans, params, floor, length)
         .into_iter()
         .collect();
@@ -351,7 +351,7 @@ mod tests {
         let span = plan.speech[0];
         assert!((span.start - 0.5).abs() < 0.03, "{span:?}");
         assert!((span.end - 1.0).abs() < 0.03, "{span:?}");
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         let deepest = plan.keys.iter().map(|key| key.gain).fold(1.0_f64, f64::min);
         assert!(
             (deepest - floor).abs() < 1e-6,
@@ -368,7 +368,7 @@ mod tests {
         let envelope = analyze(&burst(3.0, 0.4, 0.8), RATE);
         let params = DuckingParams::default();
         let plan = duck(&envelope, &params, 3.0);
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         for pair in plan.keys.windows(2) {
             assert!(pair[0].at < pair[1].at, "{:?}", plan.keys);
         }
@@ -427,7 +427,7 @@ mod tests {
         let envelope = analyze(&burst(4.0, 0.5, 1.1), RATE);
         let params = DuckingParams::default();
         let plan = duck(&envelope, &params, 4.0);
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         for step in 0..=4000 {
             let at = step as f64 * 0.001;
             let ideal = gain_at(&plan.speech, &params, floor, at);
