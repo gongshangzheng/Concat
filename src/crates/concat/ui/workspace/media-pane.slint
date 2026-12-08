@@ -12,11 +12,14 @@ import { SearchField } from "../inspector/controls.slint";
 import { TextPresetData } from "../inspector/style-picker.slint";
 export { TextPresetData }
 import { Select } from "../primitives/select.slint";
+import { Button } from "../primitives/modal.slint";
 import { Wave } from "../primitives/wave.slint";
 import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
 import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
+import { Speech } from "../dialogs/speech.slint";
+import { ModelGate } from "model-gate.slint";
 
 export { SourcePreview }
 
@@ -1533,9 +1536,20 @@ export component ShapeGrid inherits Rectangle {
 // ── the pane ─────────────────────────────────────────────────────────────────
 
 // Centred placeholder for a page with nothing on it.
+//
+// `action` is the one press that fills the page, and it is not decoration:
+// a page that says it is empty and offers no way out of that is a page
+// that has given up on the person reading it. Empty is the caller's, so a
+// bin with nothing in it imports, a shelf with nothing in it imports what
+// belongs on it, and a filtered page that caught nothing shows everything
+// again. Empty means no action is worth offering here.
 component Empty inherits VerticalLayout {
     in property <Glyph> glyph;
     in property <string> text;
+    /// The button's word; empty draws no button.
+    in property <string> action;
+
+    callback acted();
 
     padding: 16px;
     padding-top: 32px;
@@ -1552,10 +1566,20 @@ component Empty inherits VerticalLayout {
 
     Text {
         text: root.text;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-size: Theme.fs;
         horizontal-alignment: center;
         wrap: word-wrap;
+    }
+
+    if root.action != "": HorizontalLayout {
+        padding-top: 4px;
+        alignment: center;
+        Button {
+            label: root.action;
+            glyph: Glyph.plus;
+            clicked => { root.acted(); }
+        }
     }
 }
 
@@ -2413,6 +2437,19 @@ export component MediaPane inherits Rectangle {
                         : root.count-all > 0
                         ? I18n.t("mediaPane.nothingKindProject")
                         : I18n.t("mediaPane.dropToImport");
+                    // A bin narrowed to a shelf with nothing on it is one
+                    // press from everything it holds; a bin with nothing
+                    // in it at all is one press from the picker.
+                    action: root.filter != MediaFilter.all || root.count-all > 0
+                        ? I18n.t("common.all")
+                        : I18n.t("mediaPane.import");
+                    acted => {
+                        if (root.filter != MediaFilter.all || root.count-all > 0) {
+                            root.filter-changed(MediaFilter.all);
+                        } else {
+                            root.import-media();
+                        }
+                    }
                 }
 
                 if root.tab == 0 && root.items.length > 0: HorizontalLayout {
@@ -2504,13 +2541,28 @@ export component MediaPane inherits Rectangle {
                 if root.tab == 8 && root.audio-category == 0 && Sounds.mine.length == 0: Empty {
                     glyph: Glyph.music;
                     text: I18n.t("sounds.noSoundsYet");
+                    action: I18n.t("mediaPane.import");
+                    acted => { Sounds.import(); }
                 }
 
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
-                if root.tab == 9: HorizontalLayout {
-                    padding-top: 4px;
+                if root.tab == 9: VerticalLayout {
+                    // A transcriber on this machine is what the Captions
+                    // page cannot work without; with none, the page's
+                    // first press is the one that brings it in, and the
+                    // line under it is the downloader's progress.
+                    if root.captions.from-voice && !root.captions.ready: HorizontalLayout {
+                        padding-top: 4px;
+
+                        ModelGate {
+                            horizontal-stretch: 1;
+                            note: root.captions.message;
+                            download => { root.captions-begin(); }
+                        }
+                    }
+
                     CaptionsForm {
                         // The list is the inspector's while this page is up.
                         with-list: false;
@@ -2695,6 +2747,8 @@ export component MediaPane inherits Rectangle {
                     && root.catalogue-luts.length == 0: Empty {
                     glyph: Glyph.sun;
                     text: I18n.t("mediaPane.noLutsYet");
+                    action: I18n.t("mediaPane.importALut");
+                    acted => { root.import-lut(); }
                 }
 
                 // Templates: save a project or start a new one from a saved template.
@@ -2770,6 +2824,8 @@ export component MediaPane inherits Rectangle {
                 if root.tab == 6 && root.templates.length == 0: Empty {
                     glyph: Glyph.slot;
                     text: I18n.t("mediaPane.noTemplatesYetMark");
+                    action: I18n.t("studio.saveAsTemplate");
+                    acted => { root.save-template(); }
                 }
             }
         }

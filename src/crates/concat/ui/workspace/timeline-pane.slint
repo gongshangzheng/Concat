@@ -5,8 +5,9 @@ import { Theme } from "../theme/theme.slint";
 import { Pane } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { I18n } from "../i18n.slint";
-import { Glyph } from "../icons.slint";
+import { Glyph, Icon } from "../icons.slint";
 import { Editor } from "../editor.slint";
+import { Button } from "../primitives/modal.slint";
 import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 import { HairlineSplitter } from "splitter.slint";
 import { ThinHScrollbar, ThinScrollbar } from "../primitives/scrollbar.slint";
@@ -177,6 +178,10 @@ export component TimelinePane inherits Rectangle {
     callback track-sized(index: int, size: TrackSize);
     callback track-removed(index: int);
 
+    /// The timeline is empty and the bin's picker is one press away: the
+    /// empty state's own Import, since the thing a new project needs next
+    /// is material and looking for it in another panel is a detour.
+    callback import-media();
     /// The corner button: show something else in this pane's seat.
     callback pane-picked(kind: PaneKind);
     /// Which seat this pane is in. It travels no further than the corner
@@ -618,6 +623,53 @@ export component TimelinePane inherits Rectangle {
                 // reported as it changes, and once at first layout.
                 changed width => { root.lanes-resized(self.width / 1px); }
                 init => { root.lanes-resized(self.width / 1px); }
+            }
+
+            // The cut through the bin's picker, for a project with nothing
+            // on it yet: an empty lane grid is what a timeline that failed
+            // to load looks like, and the one thing a person wants to do
+            // next is the thing this button does. It sits over the lanes
+            // only - the headers, the ruler and the tray are still the
+            // timeline's own, and a drop anywhere still lands.
+            if root.clips.length == 0: VerticalLayout {
+                x: lanes.x;
+                y: root.ruler-height;
+                width: lanes.width;
+                height: Math.max(0px, parent.height - root.ruler-height);
+                padding: 16px;
+                spacing: 10px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Icon {
+                        glyph: Glyph.import;
+                        size: 26px;
+                        tint: Theme.fg-dim;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        max-width: 420px;
+                        text: I18n.t("mediaPane.dropToImport");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Button {
+                        label: I18n.t("lib.importMedia");
+                        glyph: Glyph.import;
+                        primary: true;
+                        clicked => { root.import-media(); }
+                    }
+                }
             }
 
             // Across the bottom of the lanes: where the view is along the

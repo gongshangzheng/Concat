@@ -1583,9 +1583,22 @@ component SectionHead inherits HorizontalLayout {
 }
 
 // What the projects section says when there are none: what will be here,
-// not a blank. The verbs that fill it are the sidebar's, or the tile's on
-// the narrow page.
+// not a blank. The verbs that fill it are the page's own - New project,
+// Open project, and CapCut's drafts when this machine has them - carried
+// here as buttons, because a page that says "nothing yet" and offers no
+// way to make one is a page that has given up. They are the sidebar's
+// verbs and the create tile's, in the same order, and they do the same
+// thing: this is a way into them, not a second set of them.
 component EmptyProjects inherits Rectangle {
+    /// CapCut's drafts are on this machine, so they can come in as
+    /// projects: the sidebar has the verb there too.
+    in property <bool> capcut;
+    in property <bool> enabled: true;
+
+    callback compose();
+    callback open();
+    callback import-capcut();
+
     border-radius: Theme.r-lg;
     border-width: 1px;
     border-color: Theme.line;
@@ -1633,6 +1646,42 @@ component EmptyProjects inherits Rectangle {
                 font-size: Theme.fs-lg;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+            }
+        }
+
+        // The way out of the blank, side by side where the panel has the
+        // room for two words, and one under the other on the narrow page,
+        // which is why they are two rows and not one: a pill pair at a
+        // phone's width meets in the middle.
+        Rectangle { height: 8px; }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            PillButton {
+                primary: true;
+                glyph: Glyph.plus;
+                label: I18n.t("start.newProject");
+                enabled: root.enabled;
+                clicked => { root.compose(); }
+            }
+
+            PillButton {
+                glyph: Glyph.folder;
+                label: I18n.t("start.openProject");
+                enabled: root.enabled;
+                clicked => { root.open(); }
+            }
+        }
+
+        if root.capcut: HorizontalLayout {
+            alignment: center;
+            PillButton {
+                glyph: Glyph.import;
+                label: I18n.t("start.importCapcut");
+                enabled: root.enabled;
+                clicked => { root.import-capcut(); }
             }
         }
     }
@@ -1965,7 +2014,13 @@ component WideHome inherits Rectangle {
 
                 Rectangle { height: root.recents-total == 0 ? 24px : 14px; }
 
-                if root.recents-total == 0: EmptyProjects { }
+                if root.recents-total == 0: EmptyProjects {
+                    capcut: root.capcut;
+                    enabled: !root.busy;
+                    compose => { root.compose(); }
+                    open => { root.open(); }
+                    import-capcut => { root.import-capcut(); }
+                }
 
                 if root.recents-total > 0 && root.recents.length == 0: Text {
                     text: I18n.t1("start.noMatches", root.query);
@@ -2128,7 +2183,13 @@ component NarrowHome inherits Rectangle {
 
             Rectangle { height: 10px; }
 
-            if root.recents-total == 0: EmptyProjects { }
+            if root.recents-total == 0: EmptyProjects {
+                capcut: root.capcut;
+                enabled: !root.busy;
+                compose => { root.compose(); }
+                open => { root.open(); }
+                import-capcut => { root.import-capcut(); }
+            }
 
             if root.recents-total > 0 && root.recents.length == 0: Text {
                 text: I18n.t1("start.noMatches", root.query);

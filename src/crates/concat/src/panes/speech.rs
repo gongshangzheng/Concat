@@ -39,7 +39,7 @@ use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::panes::captions::CHARS_PER_SECOND;
 use crate::panes::pace::{Pace, Stage, Timings};
-use crate::panes::settings::installed;
+use crate::panes::settings::{ModelState, fetching, installed, to_fetch};
 use crate::studio::Studio;
 use crate::ui::{NewVoiceData, PaneKind, SpeechSheetData};
 
@@ -108,6 +108,13 @@ pub enum VoiceChoice {
 /// How long a recording runs, in seconds; nothing when its file did not say.
 fn length_of(media: &Media) -> f64 {
     media.length.map_or(0.0, doc_view::len_secs)
+}
+
+/// The model of `family` that is on disk, if there is one: the row this
+/// panel reads with, and the reason it has nothing to fetch.
+fn family_row<'a>(list: &'a [ModelState], family: Family) -> Option<&'a ModelState> {
+    list.iter()
+        .find(|model| model.installed && family_of(&model.id) == family)
 }
 
 /// Seconds a model takes to read one second of speech, before a read with
@@ -610,21 +617,70 @@ impl SpeechPane {
         }
     }
 
+    /// Starts the fetch of the model `family` needs, on the settings' own
+    /// downloader, so the panel that cannot work without it fetches it
+    /// itself rather than naming the sheet it lives behind. True when a
+    /// fetch was started (or was already running): false when there is
+    /// nothing to fetch, which is a model of that family already on disk
+    /// or a machine that knows of none.
+    fn fetch(&mut self, family: Family, studio: &mut Studio) -> bool {
+        if family_row(&studio.settings.voices, family).is_some() {
+            return false;
+        }
+        let Some(model) = to_fetch(&studio.settings.voices, |model| {
+            family_of(&model.id) == family
+        }) else {
+            return false;
+        };
+        let id = model.id.clone();
+        let running = model.fetched.is_some();
+        if !running {
+            studio.settings.download(&id, &studio.host);
+        }
+        true
+    }
+
+    /// The notice line while the voice model is coming down, and none
+    /// while it is not: the downloader's own account of where it is, so
+    /// the panel and the settings sheet agree to the megabyte.
+    fn download_line(&self, studio: &Studio) -> Option<String> {
+        if family_row(&studio.settings.voices, self.family).is_some() {
+            return None;
+        }
+        let model = to_fetch(&studio.settings.voices, |model| {
+            family_of(&model.id) == self.family
+        })?;
+        let progress = fetching(model)?;
+        Some(tf(
+            "voice.downloading",
+            &[&format!("{:.0}", progress * 100.0)],
+        ))
+    }
+
     /// Reads the script on a worker: the WAV lands in the bin and on the
     /// timeline, at the title's start or at the playhead.
     fn run(&mut self, studio: &mut Studio) {
+        // The model comes first, as it does everywhere in this panel: it
+        // decides which voices there are and which dials, so a read with
+        // no model is a read that cannot start. Asking for it here - on
+        // the press that found it missing - is what makes the panel's
+        // download button a button and not a sentence pointing at
+        // Settings; the progress shows in the sheet's own notice line
+        // while it comes down (see `download_line`).
+        let Some((model, megabytes)) = installed(&studio.settings.voices)
+            .get(self.model)
+            .map(|model| (model.id.clone(), model.megabytes))
+        else {
+            if !self.fetch(self.family, studio) {
+                self.message = t("speech.downloadVoiceModelFirst");
+            }
+            return;
+        };
         let text = self.text.trim().to_owned();
         if text.is_empty() {
             self.message = t("speech.nothingToReadYet");
             return;
         }
-        let Some((model, megabytes)) = installed(&studio.settings.voices)
-            .get(self.model)
-            .map(|model| (model.id.clone(), model.megabytes))
-        else {
-            self.message = t("speech.downloadVoiceModelFirst");
-            return;
-        };
         // A sample voice is a recording of the sheet's choosing, handed over
         // as the request's reference under the family's own id for one.
         // Otherwise the voice is one the model names.
@@ -634,7 +690,9 @@ impl SpeechPane {
             .and_then(|row| self.saved.get(row));
         let (voice, reference) = if let Some(saved) = saved {
             let Some(voice) = self.sample_voice() else {
-                self.message = t("speech.needsCloningModel");
+                if !self.fetch(Family::Chatterbox, studio) {
+                    self.message = t("speech.needsCloningModel");
+                }
                 return;
             };
             (
@@ -1122,7 +1180,10 @@ impl SpeechPane {
             .into(),
             ready: !installed(&studio.settings.voices).is_empty(),
             estimate: self.estimate(studio).into(),
-            message: self.message.as_str().into(),
+            message: match self.download_line(studio) {
+                Some(line) => line.into(),
+                None => self.message.as_str().into(),
+            },
         }
     }
 }
@@ -1171,7 +1232,7 @@ impl SpeechPane {
     }
 
     /// The sheet, just opened, on what the Audio page's card names.
-    fn choose(&mut self, choice: VoiceChoice, studio: &Studio) {
+    fn choose(&mut self, choice: VoiceChoice, studio: &mut Studio) {
         let models = installed(&studio.settings.voices);
         let pick_model = |pane: &mut SpeechPane, row: usize| {
             pane.model = row;
@@ -1192,7 +1253,9 @@ impl SpeechPane {
                     {
                         Some(row) => pick_model(self, row),
                         None => {
-                            self.message = t("speech.downloadModelForVoice");
+                            if !self.fetch(family, studio) {
+                                self.message = t("speech.downloadModelForVoice");
+                            }
                             return;
                         }
                     }
@@ -1210,7 +1273,9 @@ impl SpeechPane {
                     {
                         Some(row) => pick_model(self, row),
                         None => {
-                            self.message = t("speech.needsCloningModel");
+                            if !self.fetch(Family::Chatterbox, studio) {
+                                self.message = t("speech.needsCloningModel");
+                            }
                             return;
                         }
                     }

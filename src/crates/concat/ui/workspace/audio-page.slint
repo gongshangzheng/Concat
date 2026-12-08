@@ -6,6 +6,7 @@ import { Theme, Fmt, Glyph, Icon, Payload } from "../primitives/primitives.slint
 import { Wave } from "../primitives/wave.slint";
 import { SourcePreview } from "source-preview.slint";
 import { Avatar, AvatarData } from "../primitives/avatar.slint";
+import { ModelGate } from "model-gate.slint";
 
 // The library's Audio page (#60): sounds of the user's own, kept across
 // projects. A sound is a row rather than a tile, the way every editor's
@@ -360,7 +361,16 @@ component ShelfHeading inherits Text {
 export component VoiceList inherits VerticalLayout {
     /// The Styles shelf rather than the voices.
     in property <bool> styles;
+    /// A voice model is on disk, so the built-in voices can be heard. When
+    /// none is, the shelf offers the fetch itself: the line that used to
+    /// point at Settings is a button now, and the progress under it is the
+    /// downloader's own.
+    in property <bool> model-ready: true;
+    /// The speech panel's notice - the progress line while a model comes
+    /// down - so the two say the same megabytes.
+    in property <string> model-note;
     callback opened(id: string);
+    callback download-model();
 
     spacing: 2px;
 
@@ -385,11 +395,13 @@ export component VoiceList inherits VerticalLayout {
     }
     if !root.styles: Rectangle { height: 8px; }
     if !root.styles: ShelfHeading { text: I18n.t("voices.builtIn"); }
-    if !root.styles && !Sounds.voices-ready: Text {
-        text: I18n.t("voices.noModel");
-        color: Theme.fg-muted;
-        font-size: Theme.fs-prose;
-        wrap: word-wrap;
+    // No model on this machine: the one press that puts one there, with
+    // the fetch's progress in its own line while it runs. The voices
+    // below need it, so this is where it belongs - above them, not in a
+    // sheet two panels away.
+    if !root.styles && !root.model-ready: ModelGate {
+        note: root.model-note;
+        download => { root.download-model(); }
     }
     if !root.styles: VerticalLayout {
         spacing: 2px;

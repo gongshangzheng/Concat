@@ -9,11 +9,18 @@
 // swaps it for another view, and the read goes on either way. The body is
 // the sheet's own (SpeechForm), read off the Speech global, so a phone's
 // sheet and a desk's pane are one tool.
+//
+// With no voice model on this machine the form has nothing to read with,
+// and its own line said so and pointed at Settings. The pane fetches the
+// model itself instead - the settings' downloader, the same megabytes -
+// and shows where it has got to in the line that used to be a signpost.
 
 import { I18n } from "../i18n.slint";
-import { SpeechForm } from "../dialogs/speech.slint";
+import { Theme } from "../theme/theme.slint";
+import { Speech, SpeechForm } from "../dialogs/speech.slint";
 import { Pane, PaneHeader, PaneScroll } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
+import { ModelGate } from "model-gate.slint";
 
 export component SpeechPane inherits Pane {
     in property <int> pane-seat;
@@ -38,6 +45,23 @@ export component SpeechPane inherits Pane {
 
     PaneScroll {
         vertical-stretch: 1;
+
+        // The model, before the form it decides the shape of: with none
+        // on disk the form below offers no voices and no read, so the
+        // pane's first press is the one that brings the model in. The
+        // line is the form's own notice, which the downloader moves as
+        // the megabytes arrive.
+        if !Speech.data.ready: HorizontalLayout {
+            padding: Theme.pad;
+            padding-bottom: 0;
+
+            ModelGate {
+                horizontal-stretch: 1;
+                note: Speech.data.message;
+                download => { Speech.begin(); }
+            }
+        }
+
         SpeechForm { }
     }
 }
