@@ -52,7 +52,7 @@ Herdr outcome: needs-human; status: message
 :END:
 执行者：pi executor（t21g）。改动：dark.slint 10 个 kind 底色重取（8 动 2 不动）、light.slint 6 个重取、lanes.slint 与 vu-meter.slint 各一处 fg-dim→fg-muted、新增 src/crates/concat/tests/theme_contrast.rs（3 个测试：kind×clip-ink 遍历、两张调色板一致性、正文前景）。planner 独立复算（按 .slint 文本解析颜色，与测试同一方法）：dark 10/10、light 10/10 全部 ≥4.5:1；fg-muted 对 page 7.09:1（深）/4.83:1（浅）。原第 2 条全仓 140 处、本任务写域内 2 处已改，其余 138 处拆为 U6（排 U3/U4 之后）。测试未在本机运行（-p concat 的测试二进制 40 分钟量级），留给 U6 收口时一起跑。
 
-* DOING U2 界面文案不再漏英文
+* DONE U2 界面文案不再漏英文
 :PROPERTIES:
 :ID: 5924c16e-e70a-4a95-ac91-fbdc6fcfedbc
 :FILES: src/crates/concat/src/studio/publish.rs src/crates/concat/locales/**
@@ -89,6 +89,13 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+*** [PASS] 2026-12-08T18:13:23.698Z merged; publish.rs grew a source-scanning test that refuses bare literals, plus a behaviour test in another language
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b
+:RECORDED_AT: 2026-12-08T18:13:23.698Z
+:END:
+执行者：pi（t22q），提交 da9c757e，+161/-8（publish.rs +142，27 个 locale 各 +1）。两处原本硬编码的英文（saved / unsaved changes）改为走 i18n，en.json 补 key，26 个其它语言同步。新增两个测试：every_word_this_file_shows_comes_from_the_locales（扫源码，朋友字面量即失败）、the_saved_state_reads_in_the_chosen_language（换语言后状态行真的变）。Uncovered（执行者自述，已记）：只覆盖本任务写域 publish.rs，其它面板可能同样有硬编码英文，属另一个任务的量；--profile app 未构建、未实拍。
 
 * DONE U3 空状态与下载门给下一步
 :PROPERTIES:
@@ -135,7 +142,7 @@ Herdr outcome: success; status: status idle
 :END:
 执行者：pi（t22r），提交 d5e46f82，worktree 干净。改动全在写域 ui/start.slint、ui/workspace/**、src/panes/**：新增 ui/workspace/model-gate.slint 并接进 speech-pane / timeline-pane；EmptyProjects 的药丸、时间线的 import-media 回调（timeline-pane.slint:184）、media-pane 的 acted、settings.rs 的 to_fetch/fetching/download 都已对上源码。验证：cargo check 日志 .orch/notes/check-5.log（Finished quick 1m32s，无 error）；实际 numstat 为 +476/-42（执行者报告里的 +397/-42 是笔误，已由监督者指出）。做成缺陷：实拍未做（本机 quick 链接阶段 ld 找不到 /opt/homebrew/Cellar/ffmpeg/8.0.1_4/lib，实际装的是 9.1 → ffmpeg-sys 的缓存输出过期，planner 已 cargo clean -p ffmpeg-sys-the-third 重编）；ui/dialogs/{speech,captions}.slint 里两处旧文案在写域外，已作为条目并入 U6。
 
-* TODO U4 信息架构收敛
+* DOING U4 信息架构收敛
 :PROPERTIES:
 :ID: 42851786-4246-4935-8953-9ec7b933e04e
 :FILES: src/crates/concat/ui/dock.slint src/crates/concat/ui/timeline/tray.slint src/crates/concat/ui/workspace/**
@@ -153,6 +160,29 @@ Herdr outcome: success; status: status idle
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
 ** Acceptance Criteria
 给出改前/改后的页签数、图标数与 More 菜单高度数字；常用动作仍一次可达。
+** Evidence
+*** [BLOCKED] 2026-12-08T18:12:19.364Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b
+:RECORDED_AT: 2026-12-08T18:12:19.364Z
+:END:
+[orch:42851786-4246-4935-8953-9ec7b933e04e:blocked:t22s]
+Outcome: success
+Terminal: t22s
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Volumes/LEGION_PSSD/Developer/worktrees/concat/orch-fix-ui-impeccable-4 (orch/fix-ui-impeccable/4)
+0.0%/1.0M (auto)                                                                                                                                                                     group/worker • high
 
 * TODO U6 正文前景不再用装饰灰
 :PROPERTIES:

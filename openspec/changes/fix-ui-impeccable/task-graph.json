@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "74d4ffa5eb38a8af96d2fde8115e8dce7e031262596dddd3fc285afee32e3d7c",
+  "sourceSha256": "62b979e0b66c7a37e9d6e2e3a2a0fcb8b5789486965a0b8fce1a0da6c9a32b39",
   "nodes": [
     {
       "taskId": "667faecf-836a-4c4a-8892-aeef28920ddf",
@@ -51,8 +51,8 @@
       "taskId": "5924c16e-e70a-4a95-ac91-fbdc6fcfedbc",
       "position": "2",
       "line": 55,
-      "state": "DOING",
-      "materializedState": "DOING",
+      "state": "DONE",
+      "materializedState": "DONE",
       "role": "leaf",
       "ancestorIds": [],
       "childIds": [],
@@ -64,34 +64,36 @@
         "blockedBy": []
       },
       "delivery": {
-        "delivered": false,
-        "closed": false,
+        "delivered": true,
+        "closed": true,
         "cancelled": false,
-        "reason": "incomplete_state",
+        "reason": "delivered",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b",
-          "status": "latest_not_pass",
-          "validPass": false,
-          "recordCount": 1,
-          "latestResult": "blocked",
-          "latestMatchingResult": "blocked",
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 2,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
           "latestCriteriaSha256": "00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b",
-          "latestRecordedAt": "2026-12-08T17:15:36.824Z"
+          "latestRecordedAt": "2026-12-08T18:13:23.698Z",
+          "latestPassCriteriaSha256": "00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b",
+          "latestPassRecordedAt": "2026-12-08T18:13:23.698Z"
         }
       },
       "summary": {
         "leafCount": 1,
-        "deliveredLeafCount": 0,
+        "deliveredLeafCount": 1,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "closedLeafCount": 1,
+        "incompleteLeafCount": 0
       }
     },
     {
       "taskId": "78487ee5-e4a5-452d-9c9e-307482401824",
       "position": "3",
-      "line": 93,
+      "line": 100,
       "state": "DONE",
       "materializedState": "DONE",
       "role": "leaf",
@@ -134,9 +136,9 @@
     {
       "taskId": "42851786-4246-4935-8953-9ec7b933e04e",
       "position": "4",
-      "line": 138,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "line": 145,
+      "state": "DOING",
+      "materializedState": "DOING",
       "role": "leaf",
       "ancestorIds": [],
       "childIds": [],
@@ -159,9 +161,13 @@
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b",
-          "status": "missing_evidence",
+          "status": "latest_not_pass",
           "validPass": false,
-          "recordCount": 0
+          "recordCount": 1,
+          "latestResult": "blocked",
+          "latestMatchingResult": "blocked",
+          "latestCriteriaSha256": "1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b",
+          "latestRecordedAt": "2026-12-08T18:12:19.364Z"
         }
       },
       "summary": {
@@ -175,7 +181,7 @@
     {
       "taskId": "0e0ef2a9-f597-48bf-b78f-f7a8335013a3",
       "position": "5",
-      "line": 157,
+      "line": 187,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -225,7 +231,7 @@
     {
       "taskId": "00fac51f-4dac-41e5-9af8-0f9e5c8b99db",
       "position": "6",
-      "line": 172,
+      "line": 206,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -321,10 +327,10 @@
   ],
   "summary": {
     "leafCount": 6,
-    "deliveredLeafCount": 2,
+    "deliveredLeafCount": 3,
     "cancelledLeafCount": 0,
-    "closedLeafCount": 2,
-    "incompleteLeafCount": 4
+    "closedLeafCount": 3,
+    "incompleteLeafCount": 3
   },
   "cycleEdges": [],
   "diagnostics": []
