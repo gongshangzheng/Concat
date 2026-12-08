@@ -1145,6 +1145,7 @@
   "studio.track": "Track {0}",
   "studio.undo": "Rückgängig",
   "studio.unreadKept": "Ein Teil dieses Projekts kann hier nicht angezeigt werden: {0}. Concat behält ihn unverändert in der Datei. Stammt das Projekt aus einem neueren Concat, aktualisiere, um ihn zu sehen.",
+  "studio.unsaved": "ungespeicherte Änderungen",
   "studio.upgradedEffects": "Einige Effekte in diesem Projekt öffnen sich als ihre Nachfolger: {0}. Speichere, um die Änderung zu behalten.",
   "studio.voiceFailed": "Die Stimme konnte nicht isoliert werden: {0}",
   "sysinfo.aiFeatures": "KI-Funktionen",

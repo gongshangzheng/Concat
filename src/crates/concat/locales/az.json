@@ -1145,6 +1145,7 @@
   "studio.track": "Trek {0}",
   "studio.undo": "Geri al",
   "studio.unreadKept": "Bu layihənin bir hissəsi burada göstərilə bilmir: {0}. Concat onu faylda dəyişmədən saxlayır. Layihə Concat-ın daha yeni versiyasındandırsa, görmək üçün yeniləyin.",
+  "studio.unsaved": "yadda saxlanmamış dəyişikliklər",
   "studio.upgradedEffects": "Bu layihədəki bəzi effektlər onları əvəz edənlər kimi açılır: {0}. Dəyişikliyi saxlamaq üçün saxlayın.",
   "studio.voiceFailed": "Səsi ayırmaq olmadı: {0}",
   "sysinfo.aiFeatures": "AI xüsusiyyətləri",

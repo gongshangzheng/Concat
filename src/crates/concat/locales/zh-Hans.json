@@ -1145,6 +1145,7 @@
   "studio.track": "轨道 {0}",
   "studio.undo": "撤销",
   "studio.unreadKept": "此项目的一部分无法在此显示：{0}。Concat 会在文件中原样保留。如果项目来自更新版本的 Concat，请更新后查看。",
+  "studio.unsaved": "有未保存的更改",
   "studio.upgradedEffects": "此项目中的部分效果会以取代它们的效果打开：{0}。保存即可保留此更改。",
   "studio.voiceFailed": "无法分离人声：{0}",
   "sysinfo.aiFeatures": "AI 功能",

@@ -1145,6 +1145,7 @@
   "studio.track": "Track {0}",
   "studio.undo": "Geri al",
   "studio.unreadKept": "Bu projenin bir kısmı burada gösterilemiyor: {0}. Concat onu dosyada değiştirmeden saklar. Proje Concat'in daha yeni bir sürümünden geliyorsa, görmek için güncelleyin.",
+  "studio.unsaved": "kaydedilmemiş değişiklikler",
   "studio.upgradedEffects": "Bu projedeki bazı efektler, yerlerini alan efektler olarak açılıyor: {0}. Değişikliği korumak için kaydedin.",
   "studio.voiceFailed": "Ses ayrılamadı: {0}",
   "sysinfo.aiFeatures": "Yapay zekâ özellikleri",

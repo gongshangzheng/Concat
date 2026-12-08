@@ -1145,6 +1145,7 @@
   "studio.track": "Traka {0}",
   "studio.undo": "Poništi",
   "studio.unreadKept": "Dio ovog projekta ovdje se ne može prikazati: {0}. Concat ga u datoteci čuva nepromijenjenog. Ako projekt dolazi iz novije verzije programa Concat, ažuriraj ga da bi ga vidio.",
+  "studio.unsaved": "nespremljene promjene",
   "studio.upgradedEffects": "Neki efekti u ovom projektu otvaraju se kao efekti koji ih zamjenjuju: {0}. Spremi da zadržiš promjenu.",
   "studio.voiceFailed": "Glas se nije mogao izdvojiti: {0}",
   "sysinfo.aiFeatures": "AI značajke",

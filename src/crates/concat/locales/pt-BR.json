@@ -1145,6 +1145,7 @@
   "studio.track": "Faixa {0}",
   "studio.undo": "Desfazer",
   "studio.unreadKept": "Uma parte deste projeto não pode ser exibida aqui: {0}. O Concat a mantém inalterada no arquivo. Se o projeto vem de um Concat mais novo, atualize para vê-la.",
+  "studio.unsaved": "alterações não salvas",
   "studio.upgradedEffects": "Alguns efeitos deste projeto abrem como os que os substituem: {0}. Salve para manter a mudança.",
   "studio.voiceFailed": "Não foi possível isolar a voz: {0}",
   "sysinfo.aiFeatures": "Recursos de IA",

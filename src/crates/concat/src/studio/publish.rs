@@ -4,6 +4,18 @@
 
 use super::*;
 
+/// The project's saved state, in the interface's language: the two words the
+/// status bar shows, and the one thing a save changes. Written as a literal,
+/// either one is English in all 27 languages, which is what it was; the check
+/// at the foot of this file fails on a literal that says a word.
+fn status_text(dirty: bool) -> SharedString {
+    if dirty {
+        t("studio.unsaved").into()
+    } else {
+        t("common.saved").into()
+    }
+}
+
 impl Studio {
     // ── notices ──
 
@@ -80,14 +92,7 @@ impl Studio {
     /// save changes. The autosave publishes only this - a whole publish a
     /// second and a half after every edit was all cost (#622).
     pub fn publish_status(&self, app: &App) {
-        app.set_project_status(
-            if self.dirty {
-                "unsaved changes"
-            } else {
-                "saved"
-            }
-            .into(),
-        );
+        app.set_project_status(status_text(self.dirty));
         app.set_toast(ToastData {
             token: self.toast.token,
             message: self.toast.message.as_str().into(),
@@ -678,3 +683,124 @@ impl Studio {
         sync(&models.visual_curves, curve_groups);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This file as the compiler reads it: what is published to the screen is
+    /// what these literals say, so the literals are the thing to assert on.
+    const SOURCE: &str = include_str!("publish.rs");
+
+    /// The marker that ends the code above and begins this module: the
+    /// literals down here are assertions about words, not words.
+    const TESTS_BEGIN: &str = "#[cfg(test)]";
+
+    /// Every string literal in `code` outside a `//` comment, paired with the
+    /// source just before it, which says how it is used.
+    fn literals(code: &str) -> Vec<(&str, &str)> {
+        let bytes = code.as_bytes();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            match bytes[at] {
+                b'/' if bytes.get(at + 1) == Some(&b'/') => {
+                    while at < bytes.len() && bytes[at] != b'\n' {
+                        at += 1;
+                    }
+                }
+                b'"' => {
+                    let open = at;
+                    let start = at + 1;
+                    at = start;
+                    while at < bytes.len() && bytes[at] != b'"' {
+                        if bytes[at] == b'\\' {
+                            at += 1;
+                        }
+                        at += 1;
+                    }
+                    let text = code.get(start..at).unwrap_or_default();
+                    let before = code.get(..open).unwrap_or_default().trim_end();
+                    out.push((text, before));
+                    at += 1;
+                }
+                _ => at += 1,
+            }
+        }
+        out
+    }
+
+    /// Whether a literal is words a person reads: two letters together make a
+    /// word, and a word is what has to be translated. `"—"`, `"{} × {}"` and
+    /// `""` are marks, placeholders and nothing, and are the same everywhere.
+    fn reads_as_words(literal: &str) -> bool {
+        literal
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|run| run.chars().count() >= 2)
+    }
+
+    /// Whether a literal names a thing rather than saying one: a keymap
+    /// action's id, `"split-tool"`.
+    fn names_an_action(literal: &str) -> bool {
+        let parts: Vec<&str> = literal.split('-').collect();
+        parts.len() >= 2
+            && parts.iter().all(|part| {
+                !part.is_empty()
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+    }
+
+    /// Every word this file puts on screen comes from a locale: `t("key")`,
+    /// or an action id the keymap names in the interface's language. A
+    /// literal assigned straight to a Slint property is English in all 27
+    /// languages, and was: `"saved"` and `"unsaved changes"` sat in
+    /// `publish_status` and every translation of the window showed them.
+    #[test]
+    fn every_word_this_file_shows_comes_from_the_locales() {
+        let code = SOURCE.split(TESTS_BEGIN).next().unwrap_or_default();
+        let mut bare: Vec<&str> = Vec::new();
+        for (literal, before) in literals(code) {
+            let asked_for = ["t(", "tf(", "hint("]
+                .iter()
+                .any(|call| before.ends_with(call));
+            if asked_for || !reads_as_words(literal) || names_an_action(literal) {
+                continue;
+            }
+            bare.push(literal);
+        }
+        assert!(
+            bare.is_empty(),
+            "{bare:?} is shown in whatever language the window is in, but is \
+             hard-coded English: ask for it with t(\"area.name\") and write its \
+             English in locales/en.json"
+        );
+    }
+
+    /// And the words the status bar does show, in every language the app
+    /// ships: the line itself is not the English one, which is the whole
+    /// point of asking a locale for it. `scripts/locales.py --check` covers
+    /// that each file has the key; this covers that the key reaches the
+    /// line.
+    #[test]
+    fn the_saved_state_reads_in_the_chosen_language() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-status-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        for (code, _) in crate::i18n::BUILT_IN {
+            crate::i18n::select(code, &dirs);
+            let saved = status_text(false);
+            let unsaved = status_text(true);
+            assert!(!saved.is_empty(), "{code} says nothing for a saved project");
+            assert!(!unsaved.is_empty(), "{code} says nothing for an edited one");
+            if code != crate::i18n::ENGLISH {
+                assert_ne!(saved.to_string(), "saved", "{code} shows English");
+                assert_ne!(unsaved.to_string(), "unsaved changes", "{code} shows English");
+            }
+        }
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+

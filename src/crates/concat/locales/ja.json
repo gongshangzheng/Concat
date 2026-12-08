@@ -1145,6 +1145,7 @@
   "studio.track": "トラック {0}",
   "studio.undo": "元に戻す",
   "studio.unreadKept": "このプロジェクトの一部はここに表示できません : {0}。Concat はそれをファイル内でそのまま保持します。プロジェクトが新しい Concat のものなら、アップデートすると表示されます。",
+  "studio.unsaved": "未保存の変更",
   "studio.upgradedEffects": "このプロジェクトの一部のエフェクトは、後継のエフェクトとして開かれます : {0}。変更を残すには保存してください。",
   "studio.voiceFailed": "声を分離できませんでした: {0}",
   "sysinfo.aiFeatures": "AI 機能",

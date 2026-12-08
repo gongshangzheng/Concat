@@ -1145,6 +1145,7 @@
   "studio.track": "Track {0}",
   "studio.undo": "Hoàn tác",
   "studio.unreadKept": "Một phần của dự án này không thể hiển thị ở đây: {0}. Concat giữ nguyên nó trong tệp. Nếu dự án đến từ bản Concat mới hơn, hãy cập nhật để xem.",
+  "studio.unsaved": "thay đổi chưa lưu",
   "studio.upgradedEffects": "Một số hiệu ứng trong dự án này mở ra dưới dạng các hiệu ứng thay thế chúng: {0}. Hãy lưu để giữ thay đổi.",
   "studio.voiceFailed": "Không tách được giọng: {0}",
   "sysinfo.aiFeatures": "Tính năng AI",

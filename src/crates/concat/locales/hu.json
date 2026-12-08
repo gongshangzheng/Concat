@@ -1145,6 +1145,7 @@
   "studio.track": "{0}. sáv",
   "studio.undo": "Visszavonás",
   "studio.unreadKept": "A projekt egy része itt nem jeleníthető meg: {0}. A Concat változatlanul megőrzi a fájlban. Ha a projekt egy újabb Concatból származik, frissíts, hogy lásd.",
+  "studio.unsaved": "nem mentett módosítások",
   "studio.upgradedEffects": "A projekt néhány effektje az őket felváltó effektként nyílik meg: {0}. Ments a változás megtartásához.",
   "studio.voiceFailed": "Nem sikerült leválasztani a hangot: {0}",
   "sysinfo.aiFeatures": "MI-funkciók",
