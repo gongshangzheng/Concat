@@ -183,9 +183,15 @@ fn said(cue: &Clip, title: &Title, transcript: &Transcript, anchor: Tick) -> Vec
 /// the transcript's words.
 ///
 /// The cue's characters without the spaces are looked for as a run of the
-/// transcript's, and the run that overlaps the cue's span on the timeline is the
-/// one taken: a cue placed from what a clip said finds itself exactly, and a cue
-/// whose text happens to appear twice finds the place it was made from.
+/// transcript's, and only a run that overlaps the cue's own span on the timeline
+/// is taken: a cue placed from what a clip said finds itself exactly, and a run
+/// that does not touch the cue is another place that happens to say the same
+/// words - sixty seconds away, say - which is not where this cue's characters
+/// are heard. A cue whose text appears nowhere over itself is one typed by hand
+/// (`None`), and its characters are spread over its own words instead. Of the
+/// runs that do overlap it, the one it shares the most of itself with is the one
+/// it was made from, and of two that share as much - a cue over a phrase said
+/// twice in it - the nearer by their middles.
 fn matched(cue: &Clip, title: &Title, transcript: &Transcript, anchor: Tick) -> Option<Vec<Said>> {
     let needle: Vec<char> = title
         .content
@@ -196,7 +202,8 @@ fn matched(cue: &Clip, title: &Title, transcript: &Transcript, anchor: Tick) -> 
         return None;
     }
     let hay: Vec<char> = transcript.chars.iter().map(|char| char.ch).collect();
-    let mut best: Option<(f64, usize)> = None;
+    let mine = (cue.start.get(), cue.end().get());
+    let mut best: Option<(i64, f64, usize)> = None;
     for start in 0..=hay.len() - needle.len() {
         if hay[start..start + needle.len()] != needle[..] {
             continue;
@@ -209,16 +216,25 @@ fn matched(cue: &Clip, title: &Title, transcript: &Transcript, anchor: Tick) -> 
         ) else {
             continue;
         };
+        let theirs = (from.get() + anchor.get(), to.get() + anchor.get());
+        // How much of the cue this run covers: nothing at all is another place.
+        let overlap = mine.1.min(theirs.1) - mine.0.max(theirs.0);
+        if overlap <= 0 {
+            continue;
+        }
         // How far the run is from the cue's own span, as the distance between
-        // their middles: the nearest run is the one the cue was made from.
-        let mine = (cue.start.get() + cue.end().get()) as f64 / 2.0;
-        let theirs = (from.get() + to.get()) as f64 / 2.0 + anchor.get() as f64;
-        let off = (mine - theirs).abs();
-        if best.is_none_or(|(best, _)| off < best) {
-            best = Some((off, start));
+        // their middles: of two runs that cover as much of the cue as each
+        // other, the nearer is the one the cue was made from.
+        let off = (((mine.0 + mine.1) - (theirs.0 + theirs.1)) as f64 / 2.0).abs();
+        let better = match best {
+            None => true,
+            Some((reach, before, _)) => overlap > reach || (overlap == reach && off < before),
+        };
+        if better {
+            best = Some((overlap, off, start));
         }
     }
-    let (_, start) = best?;
+    let (_, _, start) = best?;
     let mut said = Vec::with_capacity(title.content.chars().count());
     let mut next = start;
     let mut last_end = anchor;

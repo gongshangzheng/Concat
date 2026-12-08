@@ -9,7 +9,7 @@
 //! against a transcript whose times the test chose, and applies the plan through
 //! `commands::run`, which is how the window and the API apply it too.
 
-use concat_doc::commands::{Applied, CaptionEdit, Command, Cue, run};
+use concat_doc::commands::{Applied, CaptionEdit, Command, Cue, MIN_LEN, run};
 use concat_doc::model::{
     CaptionLook, Content, Item, ItemId, LaneId, Media, MediaId, MediaKind, Model, SequenceId, Size,
     TimedWord,
@@ -18,6 +18,7 @@ use concat_doc::{
     Budget, Document, Entry as Step, History, Origin, TICKS_PER_SECOND, Tick, TickLen, TypedId,
 };
 use vedit_editorial::{Request, Role, Selection, Snapshot};
+use vedit_speech::candidates::{Candidate, Kind, Span};
 
 type Hist = History<Model, Command, ()>;
 
@@ -72,6 +73,32 @@ fn m(h: &Hist) -> &Model {
 /// A transcript of ten characters, one every 200 ms from the clip's start.
 fn transcript() -> vedit_speech::Transcript {
     transcript_from(0.0, "一二三四五六七八九十")
+}
+
+/// One transcript character said between two instants, in seconds.
+fn said(ch: char, from: f64, to: f64) -> vedit_speech::Char {
+    vedit_speech::Char {
+        ch,
+        start_ms: from * 1000.0,
+        end_ms: to * 1000.0,
+    }
+}
+
+/// A pause the analysis would have found, between two instants in seconds.
+fn pause(from: f64, to: f64) -> Candidate {
+    Candidate {
+        kind: Kind::Pause,
+        source: Span {
+            start_ms: from * 1000.0,
+            end_ms: to * 1000.0,
+        },
+        suggested: Span {
+            start_ms: from * 1000.0,
+            end_ms: to * 1000.0,
+        },
+        sentence: 0,
+        energy_db: None,
+    }
 }
 
 fn transcript_from(first_ms: f64, text: &str) -> vedit_speech::Transcript {
@@ -219,6 +246,33 @@ impl Project {
             .record(commit, Step::new(vec![plan.batch()], (), ()))
             .unwrap();
         (before, after, plan)
+    }
+
+    /// Plans a cut over the candidates given and applies it: what a pause the
+    /// analysis found is cut with. The cuts come from the candidates' own
+    /// spans, so they are the timeline's ticks and not the transcript's.
+    fn cut_with_candidates(
+        &mut self,
+        transcript: &vedit_speech::Transcript,
+        selection: &Selection,
+        candidates: &[Candidate],
+    ) -> (Model, Model) {
+        let snapshot = self.snapshot();
+        let request = Request {
+            snapshot: &snapshot,
+            transcript,
+            selection,
+            candidates,
+        };
+        let plan = vedit_editorial::plan(&request).unwrap_or_else(|e| panic!("planned: {e}"));
+        let before = m(&self.h).clone();
+        let outcome = run(&self.h.current(), &plan.batch(), Origin(0)).expect("the cut lands");
+        let commit = outcome.commit.expect("a cut changes something");
+        let after = commit.document().tables().clone();
+        self.h
+            .record(commit, Step::new(vec![plan.batch()], (), ()))
+            .unwrap();
+        (before, after)
     }
 
     fn fail(&self, transcript: &vedit_speech::Transcript, selection: &Selection) -> String {
@@ -517,6 +571,30 @@ fn a_cut_that_would_leave_less_than_a_frame_beside_it_is_refused_by_name() {
 }
 
 #[test]
+fn a_cut_that_leaves_exactly_a_frame_of_the_next_piece_is_refused_and_not_planned() {
+    // `SplitClips` refuses to leave a piece of exactly one frame, so a cut that
+    // starts on a piece's edge and ends one frame into it cannot be made by
+    // splitting there. The plan has to refuse the same tick: a split that
+    // quietly did nothing left the piece whole, and the trim that followed it -
+    // which was planned for a split - took the rest of the clip off instead of
+    // the one frame.
+    let mut p = project_of(10.0, false);
+    let tail: ItemId = created(&exec(
+        &mut p.h,
+        Command::SplitClips {
+            items: vec![p.clip],
+            at: secs(5.0),
+        },
+    ));
+    assert_ne!(tail, p.clip, "the cut has two pieces to begin with");
+    let frame = MIN_LEN.get() as f64 / TICKS_PER_SECOND as f64;
+    let transcript = vedit_speech::Transcript::from_chars(vec![said('一', 5.0, 5.0 + frame)])
+        .expect("times in order");
+    let message = p.fail(&transcript, &Selection::Chars { from: 0, to: 1 });
+    assert!(message.contains("sixtieth"), "{message}");
+}
+
+#[test]
 fn a_selection_that_keeps_everything_says_there_is_nothing_to_delete() {
     let p = project();
     let message = p.fail(
@@ -631,6 +709,105 @@ fn the_captions_after_a_cut_keep_their_order_and_stay_apart() {
     for pair in cues.windows(2) {
         assert!(pair[0].1 <= pair[1].0, "they do not overlap: {cues:?}");
     }
+}
+
+#[test]
+fn a_cue_a_pause_was_cut_out_of_keeps_its_words_inside_what_is_left_of_it() {
+    // The cue holds a pause: it says 一二, then nothing for 1.2 s, then 三四. The
+    // cut takes the pause and no character with it, so the cue's text is what it
+    // was and only the cue got shorter - and its words have to move up with it,
+    // or the ones said after the pause are timed past its new end.
+    let mut p = project_of(20.0, false);
+    let cue = Cue {
+        start: secs(0.0),
+        len: len(2.0),
+        words: "一二 三四".into(),
+        times: vec![
+            TimedWord {
+                start: 0.0,
+                end: 0.4,
+                from: 0,
+                to: 2,
+                keyword: false,
+            },
+            TimedWord {
+                start: 1.6,
+                end: 2.0,
+                from: 3,
+                to: 5,
+                keyword: false,
+            },
+        ],
+        heard: None,
+    };
+    let lane: LaneId = created(&exec(
+        &mut p.h,
+        Command::PlaceCaptions {
+            cues: vec![cue],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    let transcript = vedit_speech::Transcript::from_chars(vec![
+        said('一', 0.0, 0.2),
+        said('二', 0.2, 0.4),
+        said('三', 1.6, 1.8),
+        said('四', 1.8, 2.0),
+    ])
+    .expect("times in order");
+    let (_before, after) = p.cut_with_candidates(
+        &transcript,
+        &Selection::Candidates { indices: vec![0] },
+        &[pause(0.4, 1.6)],
+    );
+    let cue = only_caption(&after, lane);
+    let Content::Title(title) = &cue.content else {
+        panic!("a caption is a title")
+    };
+    assert_eq!(title.content, "一二 三四", "the pause holds no character");
+    let left = cue.len.get() as f64 / TICKS_PER_SECOND as f64;
+    assert!(
+        (left - 0.8).abs() < 1e-6,
+        "the cue is 1.2 s shorter, not longer: {left}"
+    );
+    assert!(
+        title.words.iter().all(|word| word.end <= left + 1e-6),
+        "every word is said before the cue ends at {left}s: {:?}",
+        title.words
+    );
+}
+
+#[test]
+fn a_cue_whose_words_are_also_said_a_minute_away_is_timed_over_its_own_words() {
+    // 一二三四 is said at 0 s and again at 60 s, and a cue typed by hand at 30 s
+    // says it between the two. Matching the cue's characters to the transcript
+    // by "whichever run is nearest" takes one of the two - both are half a
+    // minute from the cue, and the later one is nearer - and then the cut that
+    // runs through the cue finds none of its characters in the cut at all.
+    let mut p = project_of(70.0, false);
+    let lane = p.captions(vec![(30.0, 31.0, "一二三四")]);
+    let transcript = vedit_speech::Transcript::from_chars(vec![
+        said('一', 0.0, 0.2),
+        said('二', 0.2, 0.4),
+        said('三', 0.4, 0.6),
+        said('四', 0.6, 0.8),
+        said('一', 60.0, 60.2),
+        said('二', 60.2, 60.4),
+        said('三', 60.4, 60.6),
+        said('四', 60.6, 60.8),
+    ])
+    .expect("times in order");
+    let (_before, after) = p.cut_with_candidates(
+        &transcript,
+        &Selection::Candidates { indices: vec![0] },
+        &[pause(30.0, 30.4)],
+    );
+    let cues = captions_at(&after, lane);
+    assert_eq!(cues.len(), 1, "one cue, not two: {cues:?}");
+    assert_eq!(
+        cues[0].2, "三四",
+        "the cue says them at 30 s, so the two the cut ran over are gone: {cues:?}"
+    );
 }
 
 #[test]
