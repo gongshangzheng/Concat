@@ -52,7 +52,7 @@ Herdr outcome: needs-human; status: message
 :END:
 执行者：pi executor（t21g）。改动：dark.slint 10 个 kind 底色重取（8 动 2 不动）、light.slint 6 个重取、lanes.slint 与 vu-meter.slint 各一处 fg-dim→fg-muted、新增 src/crates/concat/tests/theme_contrast.rs（3 个测试：kind×clip-ink 遍历、两张调色板一致性、正文前景）。planner 独立复算（按 .slint 文本解析颜色，与测试同一方法）：dark 10/10、light 10/10 全部 ≥4.5:1；fg-muted 对 page 7.09:1（深）/4.83:1（浅）。原第 2 条全仓 140 处、本任务写域内 2 处已改，其余 138 处拆为 U6（排 U3/U4 之后）。测试未在本机运行（-p concat 的测试二进制 40 分钟量级），留给 U6 收口时一起跑。
 
-* TODO U2 界面文案不再漏英文
+* DOING U2 界面文案不再漏英文
 :PROPERTIES:
 :ID: 5924c16e-e70a-4a95-ac91-fbdc6fcfedbc
 :FILES: src/crates/concat/src/studio/publish.rs src/crates/concat/locales/**
@@ -70,8 +70,27 @@ Herdr outcome: needs-human; status: message
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
 ** Acceptance Criteria
 加一条检查断言 publish.rs 的界面字符串都来自 i18n，先在现状跑红；en.json 补 unsaved key；抽查一个非英文 locale 不再露英文。
+** Evidence
+*** [BLOCKED] 2026-12-08T17:15:36.824Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b
+:RECORDED_AT: 2026-12-08T17:15:36.824Z
+:END:
+[orch:5924c16e-e70a-4a95-ac91-fbdc6fcfedbc:blocked:t22q]
+Outcome: success
+Terminal: t22q
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
 
-* TODO U3 空状态与下载门给下一步
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+
+* DOING U3 空状态与下载门给下一步
 :PROPERTIES:
 :ID: 78487ee5-e4a5-452d-9c9e-307482401824
 :FILES: src/crates/concat/ui/start.slint src/crates/concat/ui/workspace/** src/crates/concat/src/panes/**
@@ -89,12 +108,32 @@ Herdr outcome: needs-human; status: message
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
 ** Acceptance Criteria
 三处空状态各有可点动作；模型缺失面板能直接下载并显示进度；人工走查记录写进报告。
+** Evidence
+*** [BLOCKED] 2026-12-08T17:15:49.744Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 3d6cda71f3672df76e343ce90885a7993fecc14fb23e073ad9d688baa4254968
+:RECORDED_AT: 2026-12-08T17:15:49.744Z
+:END:
+[orch:78487ee5-e4a5-452d-9c9e-307482401824:blocked:t22r]
+Outcome: success
+Terminal: t22r
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
 
 * TODO U4 信息架构收敛
 :PROPERTIES:
 :ID: 42851786-4246-4935-8953-9ec7b933e04e
 :FILES: src/crates/concat/ui/dock.slint src/crates/concat/ui/timeline/tray.slint src/crates/concat/ui/workspace/**
 :RESOURCES: ui-ia
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824
 :END:
 
 本条目：
@@ -108,11 +147,27 @@ Herdr outcome: needs-human; status: message
 ** Acceptance Criteria
 给出改前/改后的页签数、图标数与 More 菜单高度数字；常用动作仍一次可达。
 
+* TODO U6 正文前景不再用装饰灰
+:PROPERTIES:
+:ID: 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
+:FILES: src/crates/concat/ui/start.slint, src/crates/concat/ui/inspector/**, src/crates/concat/ui/dialogs/**, src/crates/concat/ui/workspace/**, src/crates/concat/ui/primitives/**, src/crates/concat/ui/editor.slint, src/crates/concat/ui/dock.slint
+:RESOURCES: ui-foreground
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824, 42851786-4246-4935-8953-9ec7b933e04e
+:END:
+
+U1 的第 2 条拆出来单独做：全仓 `Theme.fg-dim` 共 140 处，U1 写域内只有 2 处（已改），其余在
+`start.slint`(19)、`inspector/clip-inspector.slint`(15)、`inspector/controls.slint`(8)、`dialogs/settings.slint`(7)、
+`workspace/preview-pane.slint`(6)、`workspace/keyframes-pane.slint`(6)、`dialogs/speech.slint`(6) 等文件。
+
+- 判据：承担正文的 `fg-dim` 全部换成 `fg-muted`；`fg-dim` 只留装饰（分隔线、占位图标、非文本描边）
+- 基线（planner 实测）：`fg-muted` 对 page 是 7.09:1（深色）/ 4.83:1（浅色）；`fg-dim` 是 3.6:1 / 2.41:1
+- 顺序：**排在 U3/U4 之后**，因为它们也改 `start.slint` / `workspace/**` / `dock.slint`
 * TODO U5 删死组件与死接线
 :PROPERTIES:
 :ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
 :FILES: src/crates/concat/ui/** src/crates/concat/src/**
 :RESOURCES: ui-dead
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824, 42851786-4246-4935-8953-9ec7b933e04e, 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
 :END:
 
 本条目：
@@ -126,17 +181,3 @@ Herdr outcome: needs-human; status: message
 ** Acceptance Criteria
 每处删除前 grep 证明零引用；删完 `cargo check --profile quick -p concat` 绿（含 Slint 编译）。
 
-* TODO U6 正文前景不再用装饰灰
-:PROPERTIES:
-:ID: 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
-:FILES: src/crates/concat/ui/start.slint, src/crates/concat/ui/inspector/**, src/crates/concat/ui/dialogs/**, src/crates/concat/ui/workspace/**, src/crates/concat/ui/primitives/**, src/crates/concat/ui/editor.slint, src/crates/concat/ui/dock.slint
-:RESOURCES: ui-foreground
-:END:
-
-U1 的第 2 条拆出来单独做：全仓 `Theme.fg-dim` 共 140 处，U1 写域内只有 2 处（已改），其余在
-`start.slint`(19)、`inspector/clip-inspector.slint`(15)、`inspector/controls.slint`(8)、`dialogs/settings.slint`(7)、
-`workspace/preview-pane.slint`(6)、`workspace/keyframes-pane.slint`(6)、`dialogs/speech.slint`(6) 等文件。
-
-- 判据：承担正文的 `fg-dim` 全部换成 `fg-muted`；`fg-dim` 只留装饰（分隔线、占位图标、非文本描边）
-- 基线（planner 实测）：`fg-muted` 对 page 是 7.09:1（深色）/ 4.83:1（浅色）；`fg-dim` 是 3.6:1 / 2.41:1
-- 顺序：**排在 U3/U4 之后**，因为它们也改 `start.slint` / `workspace/**` / `dock.slint`
