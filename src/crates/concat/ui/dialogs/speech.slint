@@ -12,6 +12,7 @@ import { AvatarData } from "../primitives/avatar.slint";
 import { Rail } from "../inspector/controls.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Fmt } from "../util.slint";
+import { ModelGate } from "../workspace/model-gate.slint";
 
 // Text to speech: what the tray's Speak tool and File › Text to speech open.
 //
@@ -142,7 +143,7 @@ component SamplePicker inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.has-current ? root.names[root.current] : I18n.t("speech.pickARecording");
-            color: root.has-current ? Theme.fg : Theme.fg-dim;
+            color: root.has-current ? Theme.fg : Theme.fg-muted;
             font-size: Theme.fs;
             vertical-alignment: center;
             overflow: elide;
@@ -215,7 +216,7 @@ component SamplePicker inherits Rectangle {
 
                             if index < root.details.length: Text {
                                 text: root.details[index];
-                                color: Theme.fg-dim;
+                                color: Theme.fg-muted;
                                 font-family: Theme.font-technical;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;
@@ -381,7 +382,7 @@ export component SpeechForm inherits VerticalLayout {
                 x: 0;
                 y: script-box.pad-y;
                 text: I18n.t("speech.typeNarrationReadAloud");
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs-lg;
             }
         }
@@ -417,7 +418,7 @@ export component SpeechForm inherits VerticalLayout {
 
         Text {
             text: root.data.estimate;
-            color: Theme.fg-dim;
+            color: Theme.fg-muted;
             font-family: Theme.font-technical;
             font-size: Theme.fs-sm;
         }
@@ -530,13 +531,6 @@ export component SpeechForm inherits VerticalLayout {
                 vertical-alignment: center;
                 horizontal-alignment: right;
             }
-        }
-
-        if !root.data.ready: Text {
-            text: I18n.t("speech.downloadVoiceModelFirst");
-            color: Theme.fg-muted;
-            font-size: Theme.fs-prose;
-            wrap: word-wrap;
         }
     }
 
@@ -674,7 +668,7 @@ export component SpeechForm inherits VerticalLayout {
                 if root.data.left >= 0 && row.left > 0: Text {
                     text: I18n.t2("common.aboutLeft", "\{Math.floor(row.left / 60)}",
                         (Math.mod(row.left, 60) < 10 ? "0" : "") + "\{Math.mod(row.left, 60)}");
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs;
                     vertical-alignment: center;
                 }
@@ -691,7 +685,7 @@ export component SpeechForm inherits VerticalLayout {
                     text: "\{Math.floor(root.elapsed / 60)}:"
                         + (Math.mod(root.elapsed, 60) < 10 ? "0" : "")
                         + "\{Math.mod(root.elapsed, 60)}";
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-family: Theme.font-technical;
                     font-size: Theme.fs;
                     vertical-alignment: center;
@@ -737,6 +731,23 @@ export component SpeechDialog inherits Modal {
     surface-width: 520px;
     dismissable: !Speech.data.running;
     closed => { Speech.closed(); }
+
+    // No voice model on this machine: the sheet's own download press, the
+    // same component and the same downloader the pane offers, so the two say
+    // one thing about where the model comes from. The form below keeps to
+    // the form: it used to carry a sentence pointing at Settings, which was
+    // a sentence about where the answer is rather than an answer.
+    if !Speech.data.ready: HorizontalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 10px;
+
+        ModelGate {
+            horizontal-stretch: 1;
+            note: Speech.data.message;
+            download => { Speech.begin(); }
+        }
+    }
 
     SpeechForm { }
 }

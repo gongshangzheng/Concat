@@ -431,7 +431,7 @@ export component PresetStack inherits VerticalLayout {
                                 Text {
                                     horizontal-stretch: 1;
                                     text: item.name;
-                                    color: !item.known ? Theme.fg-dim
+                                    color: !item.known ? Theme.fg-muted
                                         : item.on ? Theme.fg : Theme.fg-muted;
                                     font-size: Theme.fs;
                                     font-weight: Theme.weight-title;
@@ -441,7 +441,7 @@ export component PresetStack inherits VerticalLayout {
 
                                 if !item.known: Text {
                                     text: I18n.t("clipInspector.notInstalled");
-                                    color: Theme.fg-dim;
+                                    color: Theme.fg-muted;
                                     font-size: Theme.fs-xs;
                                     vertical-alignment: center;
                                 }
@@ -452,7 +452,7 @@ export component PresetStack inherits VerticalLayout {
                                     glyph: Glyph.chevron-up;
                                     label: I18n.t1("clipInspector.moveUp", "\{item.name}");
                                     enabled: index > 0;
-                                    idle: Theme.fg-dim;
+                                    idle: Theme.fg-muted;
                                     clicked => { root.move-by(index, -1); }
                                 }
 
@@ -460,14 +460,14 @@ export component PresetStack inherits VerticalLayout {
                                     glyph: Glyph.chevron-down;
                                     label: I18n.t1("clipInspector.moveDown", "\{item.name}");
                                     enabled: index < root.applied.length - 1;
-                                    idle: Theme.fg-dim;
+                                    idle: Theme.fg-muted;
                                     clicked => { root.move-by(index, 1); }
                                 }
 
                                 IconButton {
                                     glyph: Glyph.trash;
                                     label: I18n.t1("clipInspector.remove", "\{item.name}");
-                                    idle: Theme.fg-dim;
+                                    idle: Theme.fg-muted;
                                     danger: true;
                                     clicked => { root.remove(index); }
                                 }
@@ -477,7 +477,7 @@ export component PresetStack inherits VerticalLayout {
                                     Icon {
                                         glyph: link.open ? Glyph.chevron-down : Glyph.chevron-right;
                                         size: 12px;
-                                        tint: Theme.fg-dim;
+                                        tint: Theme.fg-muted;
                                     }
                                 }
                                 Rectangle { width: 4px; }
@@ -815,7 +815,7 @@ export component PresetStack inherits VerticalLayout {
                         glyph: Glyph.sparkle;
                         size: 10px;
                         filled: entry.favourite;
-                        tint: entry.favourite ? Theme.accent : Theme.fg-dim;
+                        tint: entry.favourite ? Theme.accent : Theme.fg-muted;
                     }
 
                     star-touch := TouchArea {
@@ -843,7 +843,7 @@ export component PresetStack inherits VerticalLayout {
                 text: root.favourites-only
                     ? I18n.t("clipInspector.nothingStarredYetHover")
                     : I18n.t1("clipInspector.noMatchesThat", "\{root.noun}");
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 wrap: word-wrap;
             }
@@ -2206,7 +2206,7 @@ export component VideoPanel inherits VerticalLayout {
                     Text {
                         text: root.mask-modes[Math.min(row.mode, root.mask-modes.length - 1)]
                             + (row.invert ? " · " + I18n.t("mask.invert") : "");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-xs;
                         vertical-alignment: center;
                     }
@@ -2215,7 +2215,7 @@ export component VideoPanel inherits VerticalLayout {
                         glyph: Glyph.chevron-up;
                         label: I18n.t1("clipInspector.moveUp", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
                         enabled: index > 0;
-                        idle: Theme.fg-dim;
+                        idle: Theme.fg-muted;
                         clicked => { root.set(ClipField.mask-move, -1); root.commit(); }
                     }
 
@@ -2223,14 +2223,14 @@ export component VideoPanel inherits VerticalLayout {
                         glyph: Glyph.chevron-down;
                         label: I18n.t1("clipInspector.moveDown", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
                         enabled: index < root.selected.masks.length - 1;
-                        idle: Theme.fg-dim;
+                        idle: Theme.fg-muted;
                         clicked => { root.set(ClipField.mask-move, 1); root.commit(); }
                     }
 
                     if current: IconButton {
                         glyph: Glyph.trash;
                         label: I18n.t1("clipInspector.remove", row.name != "" ? row.name : I18n.t1("mask.numbered", index + 1));
-                        idle: Theme.fg-dim;
+                        idle: Theme.fg-muted;
                         danger: true;
                         clicked => { root.set(ClipField.mask-remove, 0); root.commit(); }
                     }
@@ -2688,7 +2688,7 @@ export component EnhancePanel inherits VerticalLayout {
                     }
                     Text {
                         text: "→";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
                     }
@@ -2703,7 +2703,7 @@ export component EnhancePanel inherits VerticalLayout {
                     Rectangle { horizontal-stretch: 1; }
                     Text {
                         text: I18n.t("clipInspector.enhanceUpTo2k");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
                     }
@@ -3534,7 +3534,7 @@ export component BeatsPanel inherits VerticalLayout {
                 padding-bottom: 4px;
                 Text {
                     text: I18n.t("beats.tempoLabel");
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs;
                     horizontal-stretch: 1;
                 }

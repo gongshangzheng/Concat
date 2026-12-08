@@ -672,7 +672,11 @@ impl SpeechPane {
             .map(|model| (model.id.clone(), model.megabytes))
         else {
             if !self.fetch(self.family, studio) {
-                self.message = t("speech.downloadVoiceModelFirst");
+                // Nothing to fetch, so nothing was started: the panel says the
+                // one thing that is true - no model is installed - and its
+                // download gate stays up rather than being replaced by a
+                // sentence pointing at Settings.
+                self.message = t("common.noneInstalled");
             }
             return;
         };

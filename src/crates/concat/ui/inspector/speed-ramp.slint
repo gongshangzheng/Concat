@@ -225,7 +225,7 @@ export component SpeedGraph inherits VerticalLayout {
                 width: parent.width;
                 y: root.pad + i * 2 * root.square - self.height / 2;
                 text: label;
-                color: i == 4 ? Theme.fg : Theme.fg-dim;
+                color: i == 4 ? Theme.fg : Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 font-family: Theme.font-technical;
                 horizontal-alignment: right;
@@ -401,7 +401,7 @@ export component SpeedGraph inherits VerticalLayout {
             x: root.label-width + 6px + root.pad + i * 5 * root.square
                 - (i == 0 ? 0px : i == 4 ? self.width : self.width / 2);
             text: label;
-            color: Theme.fg-dim;
+            color: Theme.fg-muted;
             font-size: Theme.fs-sm;
             font-family: Theme.font-technical;
         }

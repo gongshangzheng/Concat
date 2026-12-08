@@ -131,9 +131,13 @@ export component SegmentedControl inherits Rectangle {
             width: parent.width;
             height: parent.height;
             text: option;
-            color: root.disabled[index] ? Theme.fg-dim
+            color: root.disabled[index] ? Theme.fg-muted
                 : index == root.current ? (root.tabs ? Theme.fg : Theme.accent)
                 : segment.has-hover ? Theme.fg : Theme.fg-muted;
+            // A segment that cannot be pressed is faded, the way the rest of
+            // the tree fades a disabled control, so the words themselves
+            // stay above the readable floor.
+            opacity: root.disabled[index] ? 0.45 : 1.0;
             font-size: Theme.fs;
             horizontal-alignment: center;
             vertical-alignment: center;

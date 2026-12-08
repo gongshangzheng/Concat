@@ -249,7 +249,7 @@ component KeyButton inherits Rectangle {
     in property <Glyph> glyph;
     in property <bool> filled;
     in property <bool> enabled: true;
-    in property <color> tint: Theme.fg-dim;
+    in property <color> tint: Theme.fg-muted;
 
     callback clicked();
 
@@ -315,7 +315,7 @@ export component KeyCluster inherits HorizontalLayout {
         // here" - is the one a two-state diamond loses.
         filled: root.state.here;
         enabled: root.live;
-        tint: root.state.here || root.state.keyed ? Theme.accent : Theme.fg-dim;
+        tint: root.state.here || root.state.keyed ? Theme.accent : Theme.fg-muted;
         clicked => { root.toggle(); }
     }
 
@@ -750,7 +750,7 @@ export component SearchField inherits Rectangle {
             Icon {
                 glyph: Glyph.search;
                 size: 13px;
-                tint: input.has-focus ? Theme.fg : Theme.fg-dim;
+                tint: input.has-focus ? Theme.fg : Theme.fg-muted;
             }
         }
 
@@ -784,7 +784,7 @@ export component SearchField inherits Rectangle {
                 x: 0;
                 y: (parent.height - self.height) / 2;
                 text: root.placeholder;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs;
             }
         }
@@ -889,7 +889,11 @@ export component ColourField inherits HorizontalLayout {
 
     Text {
         text: root.label;
-        color: root.enabled ? Theme.fg-muted : Theme.fg-dim;
+        // The field it names fades when it is off; the name itself is still
+        // read, so it takes the ink that clears 4.5:1 rather than the grey
+        // reserved for decoration.
+        color: Theme.fg-muted;
+        opacity: root.enabled ? 1.0 : 0.45;
         font-size: Theme.fs;
         vertical-alignment: center;
     }
@@ -931,7 +935,7 @@ export component ColourField inherits HorizontalLayout {
                         width: parent.width;
                         height: parent.height;
                         text: "#";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs-sm;
                         horizontal-alignment: center;
@@ -955,7 +959,7 @@ export component ColourField inherits HorizontalLayout {
                         width: parent.width - 16px;
                         height: parent.height;
                         text: I18n.t("clipInspector.autoColour");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs;
                         vertical-alignment: center;
                         overflow: elide;

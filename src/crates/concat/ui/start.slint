@@ -253,7 +253,7 @@ component PlainInput inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: parent.width;
         text: root.placeholder;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: root.face;
         font-size: root.size;
         overflow: elide;
@@ -526,7 +526,7 @@ component FormRow inherits Rectangle {
         y: root.stacked ? 14px : root.body-y + 9px;
         width: root.stacked ? root.width : root.label-w;
         text: root.label;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-xs;
         letter-spacing: 0.9px;
@@ -790,7 +790,7 @@ component CreateTile inherits Pressable {
 
             Text {
                 text: root.note;
-                color: root.primary ? root.ink.with-alpha(0.72) : Theme.fg-dim;
+                color: root.primary ? root.ink.with-alpha(0.72) : Theme.fg-muted;
                 font-size: Theme.fs;
                 overflow: elide;
             }
@@ -819,7 +819,7 @@ component FrameFact inherits HorizontalLayout {
 
     Text {
         text: root.frame;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-sm;
         vertical-alignment: center;
@@ -1012,7 +1012,7 @@ component PosterCard inherits Pressable {
             Text {
                 horizontal-stretch: 1;
                 text: root.project.missing ? root.project.path : root.project.when;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 overflow: elide;
             }
@@ -1157,7 +1157,7 @@ component ProjectRow inherits Pressable {
                     horizontal-stretch: 1;
                     text: root.project.missing ? I18n.t("start.folderNotFound")
                         : root.project.when;
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs-sm;
                     overflow: elide;
                 }
@@ -1179,7 +1179,7 @@ component ProjectRow inherits Pressable {
                 y: (parent.height - self.height) / 2;
                 glyph: Glyph.close;
                 size: 14px;
-                tint: forget.pressed || forget.has-hover ? Theme.fg : Theme.fg-dim;
+                tint: forget.pressed || forget.has-hover ? Theme.fg : Theme.fg-muted;
             }
 
             forget := TouchArea {
@@ -1231,7 +1231,7 @@ component SearchField inherits Rectangle {
         y: (parent.height - self.height) / 2;
         glyph: Glyph.search;
         size: 14px;
-        tint: Theme.fg-dim;
+        tint: Theme.fg-muted;
     }
 
     input := TextInput {
@@ -1254,7 +1254,7 @@ component SearchField inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: parent.width - 34px - 12px;
         text: root.placeholder;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-size: Theme.fs-lg;
         overflow: elide;
     }
@@ -1383,7 +1383,7 @@ component SideLink inherits Pressable {
             Icon {
                 glyph: Glyph.arrow-up-right;
                 size: 12px;
-                tint: root.lit ? Theme.fg-muted : Theme.fg-dim;
+                tint: root.lit ? Theme.fg : Theme.fg-muted;
             }
         }
     }
@@ -1414,7 +1414,7 @@ component TextLink inherits Pressable {
             Icon {
                 glyph: Glyph.arrow-up-right;
                 size: 11px;
-                tint: root.lit ? Theme.fg : Theme.fg-dim;
+                tint: root.lit ? Theme.fg : Theme.fg-muted;
             }
         }
     }
@@ -2538,7 +2538,7 @@ export component NewProjectDialog inherits Modal {
                         horizontal-stretch: 0;
                         Text {
                             text: root.data.size-readout;
-                            color: Theme.fg-dim;
+                            color: Theme.fg-muted;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                         }
@@ -2564,7 +2564,7 @@ export component NewProjectDialog inherits Modal {
 
                     Text {
                         text: "×";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         vertical-alignment: center;
                     }
 
@@ -2610,7 +2610,7 @@ export component NewProjectDialog inherits Modal {
                         horizontal-stretch: 0;
                         Text {
                             text: root.data.rate-readout;
-                            color: Theme.fg-dim;
+                            color: Theme.fg-muted;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                         }

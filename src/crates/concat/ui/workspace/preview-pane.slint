@@ -182,7 +182,7 @@ component RatioPicker inherits Rectangle {
 
                         Text {
                             text: "\{root.widths[index]} × \{root.heights[index]}";
-                            color: index == root.active ? Theme.on-accent : Theme.fg-dim;
+                            color: index == root.active ? Theme.on-accent : Theme.fg-muted;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                             vertical-alignment: center;
@@ -855,7 +855,7 @@ export component PreviewPane inherits Rectangle {
                 alignment: center;
                 Text {
                     text: "\{root.output-width} × \{root.output-height} · \{Math.round(root.frame-rate)} fps";
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-family: Theme.font-technical;
                     font-size: Theme.fs;
                     vertical-alignment: center;
@@ -1052,7 +1052,7 @@ export component PreviewPane inherits Rectangle {
 
                     Text {
                         text: I18n.t("previewPane.nothingUnderThePlayhead");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs;
                         horizontal-alignment: center;
                     }
@@ -1280,7 +1280,7 @@ export component PreviewPane inherits Rectangle {
 
                     if root.width >= 484px: Text {
                         text: "/ " + Fmt.frames-timecode(root.duration, root.frame-rate);
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs;
                         vertical-alignment: center;

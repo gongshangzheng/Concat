@@ -281,7 +281,7 @@ export component ContextMenu inherits Rectangle {
                         width: parent.width - 20px;
                         height: parent.height;
                         text: item.label;
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-sm;
                         letter-spacing: 0.72px;
                         vertical-alignment: bottom;
@@ -294,10 +294,11 @@ export component ContextMenu inherits Rectangle {
                         background: !row.lit ? Colors.transparent
                             : item.danger ? Theme.danger-soft
                             : Theme.field;
+                        // A row that cannot be picked is quiet through the
+                        // fade, not through its ink; see TrayMenuRow's note.
+                        opacity: item.enabled ? 1.0 : 0.45;
 
-                        property <brush> ink: !item.enabled ? Theme.fg-dim
-                            : (item.danger && row.lit) ? Theme.danger
-                            : Theme.fg;
+                        property <brush> ink: (item.danger && row.lit) ? Theme.danger : Theme.fg;
 
                         HorizontalLayout {
                             padding-left: 10px;
@@ -318,7 +319,7 @@ export component ContextMenu inherits Rectangle {
                                         y: 0;
                                         glyph: Glyph.check;
                                         size: 13px;
-                                        tint: item.enabled ? Theme.accent : Theme.fg-dim;
+                                        tint: Theme.accent;
                                     }
 
                                     if !item.checkable && item.glyph != Glyph.none: Icon {
@@ -326,7 +327,7 @@ export component ContextMenu inherits Rectangle {
                                         y: 0;
                                         glyph: item.glyph;
                                         size: 13px;
-                                        tint: item.enabled ? Theme.fg-muted : Theme.fg-dim;
+                                        tint: Theme.fg-muted;
                                     }
                                 }
                             }
@@ -342,7 +343,7 @@ export component ContextMenu inherits Rectangle {
 
                             if item.shortcut != "": Text {
                                 text: item.shortcut;
-                                color: item.enabled ? Theme.fg-dim : Theme.line-strong;
+                                color: Theme.fg-muted;
                                 font-family: Theme.font-technical;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;
