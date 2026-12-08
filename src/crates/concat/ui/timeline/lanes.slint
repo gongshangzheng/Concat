@@ -1828,7 +1828,10 @@ export component Lanes inherits Rectangle {
                     width: parent.width - 7px;
                     height: parent.height - 7px;
                     text: Fmt.frames-timecode(parent.seconds, root.frame-rate);
-                    color: Theme.fg-dim;
+                    // A timecode is read, so it takes the ink that clears
+                    // 4.5:1 on the ruler; `fg-dim` stays for the ticks and the
+                    // hover line below the labels.
+                    color: Theme.fg-muted;
                     font-size: Theme.fs-xs;
                     vertical-alignment: center;
                 }

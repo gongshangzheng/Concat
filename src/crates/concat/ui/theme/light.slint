@@ -33,8 +33,10 @@
 //     wash of its hue here rather than a dark one, so everything drawn on the
 //     body of a clip — a title's words, an envelope, a fade's wedge — is dark
 //     ink where the dark palette has light. `clip-ink` is the exception and
-//     stays white, because it is only ever drawn on the kind's own saturated
-//     *mark*, which is a mid-tone in both themes.
+//     stays white: it is only ever drawn on the kind's own *mark*, which both
+//     palettes take down until white clears 4.5:1 on it — the pairing the dark
+//     palette's header holds to, and the one `tests/theme_contrast.rs`
+//     asserts.
 //
 // Everything else follows the dark palette's rules unchanged: `page` is under
 // every surface so the gutters read as gaps, the lanes are darker than the
@@ -140,28 +142,31 @@ export global Light {
     // the timeline clip still wear the same two. What changes is which way the
     // ground goes: a light tint of the hue rather than a dark shade of it, so
     // a clip reads as a coloured object on a light lane rather than as a hole
-    // punched in one. The marks are a step deeper than the dark palette's, so
-    // that `clip-ink` — white, on the mark, in both themes — still holds.
+    // punched in one. The marks carry the same white ink as the dark palette's,
+    // so they are held to the same measured floor rather than to an eye: six of
+    // them had to move when the pairing was first asserted, because a light hue
+    // on a light ground is no easier to read on than a bright one on a dark
+    // one. `tests/theme_contrast.rs` is where that floor lives.
     out property <color> kind-video: #306cc1;
     out property <color> kind-video-well: #deebfe;
     // Green, a step off the accent, dark enough for white ink on it.
-    out property <color> kind-audio: #1f8a4b;
+    out property <color> kind-audio: #0f7c3c;
     out property <color> kind-audio-well: #e0f5e8;
     out property <color> kind-image: #8a58b3;
     out property <color> kind-image-well: #f4e8fe;
-    out property <color> kind-text: #bb538c;
+    out property <color> kind-text: #b84484;
     out property <color> kind-text-well: #fce6f2;
     out property <color> kind-filter: #5a4fd1;
     out property <color> kind-filter-well: #e9e6fd;
-    out property <color> kind-effect: #e04f37;
+    out property <color> kind-effect: #d13016;
     out property <color> kind-effect-well: #fde6e1;
-    out property <color> kind-adjustment: #b63cc7;
+    out property <color> kind-adjustment: #b232c4;
     out property <color> kind-adjustment-well: #f8e3fb;
-    out property <color> kind-transition: #6e9f1f;
+    out property <color> kind-transition: #4e7a07;
     out property <color> kind-transition-well: #ecf5dc;
-    out property <color> kind-shape: #b8862e;
+    out property <color> kind-shape: #936616;
     out property <color> kind-shape-well: #fbefd6;
-    out property <color> kind-sound-layer: #13857e;
+    out property <color> kind-sound-layer: #007c74;
     out property <color> kind-sound-layer-well: #ddf3f1;
 
     // timeline
