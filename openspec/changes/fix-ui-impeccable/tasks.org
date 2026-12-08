@@ -194,10 +194,14 @@ Evidence: planner 自己跑 `cargo check --profile quick -p concat`（worktree 4
 Uncovered: 无 GUI 实拍（要 cargo build -p concat 再起窗，40 分钟量级，未做）；More 菜单无键盘导航（执行者自述）；其它面板未审。
 Report: /Volumes/LEGION_PSSD/code/concat/.orch/notes/reviews/executor-reports/U4-42851786.md
 
-* TODO U6 正文前景不再用装饰灰
+* DONE U6 正文前景不再用装饰灰
 :PROPERTIES:
 :ID: 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
-:FILES: src/crates/concat/ui/start.slint, src/crates/concat/ui/inspector/**, src/crates/concat/ui/dialogs/**, src/crates/concat/ui/workspace/**, src/crates/concat/ui/primitives/**, src/crates/concat/ui/editor.slint, src/crates/concat/ui/dock.slint
+:FILES: src/crates/concat/ui/start.slint, src/crates/concat/ui/inspector/**, src/crates/concat/ui/dialogs/**, src/crates/concat/ui/workspace/**, src/crates/concat/ui/primitives/**, src/crates/concat/ui/editor.slint, src/crates/concat/ui/dock.slint, src/crates/concat/locales/**, src/crates/concat/src/panes/speech.rs, src/crates/concat/src/panes/captions.rs
+
+- **写域修正（planner 追认，2026-12-08）**：并入的"清掉两个 `*.download*ModelFirst` key"必然要动
+  `locales/**`，并把 `panes/{speech,captions}.rs` 里那两句换成 `common.noneInstalled`；原 `:FILES:` 只写了 `ui/**`，
+  是**planner 的并入条目与写域自相矛盾**，不是执行者擅改。故把这三处补进 `:FILES:`（执行者报告已如实披露）。
 :RESOURCES: ui-foreground
 :DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824, 42851786-4246-4935-8953-9ec7b933e04e
 :END:
@@ -213,6 +217,20 @@ U1 的第 2 条拆出来单独做：全仓 `Theme.fg-dim` 共 140 处，U1 写�
   `ui/dialogs/captions.slint:611` 仍写着旧的"先去设置里下模型"的句子（`speech.downloadVoiceModelFirst`、
   `captions.downloadTranscriberModelFirst`），与 U3 新接的 `ui/workspace/model-gate.slint` 同屏矛盾。
   改用 U3 的门组件，并把这两个 i18n key 从 27 个 locale 里清掉（或改为门的说明文字）。
+** Acceptance Criteria
+承担正文的 fg-dim 全部换成 fg-muted、装饰性用法保留；dialogs 两处旧句子换成门与 common.noneInstalled、旧 key 从 27 个 locale 清除；planner 自己的 cargo check -p concat exit 0 且 0 error；改动只在 :FILES:（含追认的 locales/** 与 panes/{speech,captions}.rs）。
+** Evidence
+*** [PASS] 2026-12-08T19:39:19.772Z merged; planner's own cargo check -p concat: exit 0, 22m20s, 20 crates, 0 errors; scope widened retroactively
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: aeb9b03fac0a9286210fa839d473ca3082cac4231f1095dee6621c642d01b77e
+:RECORDED_AT: 2026-12-08T19:39:19.772Z
+:END:
+Conclusion: U6 合并（e00c51d0），执行者提交 2efd3000，+184/-193。fg-dim 当正文的写法清掉（28 个 ui 文件），dialogs 两处旧的 download*ModelFirst 句子换成门 + common.noneInstalled，27 个 locale 同步。
+Evidence: planner 自己在 worktree 5 跑 cargo check --profile quick -p concat → exit 0、Finished 22m20s、20 个 Compiling/Checking、0 个 error（/tmp/u6-own-check.log）。执行者报告的 Finished/exit 0 没有日志文件，未采信。
+Uncovered: GUI 实拍与浅色实拍未做；下载进度同时出现在红横幅与门上属既有问题、未修（已记 STATUS 与 design 待办）。
+Scope: 原 :FILES: 只写 ui/**，并入条目要求清 locale key 必然动 locales/** 与 panes/{speech,captions}.rs；planner 已追认并补进 :FILES:。
+Report: .orch/notes/reviews/executor-reports/U6-exec.md
 * TODO U5 删死组件与死接线
 :PROPERTIES:
 :ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
