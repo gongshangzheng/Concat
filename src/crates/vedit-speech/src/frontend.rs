@@ -415,7 +415,11 @@ pub fn apply_lfr(
     buffer.extend_from_slice(&fbank[..frames * columns]);
     let total = frames + left;
     let last = (total.saturating_sub(window)) / step + 1;
-    let needed = window.saturating_sub(total - last * step);
+    // `total` can be below `last * step`: with one or two frames the last row
+    // starts at frame six, past the end of a four- or five-frame buffer. That
+    // subtraction has to saturate as well; wrapping here panicked a debug build
+    // on any clip between 400 and 719 samples at 16 kHz.
+    let needed = window.saturating_sub(total.saturating_sub(last * step));
     if needed > 0 {
         let padding =
             (2 * window) as f64 - 2.0 * total as f64 + (rows - 1 + last) as f64 * step as f64;
@@ -469,6 +473,45 @@ mod tests {
         assert_eq!(front.fbank(&[0.0; 400]).1, 1);
         assert_eq!(front.fbank(&[0.0; 559]).1, 1);
         assert_eq!(front.fbank(&[0.0; 560]).1, 2);
+    }
+
+    #[test]
+    fn a_one_or_two_frame_clip_splices_instead_of_underflowing() {
+        // `total - last * step` is below zero for the first two frames, and
+        // usize subtraction panics in a debug build rather than wrapping. A
+        // 16 kHz clip of 400..720 samples is exactly that range, so the whole
+        // filterbank-to-graph path was unreachable for a clip under 45 ms.
+        let front = FrontEnd::new(None);
+        for length in [400usize, 559, 560, 719] {
+            let pcm = vec![0.25_f32; length];
+            let frames = front.fbank(&pcm).1;
+            assert!(frames <= 2, "{length} samples are {frames} frames");
+            let (features, rows) = front.features(&pcm);
+            assert_eq!(rows, 1, "ceil({frames} / 6) rows for {length} samples");
+            assert_eq!(features.len(), rows * 560, "{length} samples");
+            assert!(features.iter().all(|x| x.is_finite()));
+        }
+        // The tail is the last frame repeated until the window is full, which
+        // is what the reference's `num_padding` copies are: a one-frame clip's
+        // row is seven copies of that frame, and a two-frame clip's row is four
+        // of the first and three of the second.
+        let front = FrontEnd::new(None);
+        for length in [400usize, 560] {
+            let pcm: Vec<f32> = (0..length).map(|i| i as f32 / length as f32).collect();
+            let (fbank, frames) = front.fbank(&pcm);
+            let (spliced, rows) = apply_lfr(&fbank, frames, MELS, 7, 6);
+            assert_eq!(rows, 1, "{length} samples");
+            for window in 0..7usize {
+                // Three copies of frame 0 in front, then the frames, then the
+                // last frame again for as long as the window needs.
+                let want = window.saturating_sub(3).min(frames - 1);
+                assert_eq!(
+                    &spliced[window * MELS..(window + 1) * MELS],
+                    &fbank[want * MELS..(want + 1) * MELS],
+                    "{length} samples, window {window}"
+                );
+            }
+        }
     }
 
     #[test]
