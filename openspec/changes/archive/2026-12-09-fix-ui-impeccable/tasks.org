@@ -231,7 +231,7 @@ Evidence: planner 自己在 worktree 5 跑 cargo check --profile quick -p concat
 Uncovered: GUI 实拍与浅色实拍未做；下载进度同时出现在红横幅与门上属既有问题、未修（已记 STATUS 与 design 待办）。
 Scope: 原 :FILES: 只写 ui/**，并入条目要求清 locale key 必然动 locales/** 与 panes/{speech,captions}.rs；planner 已追认并补进 :FILES:。
 Report: .orch/notes/reviews/executor-reports/U6-exec.md
-* TODO U5 删死组件与死接线
+* DONE U5 删死组件与死接线
 :PROPERTIES:
 :ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
 :FILES: src/crates/concat/ui/** src/crates/concat/src/**
@@ -249,4 +249,33 @@ Report: .orch/notes/reviews/executor-reports/U6-exec.md
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
 ** Acceptance Criteria
 每处删除前 grep 证明零引用；删完 `cargo check --profile quick -p concat` 绿（含 Slint 编译）。
+** Evidence
+*** [BLOCKED] 2026-12-08T19:39:43.027Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 531cee8b1c21c803be66a72c83e9a31254c8b9a281dbe13eb63f9c950e0986e3
+:RECORDED_AT: 2026-12-08T19:39:43.027Z
+:END:
+[orch:00fac51f-4dac-41e5-9af8-0f9e5c8b99db:blocked:t22v]
+Outcome: success
+Terminal: t22v
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+*** [PASS] 2026-12-08T20:27:36.685Z merged; planner's own cargo check -p concat: exit 0, 4m35s, 20 crates, 0 errors; no GUI photo
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 531cee8b1c21c803be66a72c83e9a31254c8b9a281dbe13eb63f9c950e0986e3
+:RECORDED_AT: 2026-12-08T20:27:36.685Z
+:END:
+Conclusion: 5 处死代码/死接线全删（ui/demo 的 editor-chrome / effects-panel / interpolation-panel / transform-panel、launch-screen 遗留、TextLink、version 接线、Theme.fs-display、侧栏营销卡），EffectData 搬到 util.slint 保住 Rust 绑定。执行者提交 a760c13f（12 files, +27/-816），合并 a73b6ad2。
+Evidence: ① 零引用抽查：worktree 内 grep -rn 'demo/|editor-chrome|effects-panel|interpolation-panel|transform-panel|TextLink|fs-display' → 零命中（排除被删目录自身）。② 执行者日志 .orch/notes/u5-check.log：42 个 Compiling/Checking、Finished 28m32s、EXIT=0、error 计数 0。③ planner 自己的 cargo check --profile quick -p concat（worktree 6，共享 target）→ exit 0、Finished 4m35s、20 个 Checking、0 个 error（/tmp/u5-own-check.log）。
+Uncovered: GUI 实拍与浅色实拍未做；未跑 cargo test；config-pane.slint 的 effect seams 与 panes/start.rs 的 release-notes 链接未删（前者需拆 Rust 管线，后者有测试读者）；下载进度同时出现在横幅与门上的既有问题未修。
+Report: .orch/notes/reviews/executor-reports/U5-00fac51f.md
 
