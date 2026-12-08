@@ -198,7 +198,7 @@ export component SoundRow inherits Rectangle {
                     Text {
                         text: root.item.detail == "" ? Fmt.short-duration(root.item.duration)
                             : "\{Fmt.short-duration(root.item.duration)} · \{root.item.detail}";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs-xs;
                         overflow: elide;
@@ -324,7 +324,7 @@ export component VoiceRow inherits Rectangle {
                 }
                 if root.item.detail != "": Text {
                     text: root.item.detail;
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs-xs;
                     overflow: elide;
                 }

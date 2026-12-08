@@ -277,7 +277,7 @@ component CategoryRow inherits Rectangle {
 
         if root.count > 0: Text {
             text: "\{root.count}";
-            color: Theme.fg-dim;
+            color: Theme.fg-muted;
             font-family: Theme.font-technical;
             font-size: Theme.fs-xs;
             vertical-alignment: center;
@@ -995,7 +995,7 @@ component CatalogueCard inherits Rectangle {
                     width: parent.width - 12px;
                     height: parent.height;
                     text: root.item.label;
-                    color: root.item.enabled ? Theme.fg : Theme.fg-dim;
+                    color: root.item.enabled ? Theme.fg : Theme.fg-muted;
                     font-size: Theme.fs-prose;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1008,7 +1008,7 @@ component CatalogueCard inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     glyph: root.item.glyph;
                     size: 22px;
-                    tint: Theme.fg-dim;
+                    tint: Theme.fg-muted;
                 }
 
                 // Transitions: animated sweep line / wipe overlay across card image

@@ -135,7 +135,7 @@ export component RelinkDialog inherits Modal {
 
                                     Text {
                                         text: item.folder;
-                                        color: Theme.fg-dim;
+                                        color: Theme.fg-muted;
                                         font-size: Theme.fs-sm;
                                         font-family: Theme.font-technical;
                                         overflow: elide;
@@ -145,7 +145,7 @@ export component RelinkDialog inherits Modal {
                                     if item.clips > 0: Text {
                                         text: item.clips == 1 ? I18n.t("relink.oneClip")
                                             : I18n.t1("relink.clips", "" + item.clips);
-                                        color: Theme.fg-dim;
+                                        color: Theme.fg-muted;
                                         font-size: Theme.fs-sm;
                                         horizontal-stretch: 0;
                                     }

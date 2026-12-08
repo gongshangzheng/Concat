@@ -251,7 +251,9 @@ export component GainFader inherits VerticalLayout {
                 - self.preferred-width / 1px / 2, 0, (parent.width - self.preferred-width) / 1px) * 1px;
             y: 0;
             text: mark.text;
-            color: mark.at == 0 ? Theme.fg-muted : Theme.fg-dim;
+            // Unity keeps its emphasis by standing a step above the rest
+            // rather than the rest sitting below the readable floor.
+            color: mark.at == 0 ? Theme.fg : Theme.fg-muted;
             font-family: Theme.font-technical;
             font-size: 10px;
         }
@@ -305,7 +307,9 @@ export component StemRow inherits HorizontalLayout {
         Text {
             horizontal-stretch: 1;
             text: root.name;
-            color: root.muted ? Theme.fg-dim : Theme.fg-muted;
+            // Which stem is muted is said by its mark and its level below,
+            // not by greying the name out of legibility.
+            color: Theme.fg-muted;
             font-size: Theme.fs;
             vertical-alignment: center;
             overflow: elide;
@@ -325,7 +329,7 @@ export component StemRow inherits HorizontalLayout {
     Text {
         width: 40px;
         text: "\{Math.round(root.value)}%";
-        color: root.muted ? Theme.fg-dim : Theme.fg;
+        color: root.muted ? Theme.fg-muted : Theme.fg;
         font-family: Theme.font-technical;
         font-size: Theme.fs;
         horizontal-alignment: right;

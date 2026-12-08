@@ -170,7 +170,7 @@ export component Modal inherits Rectangle {
 
                     if root.note != "": Text {
                         text: root.note;
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
@@ -727,7 +727,7 @@ export component DialogSection inherits VerticalLayout {
                 Icon {
                     glyph: root.open ? Glyph.chevron-down : Glyph.chevron-right;
                     size: 13px;
-                    tint: Theme.fg-dim;
+                    tint: Theme.fg-muted;
                 }
             }
 
@@ -747,7 +747,7 @@ export component DialogSection inherits VerticalLayout {
                     y: (parent.height - self.height) / 2;
                     glyph: Glyph.help;
                     size: 14px;
-                    tint: mark.has-hover ? Theme.fg : Theme.fg-dim;
+                    tint: mark.has-hover ? Theme.fg : Theme.fg-muted;
                 }
 
                 mark := TouchArea { mouse-cursor: help; }
@@ -762,7 +762,7 @@ export component DialogSection inherits VerticalLayout {
 
             if root.collapsible && !root.open && root.summary != "": Text {
                 text: root.summary;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-family: Theme.font-technical;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
@@ -990,7 +990,7 @@ export component Field inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: self.preferred-height;
         text: root.placeholder;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-size: Theme.fs;
     }
 }

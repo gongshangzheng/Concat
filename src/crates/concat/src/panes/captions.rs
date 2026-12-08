@@ -785,10 +785,10 @@ impl CaptionsPane {
             .and_then(|id| to_fetch(transcribers, |model| model.id == id))
             .or_else(|| to_fetch(transcribers, |_| true));
         let Some(model) = model else {
-            // Nothing to fetch: the sentence still says where the models
-            // come from, for a machine whose list is empty or whose
-            // models have to be put on disk by hand.
-            self.message = t("captions.downloadTranscriberModelFirst");
+            // Nothing to fetch: the list is empty, or these models have to be
+            // put on disk by hand. Say the one true thing - nothing is
+            // installed - and leave the panel's download gate to ask again.
+            self.message = t("common.noneInstalled");
             return;
         };
         let id = model.id.clone();

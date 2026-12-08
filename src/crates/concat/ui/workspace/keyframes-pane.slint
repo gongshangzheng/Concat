@@ -401,7 +401,7 @@ export component KeyframesPane inherits Pane {
             vertical-stretch: 1;
             Text {
                 text: I18n.t("keyframesPane.selectClipEditKeyframes");
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -485,7 +485,7 @@ export component KeyframesPane inherits Pane {
                         y: 0;
                         height: root.ruler-h;
                         text: Fmt.short-duration(step * root.selected.duration / 4);
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-xs;
                         vertical-alignment: center;
                     }
@@ -562,12 +562,12 @@ export component KeyframesPane inherits Pane {
                     Text {
                         x: 4px; y: 2px;
                         text: InspectorFmt.format(root.focus-row.fmt, root.focus-row.maximum);
-                        color: Theme.fg-dim; font-size: Theme.fs-xs;
+                        color: Theme.fg-muted; font-size: Theme.fs-xs;
                     }
                     Text {
                         x: 4px; y: parent.height - self.height - 2px;
                         text: InspectorFmt.format(root.focus-row.fmt, root.focus-row.minimum);
-                        color: Theme.fg-dim; font-size: Theme.fs-xs;
+                        color: Theme.fg-muted; font-size: Theme.fs-xs;
                     }
 
                     // Every other row's ride, faint, for the shape of the

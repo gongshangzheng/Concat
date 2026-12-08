@@ -231,7 +231,7 @@ component PreviewSection inherits DialogSection {
     Text {
         text: Fmt.frames-timecode(root.playhead, root.frame-rate)
             + " / " + Fmt.frames-timecode(root.duration, root.frame-rate);
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-sm;
     }
@@ -284,7 +284,7 @@ component DestinationSection inherits DialogSection {
     // you are editing is never the part that gets truncated away.
     Text {
         text: root.data.path;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-sm;
         overflow: elide;
