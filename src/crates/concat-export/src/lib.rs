@@ -1049,6 +1049,46 @@ fn tail_handle(clip: &ExportClip, frame: f64) -> f64 {
     })
 }
 
+/// The most lanes an export takes a request to name. A document's lanes
+/// are a stack a few dozen deep, and [`resolve::build_timeline`] makes a
+/// track per lane up to the highest one named, so a lane past this is a
+/// broken request - an index out of a bad sum, or a number read where
+/// something else was meant - and making tracks for it would allocate the
+/// machine out of memory before a frame was drawn.
+pub(crate) const MOST_TRACKS: usize = 1024;
+
+/// Refuses a flattened clip list the engine cannot render, naming the clip
+/// and what is wrong with it: a length that is not a number or is below
+/// zero - the frontend's forgot-to-measure rather than a clip of no length,
+/// which the plan reads as time and the engine refuses by panicking - and a
+/// lane outside the stack. Everything a request says is held to this before
+/// a track, a frame or a thread is made for it, so a bad request ends as a
+/// failure with words, not as a panic or an out-of-memory death (audit
+/// 2026-12-08, finding 15).
+fn checked_clips(clips: &[ExportClip]) -> Result<(), String> {
+    for (index, clip) in clips.iter().enumerate() {
+        if !clip.start.is_finite() || !clip.duration.is_finite() || !clip.source_start.is_finite() {
+            return Err(format!(
+                "clip {index} ({}) has a time that is not a number",
+                clip.path
+            ));
+        }
+        if clip.duration < 0.0 {
+            return Err(format!(
+                "clip {index} ({}) is {} seconds long; a clip cannot end before it starts",
+                clip.path, clip.duration
+            ));
+        }
+        if clip.track >= MOST_TRACKS {
+            return Err(format!(
+                "clip {index} ({}) is on track {}, and a timeline has at most {MOST_TRACKS}",
+                clip.path, clip.track
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Renders `request` and returns the path written, drawing on a device of
 /// its own; [`render_on`] draws on one the caller lends.
 pub fn render(request: &ExportRequest, reporter: Reporter<'_>) -> Result<String, Halt> {
@@ -1099,6 +1139,12 @@ pub fn render_on(
     }
     if request.clips.is_empty() {
         return Err("there is nothing on the timeline to export".into());
+    }
+    // A clip of negative length panics the engine's own time range, and a
+    // lane the stack cannot hold would have a track made per lane up to it:
+    // both are refused here, before anything is allocated for them.
+    if let Err(why) = checked_clips(&request.clips) {
+        return Err(why.into());
     }
 
     let rate = FrameRate::checked(request.rate_num, request.rate_den).ok_or_else(|| {
@@ -4016,6 +4062,107 @@ mod tests {
             path: format!("{kind}.mp4"),
             source_start,
             ..ExportClip::blank(kind_of, start, duration, track)
+        }
+    }
+
+    /// Renders `request` as a caller that just started an export does: on
+    /// a device of the export's own, with nothing told it to stop. A
+    /// request that is refused is refused before any of that matters.
+    fn attempt(request: &ExportRequest) -> Result<String, Halt> {
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        render_on(
+            request,
+            None,
+            Reporter {
+                progress: &mut progress,
+                cancel: &cancel,
+            },
+        )
+    }
+
+    /// A flattened clip of negative length is refused with the clip's own
+    /// name, not rendered: it is the UI's forgot-to-measure, not a clip of
+    /// no length, and the frame plan and the sound plan both read a length
+    /// as time - a clip ending before it starts has no frames to draw and
+    /// no place to mix (audit 2026-12-08, finding 15).
+    #[test]
+    fn a_request_with_a_clip_of_negative_length_is_refused() {
+        // A temp destination, so a regression that renders the request
+        // leaves its scratch file there and not in the source tree.
+        let output =
+            std::env::temp_dir().join(format!("concat-export-negative-{}.mp4", std::process::id()));
+        let request: ExportRequest = serde_json::from_value(serde_json::json!({
+            "output": output.to_string_lossy().into_owned(),
+            "width": 64,
+            "height": 64,
+            "rateNum": 30,
+            "rateDen": 1,
+            "crf": 30,
+            "preset": "ultrafast",
+            "clips": [
+                {
+                    "path": "nowhere/under.mp4", "kind": "video",
+                    "start": 0.0, "duration": 2.0, "sourceStart": 0.0,
+                    "track": 0, "hidden": false, "muted": true,
+                    "hasAudio": false
+                },
+                {
+                    "path": "nowhere/backwards.mp4", "kind": "video",
+                    "start": 1.0, "duration": -1.5, "sourceStart": 0.0,
+                    "track": 0, "hidden": false, "muted": true,
+                    "hasAudio": false
+                }
+            ]
+        }))
+        .expect("a request the frontend can send");
+
+        let refused = attempt(&request).expect_err("a negative length is refused");
+        assert!(
+            refused
+                .failure()
+                .is_some_and(|message| message.contains("backwards.mp4")),
+            "the refusal names the clip it is about: {refused}"
+        );
+    }
+
+    /// A clip naming a track far past any lane a document holds is refused
+    /// before a track is made for it. `build_timeline` makes a track per
+    /// lane up to the highest named, so a lane out of a bad sum is an
+    /// allocation the machine does not have - and the lane one above
+    /// `usize::MAX` wraps to zero and draws underneath everything (audit
+    /// 2026-12-08, finding 15).
+    #[test]
+    fn a_request_naming_an_enormous_track_is_refused() {
+        for track in [usize::MAX, 1_000_000] {
+            let output = std::env::temp_dir()
+                .join(format!("concat-export-track-{}.mp4", std::process::id()));
+            let request: ExportRequest = serde_json::from_value(serde_json::json!({
+                "output": output.to_string_lossy().into_owned(),
+                "width": 64,
+                "height": 64,
+                "rateNum": 30,
+                "rateDen": 1,
+                "crf": 30,
+                "preset": "ultrafast",
+                "clips": [
+                    {
+                        "path": "nowhere/high.mp4", "kind": "video",
+                        "start": 0.0, "duration": 1.0, "sourceStart": 0.0,
+                        "track": track, "hidden": false, "muted": true,
+                        "hasAudio": false
+                    }
+                ]
+            }))
+            .expect("a request the frontend can send");
+
+            let refused = attempt(&request).expect_err("an impossible track is refused");
+            assert!(
+                refused
+                    .failure()
+                    .is_some_and(|message| message.contains("track")),
+                "the refusal says the track is the trouble (track {track}): {refused}"
+            );
         }
     }
 
