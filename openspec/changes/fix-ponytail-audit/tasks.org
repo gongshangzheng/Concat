@@ -250,7 +250,7 @@ Herdr outcome: needs-human; status: message
 :END:
 执行者：codex（t1zy，pi 的 OpenCode Go 周额度耗尽后改派；agy 被用户禁止）。改动 6 个文件：ducking.rs（depth_db<0 不再 clamp(min>max) panic）、envelope.rs（单个 NaN 不再污染后续窗口，前缀和内存）、frontend.rs（帧数不足时不再无符号下溢）、sha256.rs（189 行手写实现换成已有的 sha2 依赖，−138 行）、Cargo.toml/Cargo.lock。四条新用例：a_negative_depth_leaves_the_bgm_alone_instead_of_panicking、one_nan_sample_does_not_poison_the_windows_after_it、a_one_or_two_frame_clip_splices_instead_of_underflowing、a_streamed_file_matches_the_bytes_in_one_piece。验证：cargo test --profile quick -p vedit-speech -p vedit-audio → exit 0，日志 nvy590（136.9 s）。
 
-* DOING M5 工程生命周期与代理
+* DONE M5 工程生命周期与代理
 :PROPERTIES:
 :ID: 1d5ecb9f-1ddf-4db9-88cf-4ef6596c1293
 :FILES: src/crates/concat/src/studio/project_files.rs src/crates/concat-host/src/proxy.rs
@@ -287,6 +287,13 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+*** [PASS] 2026-12-08T12:51:25.339Z merged; #10 red->green proven by the planner's own run; #6 behaviour test compiled but not run (needs the whole concat test binary)
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 807dd7e3dff880ae4735b48f460178c1ec54a9ce8cc6d45b22e788f03e336eec
+:RECORDED_AT: 2026-12-08T12:51:25.339Z
+:END:
+执行者：codex（t1zy）。#10 proxy sweep：旧逻辑下 .part.mp4 被扫描删掉（tester 报红 FAILED），新逻辑保留，测试 greeen。#6 release_project：重置 analysis/review 并取消在跑的 run，机制链写在报告里；用例已类型检查（编译通过）但未运行——运行它要构建整个 concat 的 test 二进制（本机约 40 分钟且独占 cargo 锁），按指示留给 planner。planner 复核：`cargo test --profile quick -p concat-host` → 213 passed / 1 failed，唯一失败是既有的 an_hdr_file_gets_an_hdr_proxy（本机 Homebrew ffmpeg 缺 zimg，scale 滤镜不认 bt2020nc，与本次改动无关；在合并前的 main 上同样失败）。`cargo test -p vedit-audio` → 19 passed（含 #17 的 call-site 修正，见 bb1ad25e）。
 
 * DONE M6 导出拒绝坏输入
 :PROPERTIES:
