@@ -90,7 +90,7 @@ Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
 
-* DOING U3 空状态与下载门给下一步
+* DONE U3 空状态与下载门给下一步
 :PROPERTIES:
 :ID: 78487ee5-e4a5-452d-9c9e-307482401824
 :FILES: src/crates/concat/ui/start.slint src/crates/concat/ui/workspace/** src/crates/concat/src/panes/**
@@ -127,6 +127,13 @@ Uncovered: (missing)
 Result summary:
 Herdr outcome: success; status: status idle
 (no terminal output)
+*** [PASS] 2026-12-08T18:11:20.153Z merged; 10 files +476/-42 (the report's +397 was a typo); check log Finished 1m32s, no errors
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3d6cda71f3672df76e343ce90885a7993fecc14fb23e073ad9d688baa4254968
+:RECORDED_AT: 2026-12-08T18:11:20.153Z
+:END:
+执行者：pi（t22r），提交 d5e46f82，worktree 干净。改动全在写域 ui/start.slint、ui/workspace/**、src/panes/**：新增 ui/workspace/model-gate.slint 并接进 speech-pane / timeline-pane；EmptyProjects 的药丸、时间线的 import-media 回调（timeline-pane.slint:184）、media-pane 的 acted、settings.rs 的 to_fetch/fetching/download 都已对上源码。验证：cargo check 日志 .orch/notes/check-5.log（Finished quick 1m32s，无 error）；实际 numstat 为 +476/-42（执行者报告里的 +397/-42 是笔误，已由监督者指出）。做成缺陷：实拍未做（本机 quick 链接阶段 ld 找不到 /opt/homebrew/Cellar/ffmpeg/8.0.1_4/lib，实际装的是 9.1 → ffmpeg-sys 的缓存输出过期，planner 已 cargo clean -p ffmpeg-sys-the-third 重编）；ui/dialogs/{speech,captions}.slint 里两处旧文案在写域外，已作为条目并入 U6。
 
 * TODO U4 信息架构收敛
 :PROPERTIES:
@@ -162,6 +169,10 @@ U1 的第 2 条拆出来单独做：全仓 `Theme.fg-dim` 共 140 处，U1 写�
 - 判据：承担正文的 `fg-dim` 全部换成 `fg-muted`；`fg-dim` 只留装饰（分隔线、占位图标、非文本描边）
 - 基线（planner 实测）：`fg-muted` 对 page 是 7.09:1（深色）/ 4.83:1（浅色）；`fg-dim` 是 3.6:1 / 2.41:1
 - 顺序：**排在 U3/U4 之后**，因为它们也改 `start.slint` / `workspace/**` / `dock.slint`
+- **并入的条目**（U3 的写域外，监督者指出）：`ui/dialogs/speech.slint:536` 与
+  `ui/dialogs/captions.slint:611` 仍写着旧的"先去设置里下模型"的句子（`speech.downloadVoiceModelFirst`、
+  `captions.downloadTranscriberModelFirst`），与 U3 新接的 `ui/workspace/model-gate.slint` 同屏矛盾。
+  改用 U3 的门组件，并把这两个 i18n key 从 27 个 locale 里清掉（或改为门的说明文字）。
 * TODO U5 删死组件与死接线
 :PROPERTIES:
 :ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
