@@ -30,8 +30,10 @@ source .cargo-env.sh          # RUSTUP_HOME, CARGO_HOME, PATH, SKIA_BINARIES_URL
 
 ### Profiles and memory
 
-The machine has 31.1 GB, not the 16 GB this file used to claim (measured:
-`Win32_OperatingSystem` total 31.10 GB, ~15 GB free when nothing is building).
+The **Windows** box has 31.1 GB (measured: `Win32_OperatingSystem` total 31.10 GB,
+~15 GB free when nothing is building); **the Mac has 16 GiB** (`hw.memsize`
+17179869184 on 10 cores). Facts in this file belong to one box unless they say
+otherwise, and the two differ exactly where a reader would guess wrong.
 That is still not enough for two big builds at once. `cargo build -p concat`
 runs rustc with `codegen-units=256`; overlap it with another worktree's build
 and rustc dies with `exit code: 0xc0000409 (STATUS_STACK_BUFFER_OVERRUN)` and
@@ -46,6 +48,10 @@ CARGO_BUILD_JOBS=4 cargo check --profile quick -p <crate>
 
 `quick` is the everyday profile (opt-level 1, LTO off). `app` is the shipping
 binary (fat LTO, panic=abort) — build it only when a runnable app is needed.
+
+**The Cargo workspace root is `src/`, not the repository root**: every `cargo`
+command above runs there (`cd src`), and a `cargo` run at the repository root
+finds no workspace at all.
 
 A second failure that is not a code failure: `LNK2019`, unresolved externals all
 inside `libconcat_host` (serde_core, `logs::install`, `core::fmt::Write`). That
@@ -95,8 +101,9 @@ rather than codegen: a merge gate answers "did this break the tree", not "ship i
 A merge-triggered gate takes about five minutes warm. Anything above fifteen
 minutes means swap or a target-lock collision, not a slow test.
 
-`bash` on PATH is the WSL one (`C:\Windows\System32\bash.exe`), which is not the
-bash these scripts are tested against. Run the gates with Git Bash explicitly:
+**On Windows**, `bash` on PATH is the WSL one (`C:\Windows\System32\bash.exe`),
+which is not the bash these scripts are tested against; on the Mac it is
+`/opt/homebrew/bin/bash` and the gates run as written. Run the gates with Git Bash explicitly:
 `& 'D:\Programs\Git\bin\bash.exe' scripts/orch-gate.sh build`.
 
 `*.sh text eol=lf` only governs the checkout side, so it does not reach files
@@ -105,8 +112,7 @@ already sitting in a working tree: on a checkout made before that rule existed,
 gate die without saying why, and they are worth telling apart:
 
 - A CRLF script run by the **WSL bash** on PATH stops at parse time
-  (`$'
-': command not found`, exit 2) - the inline `awk` programs are what
+  (`$'\r': command not found`, exit 2) - the inline `awk` programs are what
   breaks first once `set -e` is in play. `eol=lf` is the fix.
 - **Git Bash cannot be started from a non-console child shell.** In a detached
   background job the call fails with exit 1 and *no output at all*, down to
