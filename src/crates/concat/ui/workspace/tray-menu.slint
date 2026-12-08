@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { MenuItemData, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
+
+// The timeline tray's menu, in two columns.
+//
+// Why this exists rather than a ContextMenu: the tray's tier of frequent
+// buttons is fixed at ten, and everything else is offered here, which is
+// fifteen buttons in four groups. One column of that is a control panel
+// standing over the lanes — it was 743px tall at its worst, taller than a
+// short window — while the same rows in two columns of nine are 268px. The
+// row vocabulary is the primitive's own: `MenuItemData` rows, `MenuRow.label`
+// headings, `MenuMetrics` heights. What is new here is only the arrangement;
+// no shape, colour or row height is decided anew.
+//
+// Two columns and not a submenu per group, because Slint cannot put a
+// struct array in a struct: a row cannot carry its own children, so a set of
+// options is a heading with its options under it (see the note in
+// primitives/context-menu.slint). Flat rows, two columns wide.
+//
+// A note on the width: both columns are a fixed 200px rather than measured
+// from their own content the way ContextMenu measures itself. A menu that
+// resizes as the tier collapses would move its own second column under the
+// pointer that just opened it; a long label elides, which is what the
+// shortcut column already needs anyway.
+
+/// One row of either column. Speaks ContextMenu's row vocabulary: a fixed
+/// mark slot so every label starts on the same x, the label, and a right-set
+/// shortcut hint. Hidden and label rows keep their height from MenuMetrics and
+/// draw nothing but the heading text.
+component TrayMenuRow inherits Rectangle {
+    in property <MenuItemData> item;
+
+    callback picked();
+
+    height: item.kind == MenuRow.separator ? MenuMetrics.separator
+        : item.kind == MenuRow.label ? MenuMetrics.label
+        : item.kind == MenuRow.hidden ? 0px
+        : MenuMetrics.action;
+
+    background: touch.has-hover && item.kind == MenuRow.action && item.enabled
+        ? (item.danger ? Theme.danger-soft : Theme.field)
+        : Colors.transparent;
+    border-radius: Theme.r-xs;
+
+    property <brush> ink: !item.enabled ? Theme.fg-dim
+        : (item.danger && touch.has-hover) ? Theme.danger
+        : Theme.fg;
+
+    // The mark and the label, the way ContextMenu's action row lays them out.
+    // A move that carried no checkable state keeps the empty slot rather than
+    // starting its label on the column's edge.
+    if item.kind == MenuRow.action: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+
+                if item.checkable && item.checked: Icon {
+                    x: 0;
+                    y: 0;
+                    glyph: Glyph.check;
+                    size: 13px;
+                    tint: item.enabled ? Theme.accent : Theme.fg-dim;
+                }
+
+                if !item.checkable && item.glyph != Glyph.none: Icon {
+                    x: 0;
+                    y: 0;
+                    glyph: item.glyph;
+                    size: 13px;
+                    tint: item.enabled ? Theme.fg-muted : Theme.fg-dim;
+                }
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: item.label;
+            color: root.ink;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if item.shortcut != "": Text {
+            text: item.shortcut;
+            color: item.enabled ? Theme.fg-dim : Theme.line-strong;
+            font-family: Theme.font-technical;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+
+    // A heading for the rows under it: the small caps ContextMenu uses, sat
+    // on the row's own baseline so it reads as a title and not as a row that
+    // forgot its mark.
+    if item.kind == MenuRow.label: Text {
+        x: 10px;
+        y: 0;
+        width: Math.max(0px, parent.width - 20px);
+        height: parent.height;
+        text: item.label;
+        color: Theme.fg-dim;
+        font-size: Theme.fs-sm;
+        letter-spacing: 0.72px;
+        vertical-alignment: bottom;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        enabled: item.kind == MenuRow.action && item.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+}
+
+/// One column: its rows, top down, and nothing else.
+component TrayMenuColumn inherits Rectangle {
+    in property <[MenuItemData]> items;
+
+    callback picked(id: string);
+
+    // No spacing between rows: a hidden row has no height but would still
+    // take a gap, which is what pushed the media library's groups down by a
+    // pixel each (see media-pane.slint).
+    VerticalLayout {
+        alignment: start;
+
+        for item in root.items: TrayMenuRow {
+            item: item;
+            picked => { root.picked(item.id); }
+        }
+    }
+}
+
+export component TrayMenu inherits Rectangle {
+    /// The left column's rows: the edit verbs and the timeline's own switches.
+    in property <[MenuItemData]> left;
+    /// The right column's rows: the words and the view.
+    in property <[MenuItemData]> right;
+    /// The tallest column plus the surface's padding. The caller sums it,
+    /// because a layout cannot: see the note in context-menu.slint.
+    in property <length> menu-height;
+
+    /// Opened by a token, like every menu here: the surface can be dismissed by
+    /// a click outside without telling anyone, so a flag would go stale.
+    in property <int> token;
+    in property <length> request-x;
+    in property <length> request-y;
+
+    callback selected(id: string);
+
+    /// Each column's width, and the surface's: two columns, 6px of padding a
+    /// side and 6px between them.
+    out property <length> column-width: 200px;
+    out property <length> menu-width: 2 * root.column-width + 18px;
+
+    property <length> at-x;
+    property <length> at-y;
+
+    changed token => {
+        // Flipped back over the button near an edge, so the surface is always
+        // fully on screen and always touching the press that asked for it.
+        if (root.token > 0) {
+            root.at-x = root.request-x + root.menu-width > root.width
+                ? Math.max(0px, root.request-x - root.menu-width)
+                : root.request-x;
+            root.at-y = root.request-y + root.menu-height > root.height
+                ? Math.max(0px, root.request-y - root.menu-height)
+                : root.request-y;
+            surface.show();
+        }
+    }
+
+    background: transparent;
+
+    /// What the row that was pressed asked for, held for the beat between the
+    /// surface closing and the report going out — the same reason and the same
+    /// shape as ContextMenu's: the report goes to whoever rebuilds these rows,
+    /// and rows rebuilt under an open surface leave it standing over the
+    /// window (#160). The id is copied out, the surface closes, and the report
+    /// goes on the next turn of the loop, when there is no surface left for
+    /// the rows to change under. The timer is armed before the close, because
+    /// closing tears down the element this handler runs in.
+    property <string> chosen;
+    report := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.selected(root.chosen);
+        }
+    }
+
+    function choose(id: string) {
+        root.chosen = id;
+        report.running = true;
+        surface.close();
+    }
+
+    surface := PopupWindow {
+        x: root.at-x;
+        y: root.at-y;
+        width: root.menu-width;
+        height: root.menu-height;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            border-radius: Theme.r-lg;
+            clip: true;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 6px;
+
+                TrayMenuColumn {
+                    width: root.column-width;
+                    items: root.left;
+                    picked(id) => { root.choose(id); }
+                }
+                TrayMenuColumn {
+                    width: root.column-width;
+                    items: root.right;
+                    picked(id) => { root.choose(id); }
+                }
+            }
+        }
+    }
+}

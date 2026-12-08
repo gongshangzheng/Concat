@@ -16,6 +16,7 @@ import {
 } from "../timeline/model.slint";
 import { TimelineTabs } from "../timeline/tabs.slint";
 import { TimelineTray } from "../timeline/tray.slint";
+import { TrayMenu } from "tray-menu.slint";
 import { TrackHeaders } from "../timeline/track-header.slint";
 import { Lanes } from "../timeline/lanes.slint";
 import { VuMeter } from "../timeline/vu-meter.slint";
@@ -90,8 +91,11 @@ export component TimelinePane inherits Rectangle {
         ? root.merge-label : root.merge-blocked-because;
     property <bool> merge-row-enabled: root.merge-blocked-because == "";
 
-    /// A row of the More menu: tray button `k`, there while the button is
-    /// not on the bar.
+    /// A row of the menu: tray button `k`, there while the button is not on
+    /// the bar. `k` is the button's position in the tray's order (see
+    /// timeline/tray.slint), and it is the only thing tying a row to the
+    /// button it stands for - so a hidden row and a button cannot both claim
+    /// the same verb.
     pure function more-row(k: int, id: string, label: string, glyph: Glyph,
         shortcut: string, enabled: bool, checkable: bool, checked: bool) -> MenuItemData {
         {
@@ -106,13 +110,14 @@ export component TimelinePane inherits Rectangle {
             checked: checked,
         }
     }
-    /// The rule before tray button `k`'s group, there while the group
-    /// before it is in the menu too.
-    pure function more-rule(k: int) -> MenuItemData {
+    /// A heading for the rows under it. Never hidden: every group keeps at
+    /// least one row that is not a position on the bar, because the bar stops
+    /// at ten and the groups run past it.
+    pure function more-heading(text: string) -> MenuItemData {
         {
             id: "",
-            label: "",
-            kind: tray.shows(k - 1) ? MenuRow.hidden : MenuRow.separator,
+            label: text,
+            kind: MenuRow.label,
             glyph: Glyph.none,
             shortcut: "",
             enabled: false,
@@ -341,73 +346,97 @@ export component TimelinePane inherits Rectangle {
         selected(id) => { root.clip-verb(id); }
     }
 
-    // The tray's buttons that a narrow pane has no room for, in the bar's
-    // order, each doing what its button does. Hosted here for the room.
-    more-menu := ContextMenu {
+    // The tray's tier is ten buttons; the other fifteen are offered here, in
+    // two columns under four headings. One column of them was 743px tall at
+    // its worst - taller than a short window - and two columns of nine are
+    // 268px; see workspace/tray-menu.slint for why that is the arrangement.
+    //
+    // Each row carries the full mistake-free name of its verb because this is
+    // where the verbs are found rather than recognised: a mark on the bar can
+    // lean on its tip, a row in a list of eighteen has to say what it is.
+    more-menu := TrayMenu {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
-        items: [
+        left: [
+            // ── Edit: the verbs about the clip under the playhead ──────────
+            more-heading(I18n.t("titleBar.edit")),
             more-row(1, "undo", I18n.t("studio.undo"), Glyph.undo, Editor.keys-undo,
                 root.can-undo, false, false),
             more-row(2, "redo", I18n.t("studio.redo"), Glyph.redo, Editor.keys-redo,
                 root.can-redo, false, false),
-            more-rule(3),
             more-row(3, "split", I18n.t("studio.splitAtPlayhead"), Glyph.split,
                 Editor.keys-split, true, false, false),
-            more-row(4, "razor", I18n.t("shortcuts.splitTool"), Glyph.razor,
-                Editor.keys-split-tool, true, true, root.tool == TimelineTool.split),
-            more-row(5, "merge", root.merge-row-label, Glyph.merge, "",
+            more-row(4, "merge", root.merge-row-label, Glyph.merge, "",
                 root.merge-row-enabled, false, false),
-            more-rule(6),
-            more-row(6, "delete-left", I18n.t("shortcuts.deleteLeft"), Glyph.delete-left,
-                Editor.keys-delete-left, true, false, false),
-            more-row(7, "delete-right", I18n.t("shortcuts.deleteRight"), Glyph.delete-right,
-                Editor.keys-delete-right, true, false, false),
-            more-row(8, "delete", I18n.t("tray.deleteSelected"), Glyph.trash, "",
+            more-row(5, "razor", I18n.t("shortcuts.splitTool"), Glyph.razor,
+                Editor.keys-split-tool, true, true, root.tool == TimelineTool.split),
+            more-row(6, "delete", I18n.t("tray.deleteSelected"), Glyph.trash, "",
                 root.selected-count > 0 || root.transition-selected, false, false),
-            more-rule(9),
-            more-row(9, "verbs", I18n.t("tray.freezeMirrorRotateSelected"),
+            // The two that ripple: what is left, or right, of the playhead
+            // goes and the gap closes - the same action as their keys (Q and W
+            // unless rebound), so a row and its key cannot disagree
+            // (https://github.com/jub0t/Concat/issues/400).
+            more-row(11, "delete-left", I18n.t("shortcuts.deleteLeft"), Glyph.delete-left,
+                Editor.keys-delete-left, true, false, false),
+            more-row(12, "delete-right", I18n.t("shortcuts.deleteRight"), Glyph.delete-right,
+                Editor.keys-delete-right, true, false, false),
+            // Freeze, mirror and rotate behind one row: three verbs about the
+            // selected clip's picture, and the menu it opens is the same one
+            // the bar used to host.
+            more-row(13, "verbs", I18n.t("tray.freezeMirrorRotateSelected"),
                 Glyph.mirror-rotate, "", root.selected-count > 0, false, false),
-            more-rule(10),
-            more-row(10, "pan", I18n.t("shortcuts.pan"), Glyph.hand, Editor.keys-pan,
-                true, true, root.pan-mode),
-            more-row(11, "trim-follow", I18n.t("tray.playerFollowsResizePlayhead"),
-                Glyph.trim-follow, "", true, true, root.trim-follow),
-            more-rule(12),
-            more-row(12, "snap", I18n.t("common.snapToEdges"), Glyph.magnet, "",
+
+            // ── Timeline: how the lanes behave under the pointer ───────────
+            more-heading(I18n.t("paneSwitcher.timeline")),
+            more-row(7, "snap", I18n.t("common.snapToEdges"), Glyph.magnet, "",
                 true, true, root.snap),
-            more-row(13, "playhead-snap", I18n.t("tray.snapPlayhead"), Glyph.snap-playhead,
+            more-row(14, "pan", I18n.t("shortcuts.pan"), Glyph.hand, Editor.keys-pan,
+                true, true, root.pan-mode),
+            more-row(15, "trim-follow", I18n.t("tray.playerFollowsResizePlayhead"),
+                Glyph.trim-follow, "", true, true, root.trim-follow),
+            // The playhead's own snap, apart from the clips': on, a scrub moves
+            // in steps; off, it moves smoothly while the clips still snap.
+            more-row(16, "playhead-snap", I18n.t("tray.snapPlayhead"), Glyph.snap-playhead,
                 "", true, true, root.playhead-snap),
-            more-row(14, "magnetic", I18n.t("tray.magneticTimelineDeletingTrimming"),
+            // The magnetic timeline, beside the snap it is so often mistaken
+            // for: snap is where a drag lands, magnetic is that a delete or a
+            // trim leaves no hole. https://github.com/jub0t/Concat/issues/106
+            more-row(17, "magnetic", I18n.t("tray.magneticTimelineDeletingTrimming"),
                 Glyph.fold, "", true, true, root.magnetic),
-            more-row(15, "linkage", I18n.t("tray.linkage"), Glyph.link, "",
+            // Linkage, beside the magnetic timeline it keeps in step: when the
+            // main lane closes up or opens, the captions, titles, overlays and
+            // sounds placed against it move with it.
+            more-row(18, "linkage", I18n.t("tray.linkage"), Glyph.link, "",
                 true, true, root.linkage),
-            more-rule(16),
-            more-row(16, "captions", I18n.t("tray.generateCaptions"), Glyph.text-mark, "",
+        ];
+        right: [
+            // ── Speech: what the clip says, and what it could say ──────────
+            more-heading(I18n.t("common.speech")),
+            more-row(8, "captions", I18n.t("tray.generateCaptions"), Glyph.text-mark, "",
                 true, true, Editor.captions-open),
-            more-row(17, "speak", I18n.t("tray.textToSpeech"), Glyph.volume, "",
-                true, true, Editor.speech-open),
-            more-row(18, "voiceover", root.recording ? I18n.t("tray.stopRecording")
+            more-row(9, "voiceover", root.recording ? I18n.t("tray.stopRecording")
                 : I18n.t("tray.recordVoiceover"), root.recording ? Glyph.stop : Glyph.mic,
                 "", true, !root.recording, Editor.voiceover-open && !root.recording),
-            more-row(19, "analysis", I18n.t("tray.analyseReadAloud"), Glyph.waveform,
+            more-row(19, "speak", I18n.t("tray.textToSpeech"), Glyph.volume, "",
+                true, true, Editor.speech-open),
+            more-row(20, "analysis", I18n.t("tray.analyseReadAloud"), Glyph.waveform,
                 "", true, true, Editor.analysis-open),
-            more-rule(20),
-            more-row(20, "axis", I18n.t("shortcuts.previewAxis"), Glyph.axis,
+
+            // ── View: what the pane shows, not what the project holds ──────
+            more-heading(I18n.t("titleBar.view")),
+            more-row(10, "fit", I18n.t("tray.zoomToFit"), Glyph.fit, "", true, false, false),
+            more-row(21, "axis", I18n.t("shortcuts.previewAxis"), Glyph.axis,
                 Editor.keys-preview-axis, true, true, root.preview-axis),
-            more-row(20, "axis-options", I18n.t("tray.previewAxisOptions"), Glyph.none,
+            more-row(21, "axis-options", I18n.t("tray.previewAxisOptions"), Glyph.none,
                 "", true, false, false),
-            more-rule(21),
-            more-row(21, "fit", I18n.t("tray.zoomToFit"), Glyph.fit, "", true, false, false),
             more-row(22, "zoom-out", I18n.t("common.zoomOut"), Glyph.minus, "",
                 true, false, false),
             more-row(23, "zoom-in", I18n.t("common.zoomIn"), Glyph.plus, "",
                 true, false, false),
-            more-rule(24),
-            more-row(24, "meters", I18n.t("tray.showMeters"), Glyph.meter, "",
-                true, true, root.meters-shown),
+            more-row(24, "meters", root.meters-shown ? I18n.t("tray.hideMeters")
+                : I18n.t("tray.showMeters"), Glyph.meter, "", true, true, root.meters-shown),
         ];
         menu-height: tray.more-height;
         token: root.more-token;

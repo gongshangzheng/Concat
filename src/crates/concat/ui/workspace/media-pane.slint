@@ -14,7 +14,7 @@ export { TextPresetData }
 import { Select } from "../primitives/select.slint";
 import { Button } from "../primitives/modal.slint";
 import { Wave } from "../primitives/wave.slint";
-import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
+import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
@@ -24,11 +24,12 @@ import { ModelGate } from "model-gate.slint";
 export { SourcePreview }
 
 // The library pane: a strip of pages across the top, then a narrow category
-// sidebar and the browsing area beside it. Media is the bin; Audio keeps
-// the user's own sounds across projects; Text adds a
-// title; Transitions, Effects and Filters each browse a catalogue;
-// Adjustments lays a layer that grades everything beneath it and keeps the
-// user's LUTs; Templates saves the project as one.
+// sidebar and the browsing area beside it. Six pages stand on the strip —
+// Media is the bin, Audio keeps the user's own sounds across projects, Text
+// adds a title, Captions reads a clip's words, Transitions and Effects browse
+// catalogues — and the four that dress a clip already on the timeline, Filters
+// among them, wait behind the strip's last chip. The page is always the same
+// page however it was reached: `tab` numbers them and nothing else changes.
 
 export enum MediaKind { video, audio, image }
 
@@ -1719,6 +1720,9 @@ export component MediaPane inherits Rectangle {
     callback pane-removed();
 
     property <int> tab;
+    /// Bumped to open the strip's More menu: the four pages that adjust what
+    /// is already on the timeline.
+    property <int> tabs-menu-token;
     /// The Audio page is up, or not: a drop of sound files on the window
     /// goes into the library while it is.
     changed tab => { Sounds.shown(root.tab == 8); }
@@ -1811,7 +1815,7 @@ export component MediaPane inherits Rectangle {
                     clip: true;
 
                     // The chips share the track's width while they fit, and
-                    // run past its end when they do not: seven pages in a
+                    // run past its end when they do not: seven chips in a
                     // narrow seat would otherwise be seven labels elided to
                     // nothing. What runs past is reached by the two end
                     // buttons below, not a scrollbar - a bar under a row of
@@ -1846,14 +1850,18 @@ export component MediaPane inherits Rectangle {
                             padding: 2px;
                             spacing: 2px;
 
+                        // The strip carries the six pages a cut is assembled
+                        // from, in the order it wants them. The page number is
+                        // the last one handed out, not the place: Media, then
+                        // Audio beside it, then Text and the captions it
+                        // produces, then the two catalogues a clip is joined
+                        // with.
                         LibraryTab {
                             glyph: Glyph.film;
                             label: I18n.t("common.media");
                             current: root.tab == 0;
                             clicked => { root.tab = 0; }
                         }
-                        // Beside Media: the page
-                        // number is the last one handed out, not the place.
                         LibraryTab {
                             glyph: Glyph.music;
                             label: I18n.t("common.audio");
@@ -1866,19 +1874,11 @@ export component MediaPane inherits Rectangle {
                             current: root.tab == 1;
                             clicked => { root.tab = 1; }
                         }
-                        // Beside Text: the page
-                        // number is the last one handed out, not the place.
                         LibraryTab {
                             glyph: Glyph.captions;
                             label: I18n.t("captions.captions");
                             current: root.tab == 9;
                             clicked => { root.tab = 9; }
-                        }
-                        LibraryTab {
-                            glyph: Glyph.sticker;
-                            label: I18n.t("mediaPane.stickers");
-                            current: root.tab == 2;
-                            clicked => { root.tab = 2; }
                         }
                         LibraryTab {
                             glyph: Glyph.transition;
@@ -1892,25 +1892,36 @@ export component MediaPane inherits Rectangle {
                             current: root.tab == 4;
                             clicked => { root.tab = 4; }
                         }
+
+                        // And the four that dress what is already on the
+                        // timeline rather than adding to it: stickers and
+                        // templates, filters and adjustments. One chip, named
+                        // for whichever of them is up, so the strip still says
+                        // where you are - ten equal labels across the top of
+                        // the bin was a wall, not a strip.
                         LibraryTab {
-                            glyph: Glyph.filter;
-                            label: I18n.t("mediaPane.filters");
-                            current: root.tab == 5;
-                            clicked => { root.tab = 5; }
-                        }
-                        // Beside Filters: the page
-                        // number is the last one handed out, not the place.
-                        LibraryTab {
-                            glyph: Glyph.sun;
-                            label: I18n.t("mediaPane.adjustments");
-                            current: root.tab == 7;
-                            clicked => { root.tab = 7; }
-                        }
-                        LibraryTab {
-                            glyph: Glyph.slot;
-                            label: I18n.t("mediaPane.templates");
-                            current: root.tab == 6;
-                            clicked => { root.tab = 6; }
+                            glyph: root.tab == 2 ? Glyph.sticker
+                                : root.tab == 5 ? Glyph.filter
+                                : root.tab == 6 ? Glyph.slot
+                                : root.tab == 7 ? Glyph.sun
+                                : Glyph.more;
+                            label: root.tab == 2 ? I18n.t("mediaPane.stickers")
+                                : root.tab == 5 ? I18n.t("mediaPane.filters")
+                                : root.tab == 6 ? I18n.t("mediaPane.templates")
+                                : root.tab == 7 ? I18n.t("mediaPane.adjustments")
+                                : I18n.t("trackHeader.more");
+                            current: root.tab == 2 || root.tab == 5
+                                || root.tab == 6 || root.tab == 7;
+                            clicked => {
+                                // Under this chip, in the pane's own
+                                // coordinates: the menu is the whole pane.
+                                tabs-menu.request-x =
+                                    self.absolute-position.x - root.absolute-position.x;
+                                tabs-menu.request-y =
+                                    self.absolute-position.y - root.absolute-position.y
+                                    + self.height;
+                                root.tabs-menu-token += 1;
+                            }
                         }
                         }
                     }
@@ -2828,6 +2839,83 @@ export component MediaPane inherits Rectangle {
                     acted => { root.save-template(); }
                 }
             }
+        }
+    }
+
+    // The strip's fourth pair: what dresses a clip that is already on the
+    // timeline. Two groups and a rule between them - the two you place, then
+    // the two that grade - so four rows still say what they are about.
+    tabs-menu := ContextMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [
+            {
+                id: "stickers",
+                label: I18n.t("mediaPane.stickers"),
+                kind: MenuRow.action,
+                glyph: Glyph.sticker,
+                shortcut: "",
+                enabled: true,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+            {
+                id: "templates",
+                label: I18n.t("mediaPane.templates"),
+                kind: MenuRow.action,
+                glyph: Glyph.slot,
+                shortcut: "",
+                enabled: true,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+            {
+                id: "",
+                label: "",
+                kind: MenuRow.separator,
+                glyph: Glyph.none,
+                shortcut: "",
+                enabled: false,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+            {
+                id: "filters",
+                label: I18n.t("mediaPane.filters"),
+                kind: MenuRow.action,
+                glyph: Glyph.filter,
+                shortcut: "",
+                enabled: true,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+            {
+                id: "adjustments",
+                label: I18n.t("mediaPane.adjustments"),
+                kind: MenuRow.action,
+                glyph: Glyph.sun,
+                shortcut: "",
+                enabled: true,
+                danger: false,
+                checkable: false,
+                checked: false,
+            },
+        ];
+        // Four rows, the rule between the groups, and the surface's padding.
+        menu-height: 4 * MenuMetrics.action + MenuMetrics.separator
+            + MenuMetrics.padding;
+        token: root.tabs-menu-token;
+        selected(id) => {
+            if (id == "stickers") { root.tab = 2; }
+            else if (id == "templates") { root.tab = 6; }
+            else if (id == "filters") { root.tab = 5; }
+            else if (id == "adjustments") { root.tab = 7; }
         }
     }
 }
