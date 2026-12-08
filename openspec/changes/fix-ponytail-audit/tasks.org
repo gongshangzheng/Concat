@@ -23,7 +23,7 @@
 ** Acceptance Criteria
 三条各有红→绿用例或 REJECTED 反例；陈旧 .new 不再回滚、不可读 sidecar 字节不变、裸相对名保存成功；cargo test -p concat-doc 绿
 
-* TODO M2 口播裁剪语义不再差一 tick
+* DOING M2 口播裁剪语义不再差一 tick
 :PROPERTIES:
 :ID: efb0e944-230a-48d3-b00c-5236838971ea
 :FILES: src/crates/vedit-editorial/** src/crates/concat-doc/src/commands/clips.rs
@@ -43,8 +43,27 @@
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 四条各有红→绿用例或 REJECTED 反例；`cargo test -p vedit-editorial` 与 `-p concat-doc` 绿。
+** Evidence
+*** [BLOCKED] 2026-12-08T05:38:41.371Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: e760f0e3c669a4c1ca1072f21df3dd7e03e29cb04e68a696141a27c53179903b
+:RECORDED_AT: 2026-12-08T05:38:41.371Z
+:END:
+[orch:efb0e944-230a-48d3-b00c-5236838971ea:blocked:t1x7]
+Outcome: success
+Terminal: t1x7
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
 
-* TODO M3 API 写沙箱与模板边界
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+
+* DOING M3 API 写沙箱与模板边界
 :PROPERTIES:
 :ID: 1bc64a4e-dba5-4f14-8ed9-0f1bb35c2a5f
 :FILES: src/crates/concat-api/src/lib.rs src/crates/vedit-templates/src/lib.rs
@@ -104,7 +123,7 @@
 ** Acceptance Criteria
 两条各有红→绿用例或 REJECTED 反例；切项目后 analysis 重置、sweep 不删在写分片。
 
-* TODO M6 导出拒绝坏输入
+* DOING M6 导出拒绝坏输入
 :PROPERTIES:
 :ID: 03f3c7ca-4d6e-4680-9f94-46beb04d3ba7
 :FILES: src/crates/concat-export/**
@@ -122,8 +141,31 @@
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 负时长与大 track 返回错误而非 panic/OOM；裸文件名输出成功；有红→绿或 REJECTED 证据。
+** Evidence
+*** [BLOCKED] 2026-12-08T05:38:46.685Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 4686b465d826dc8a4c3b5999d3846f665baf4a6bf24d3e998d88183f83e7a020
+:RECORDED_AT: 2026-12-08T05:38:46.685Z
+:END:
+[orch:03f3c7ca-4d6e-4680-9f94-46beb04d3ba7:blocked:t1x8]
+Outcome: success
+Terminal: t1x8
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
 
-* TODO M7 脚本与门禁不再说谎
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/.worktrees/concat/orch-fix-ponytail-audit-6 (orch/fix-ponytail-audit/6)
+0.0%/1.0M (auto)                                                                                                                                                  opencode-go/deepseek-v4.1-flash • high
+
+* DOING M7 脚本与门禁不再说谎
 :PROPERTIES:
 :ID: 75c5f46e-efd4-4aa7-8930-2cee3237b93b
 :FILES: models/mirror.sh scripts/orch-gate.sh experiments/e2e/run.ps1 scripts/windows-edited-export.ps1 scripts/windows-zh-smoke.ps1
@@ -142,3 +184,55 @@
 闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`（共用主检出的热 target，别让每个 worktree 长出自己的 7 GB）、`cargo test --profile quick -p <crate>`；不要 `-p concat` 全量构建。等 cargo 的文件锁是正常的。
 ** Acceptance Criteria
 三条各有可复核证据；gate 覆盖 vedit-speech（或改为 cargo metadata 推导）；mirror 分片失败时非零退出。
+** Evidence
+*** [BLOCKED] 2026-12-08T05:33:02.582Z orch blocked: Herdr outcome: needs-human; status: status blocked
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: dcebdf0615880e386cc39f451dfce4ff403d9b07bcae9a05b6caaa15696509a2
+:RECORDED_AT: 2026-12-08T05:33:02.582Z
+:END:
+[orch:75c5f46e-efd4-4aa7-8930-2cee3237b93b:blocked:t1x5]
+Outcome: needs-human
+Terminal: t1x5
+Permission block (host-blocked): Herdr outcome: needs-human; status: status blocked
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Trust project folder?
+ /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-7
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
+
+ → Trust
+   Trust parent folder (/Users/zhengxinyu/.worktrees/concat)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Herdr worker executor-7-fix-ponytail-audit finished with outcome needs-human. Role 'executor' defaults to a pane-less background helper (no terminal.keep or pane.rename).
+Permission request: task=id:75c5f46e-efd4-4aa7-8930-2cee3237b93b attempt="fix-ponytail-audit-7-776620ac-f16d-4621-88ae-e018f565e3c7" terminal="t1x5" action=unknown scope=unknown approval=unknown; no approval was given by orch.
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: status blocked
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Trust project folder?
+ /Users/zhengxinyu/.worktrees/concat/orch-fix-ponytail-audit-7
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
+
+ → Trust
+   Trust parent folder (/Users/zhengxinyu/.worktrees/concat)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
