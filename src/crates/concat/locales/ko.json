@@ -1145,6 +1145,7 @@
   "studio.track": "Track {0}",
   "studio.undo": "실행 취소",
   "studio.unreadKept": "이 프로젝트의 일부를 여기서 표시할 수 없습니다: {0}. Concat은 이를 파일에 그대로 보관합니다. 더 새로운 Concat에서 만든 프로젝트라면 업데이트해서 확인하세요.",
+  "studio.unsaved": "저장되지 않은 변경 사항",
   "studio.upgradedEffects": "이 프로젝트의 일부 효과는 이를 대체하는 효과로 열립니다: {0}. 변경 사항을 유지하려면 저장하세요.",
   "studio.voiceFailed": "음성을 분리하지 못했습니다: {0}",
   "sysinfo.aiFeatures": "AI 기능",

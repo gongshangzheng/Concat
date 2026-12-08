@@ -1145,6 +1145,7 @@
   "studio.track": "Trek {0}",
   "studio.undo": "Urungkan",
   "studio.unreadKept": "Sebagian proyek ini tidak dapat ditampilkan di sini: {0}. Concat menyimpannya apa adanya di dalam file. Jika proyek berasal dari Concat yang lebih baru, perbarui untuk melihatnya.",
+  "studio.unsaved": "perubahan belum disimpan",
   "studio.upgradedEffects": "Beberapa efek di proyek ini dibuka sebagai efek penggantinya: {0}. Simpan untuk mempertahankan perubahan.",
   "studio.voiceFailed": "Tidak bisa mengisolasi suara: {0}",
   "sysinfo.aiFeatures": "Fitur AI",

@@ -1145,6 +1145,7 @@
   "studio.track": "Pista {0}",
   "studio.undo": "Deshacer",
   "studio.unreadKept": "Una parte de este proyecto no se puede mostrar aquí: {0}. Concat la conserva sin cambios en el archivo. Si el proyecto viene de un Concat más reciente, actualiza para verla.",
+  "studio.unsaved": "cambios sin guardar",
   "studio.upgradedEffects": "Algunos efectos de este proyecto se abren como los que los sustituyen: {0}. Guarda para conservar el cambio.",
   "studio.voiceFailed": "No se pudo aislar la voz: {0}",
   "sysinfo.aiFeatures": "Funciones de IA",

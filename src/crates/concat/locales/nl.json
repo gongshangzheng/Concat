@@ -1145,6 +1145,7 @@
   "studio.track": "Spoor {0}",
   "studio.undo": "Ongedaan maken",
   "studio.unreadKept": "Een deel van dit project kan hier niet worden getoond: {0}. Concat bewaart het ongewijzigd in het bestand. Komt het project uit een nieuwere Concat, werk dan bij om het te zien.",
+  "studio.unsaved": "niet-opgeslagen wijzigingen",
   "studio.upgradedEffects": "Sommige effecten in dit project openen als de effecten die ze vervangen: {0}. Sla op om de wijziging te behouden.",
   "studio.voiceFailed": "De stem kon niet worden geïsoleerd: {0}",
   "sysinfo.aiFeatures": "AI-functies",
