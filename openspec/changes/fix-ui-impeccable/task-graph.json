@@ -1,0 +1,203 @@
+{
+  "formatVersion": 1,
+  "taskModel": "leaf-v1",
+  "sourcePath": "tasks.org",
+  "sourceSha256": "473f3887a66e14f1b0ad1593d3db7c1c3a8733652105cec76680440384b17b2f",
+  "nodes": [
+    {
+      "taskId": "667faecf-836a-4c4a-8892-aeef28920ddf",
+      "position": "1",
+      "line": 6,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "0cf742605302db91b69282b1da94daf7fe7185d9d161fa0dd0c6c595040aec9e",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "5924c16e-e70a-4a95-ac91-fbdc6fcfedbc",
+      "position": "2",
+      "line": 26,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "78487ee5-e4a5-452d-9c9e-307482401824",
+      "position": "3",
+      "line": 45,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "3d6cda71f3672df76e343ce90885a7993fecc14fb23e073ad9d688baa4254968",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "42851786-4246-4935-8953-9ec7b933e04e",
+      "position": "4",
+      "line": 64,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "00fac51f-4dac-41e5-9af8-0f9e5c8b99db",
+      "position": "5",
+      "line": 82,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "531cee8b1c21c803be66a72c83e9a31254c8b9a281dbe13eb63f9c950e0986e3",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    }
+  ],
+  "edges": [],
+  "summary": {
+    "leafCount": 5,
+    "deliveredLeafCount": 0,
+    "cancelledLeafCount": 0,
+    "closedLeafCount": 0,
+    "incompleteLeafCount": 5
+  },
+  "cycleEdges": [],
+  "diagnostics": []
+}

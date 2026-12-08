@@ -1,0 +1,44 @@
+#+TITLE: Design — 实测数字、改法与验收
+
+* 已核实的数字（我复算，不是采信报告）
+
+`theme/dark.slint` 的 kind 取值对 `#ffffff`（`clip-ink`）：
+
+| kind | 值 | 对比度 | 4.5:1 |
+| --- | --- | --- | --- |
+| transition | #8fc23a | 2.11 | ✗ |
+| audio | #34c46f | 2.26 | ✗ |
+| shape | #d4a24b | 2.32 | ✗ |
+| sound-layer | #2bb3a8 | 2.59 | ✗ |
+| effect | #f2674f | 3.08 | ✗ |
+| adjustment | #d153e0 | 3.49 | ✗ |
+| text | #cf5a99 | 3.77 | ✗ |
+| image | #9f63d6 | 4.02 | ✗ |
+| filter | #6d63e8 | 4.57 | ✓ |
+| video | #3373d1 | 4.65 | ✓ |
+
+`fg-dim #6e6e73` 对 `#0f1115` 是 **3.73:1**；`fg-muted #a1a1a6` 是 **7.35:1**。
+`clip-ink: #ffffff`，且 `dark.slint:41` 的注释断言「clip-ink 对五种 kind 色都成立」——**这个断言是假的**，
+所以它必须变成测试，而不是继续当注释。
+
+* 改法
+
+1. **对比度**：两种改法二选一，按 kind 逐个定：把亮色 kind 换成更深的同色相（首选，保住"十种颜色可区分"），
+   或把 `clip-ink` 改成该 kind 对应的深墨（次选，会让同一排片段里的字色不统一）。
+   验收：**新增一个测试**遍历 `Theme` 的 kind 表，断言与 `clip-ink` 的对比度 ≥ 4.5；不在注释里写结论。
+2. **fg-dim**：当正文的 36 处改用 `fg-muted`；`fg-dim` 只留装饰（分隔线、占位图标）。
+3. **i18n**：`publish.rs` 的两处字符串走 `i18n::t`，`en.json` 补 `studio.unsaved` key；
+   验收：一个测试断言 `publish.rs` 里没有字面量英文（或 CI 的 locales 检查覆盖它）。
+4. **空状态**：时间线空工程给"导入素材"、库空状态给"从文件夹导入"、启动页 `EmptyProjects` 给新建/打开；
+   模型缺失的四个面板给"下载"按钮，直连 `models.download`。
+5. **IA**：库的 10 个页签合并/分组；tray 的 24 个图标按频率分层，More 菜单改两列。
+6. **死代码**：删 `ui/demo/`（738 行）、`TextLink`、version 接线、`Theme.fs-display`、侧栏营销卡。
+
+* 未审到（不在本变更内）
+
+无实机运行（只有 `assets/` 两张旧版实拍）、高 DPI / 150% 缩放、浅色实拍、RTL（Slint 1.19 无 layout-direction）、性能。
+
+* 验收
+
+每任务：改动落在声明的 `:FILES:` 内；对比度那条要有会红的测试；i18n 那条要有会红的检查；
+死代码那条要证明删除后 `cargo check -p concat` 仍绿（含 Slint 编译）。

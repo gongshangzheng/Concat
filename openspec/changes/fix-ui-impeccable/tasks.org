@@ -1,0 +1,98 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO U1 片段名字要读得出来
+:PROPERTIES:
+:ID: 667faecf-836a-4c4a-8892-aeef28920ddf
+:FILES: src/crates/concat/ui/theme/** src/crates/concat/ui/timeline/**
+:RESOURCES: ui-theme
+:END:
+
+本条目：
+
+- 十种 kind 底色与 clip-ink 的配对按 4.5:1 重取（transition 2.11 / audio 2.26 / shape 2.32 / sound-layer 2.59 等八种不达标）
+- fg-dim 当正文的 36 处改用 fg-muted（3.73:1 → 7.35:1），fg-dim 只留装饰
+- 新增遍历 Theme kind 表的对比度测试（≥4.5），删掉 dark.slint:41 那句不成立的注释
+
+怎么过门：测试先行：先写遍历 Theme 的对比度断言并跑红（现在八种不过），再改配色到绿。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+先写遍历 Theme kind 表的对比度测试并跑红（当前八种不过），改配色后全绿；fg-dim→fg-muted 的 36 处改完，dark.slint:41 的不成立注释删除。
+
+* TODO U2 界面文案不再漏英文
+:PROPERTIES:
+:ID: 5924c16e-e70a-4a95-ac91-fbdc6fcfedbc
+:FILES: src/crates/concat/src/studio/publish.rs src/crates/concat/locales/**
+:RESOURCES: ui-i18n
+:END:
+
+本条目：
+
+- publish.rs 的 saved / unsaved changes 硬编码英文，27 种语言都露英文
+- unsaved changes 在 en.json 里没有 key
+
+怎么过门：写一条检查（测试或脚本）断言 publish.rs 的界面字符串都来自 i18n；先在现状上跑红。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+加一条检查断言 publish.rs 的界面字符串都来自 i18n，先在现状跑红；en.json 补 unsaved key；抽查一个非英文 locale 不再露英文。
+
+* TODO U3 空状态与下载门给下一步
+:PROPERTIES:
+:ID: 78487ee5-e4a5-452d-9c9e-307482401824
+:FILES: src/crates/concat/ui/start.slint src/crates/concat/ui/workspace/** src/crates/concat/src/panes/**
+:RESOURCES: ui-empty
+:END:
+
+本条目：
+
+- 时间线空工程没有空状态；库空状态无按钮；启动页 EmptyProjects 无可点元素
+- 模型缺失四个面板只说去设置里下，没有下载入口（4 张表同一句式）
+
+怎么过门：每个空状态给出可点动作；模型缺失面板接 models.download 并显示进度。人工走查 + 一次实拍为准。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+三处空状态各有可点动作；模型缺失面板能直接下载并显示进度；人工走查记录写进报告。
+
+* TODO U4 信息架构收敛
+:PROPERTIES:
+:ID: 42851786-4246-4935-8953-9ec7b933e04e
+:FILES: src/crates/concat/ui/dock.slint src/crates/concat/ui/timeline/tray.slint src/crates/concat/ui/workspace/**
+:RESOURCES: ui-ia
+:END:
+
+本条目：
+
+- 库 10 个等权页签；tray 24 个等权图标；More 菜单 743px 高
+
+怎么过门：按使用频率分层：常用项留在外面，其余进分组菜单；改完给出前后项数与高度数字。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+给出改前/改后的页签数、图标数与 More 菜单高度数字；常用动作仍一次可达。
+
+* TODO U5 删死组件与死接线
+:PROPERTIES:
+:ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
+:FILES: src/crates/concat/ui/** src/crates/concat/src/**
+:RESOURCES: ui-dead
+:END:
+
+本条目：
+
+- ui/demo/ 738 行死组件、TextLink、version 接线、Theme.fs-display（0 读者）、侧栏营销卡
+
+怎么过门：每删一处先 grep 证明零引用，再删；最后 `cargo check --profile quick -p concat` 必须绿（含 Slint 编译）。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+每处删除前 grep 证明零引用；删完 `cargo check --profile quick -p concat` 绿（含 Slint 编译）。
