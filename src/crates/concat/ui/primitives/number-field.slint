@@ -97,7 +97,7 @@ export component NumberField inherits Rectangle {
 
         if root.prefix != "": Text {
             text: root.prefix;
-            color: Theme.fg-dim;
+            color: Theme.fg-muted;
             font-size: Theme.fs-sm;
             vertical-alignment: center;
         }
@@ -107,7 +107,7 @@ export component NumberField inherits Rectangle {
             Icon {
                 glyph: root.prefix-glyph;
                 size: 11px;
-                tint: Theme.fg-dim;
+                tint: Theme.fg-muted;
             }
         }
 
@@ -185,8 +185,8 @@ export component NumberField inherits Rectangle {
                     size: 10px;
                     filled: root.keyframed;
                     tint: root.keyframed ? Theme.accent
-                        : kf.has-hover ? Theme.fg-muted
-                        : Theme.fg-dim;
+                        : kf.has-hover ? Theme.fg
+                        : Theme.fg-muted;
                 }
 
                 kf := TouchArea {
@@ -213,7 +213,7 @@ export component NumberField inherits Rectangle {
             }
             unit-label := Text {
                 text: root.unit;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-family: Theme.font-technical;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;

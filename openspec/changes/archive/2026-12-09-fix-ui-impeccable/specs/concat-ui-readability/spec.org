@@ -1,0 +1,66 @@
+#+TITLE: Spec Delta — concat-ui-readability
+
+* Purpose
+
+界面上的每一种颜色配对、每一句界面文案、每一个空状态，都要能被执行验证；靠注释声称"这组合格"是最贵的一种谎言——`dark.slint:41` 断言 `clip-ink` 对五种 kind 色都成立，实测其中四种只有 2.11–2.59:1。
+
+* ADDED Requirements
+
+** Requirement: 片段名字与底色必须达到可读对比度
+
+每一种 kind 底色与 `clip-ink` 的组合，对比度 MUST ≥ 4.5:1；该性质 MUST 由一个遍历主题表的测试断言，MUST NOT 只写在注释里。
+
+*** Scenario: 主题表新增一种 kind
+- *GIVEN* 主题里新增一个 kind 底色
+- *WHEN* 跑主题测试
+- *THEN* 该 kind 与 `clip-ink` 的对比度被断言；不足 4.5:1 时测试变红
+
+*** Scenario: 现有配色
+- *GIVEN* 当前主题
+- *WHEN* 跑主题测试
+- *THEN* 十种 kind 全部通过；audio/transition/shape/sound-layer 不再停在 2.x:1
+
+** Requirement: 正文不得使用装饰级灰度
+
+承担正文的文本 MUST 使用不低于 4.5:1 的前景色；`fg-dim` MUST 只用于装饰。
+
+*** Scenario: 审片与设置的说明文字
+- *GIVEN* 界面上任意一段说明文字
+- *WHEN* 检查其前景色
+- *THEN* 不是 `fg-dim`
+
+** Requirement: 界面字符串来自本地化表
+
+界面上的每一句可见字符串 MUST 来自本地化文件；MUST NOT 在源码里硬编码英文。
+
+*** Scenario: 保存状态
+- *GIVEN* 一个有未保存改动的工程
+- *WHEN* 界面显示保存状态
+- *THEN* 文案来自 `en.json` 的 key，切到任意语言都不再是英文
+
+** Requirement: 空状态必须给出下一步
+
+没有内容的区域 MUST 提供一个可点的下一步动作，MUST NOT 只留空白。
+
+*** Scenario: 空工程与空库
+- *GIVEN* 一个刚打开、没有素材的工程
+- *WHEN* 用户看时间线与库
+- *THEN* 两处都给出与"导入素材"相关的可点动作
+
+** Requirement: 缺模型时给出下载入口
+
+当某个面板因为没有模型而不能工作时，面板 MUST 提供直接下载该模型的动作，MUST NOT 只指向设置页。
+
+*** Scenario: 首次分析口播
+- *GIVEN* 机器上没有语音模型
+- *WHEN* 用户点分析
+- *THEN* 面板给出下载按钮与进度，下载完成后可直接重试
+
+** Requirement: 零引用的界面代码必须删除
+
+任何被 grep 证明零引用的界面组件、属性与接线 MUST 删除；删除后构建 MUST 仍通过。
+
+*** Scenario: 删除 ui/demo
+- *GIVEN* `ui/demo/` 738 行零引用组件
+- *WHEN* 删除并构建
+- *THEN* `cargo check -p concat` 绿

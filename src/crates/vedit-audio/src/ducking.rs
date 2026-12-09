@@ -100,7 +100,7 @@ pub fn duck(envelope: &Envelope, params: &DuckingParams, length: f64) -> DuckPla
     }
     spans.retain(|span| span.end > span.start);
 
-    let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+    let floor = duck_floor(params.depth_db);
     let ideal: Vec<DuckKey> = sample_curve(&spans, params, floor, length)
         .into_iter()
         .collect();
@@ -115,6 +115,23 @@ pub fn duck(envelope: &Envelope, params: &DuckingParams, length: f64) -> DuckPla
         keys,
         speech_seconds,
     }
+}
+
+/// The gain a full duck reaches, `depth_db` below unity.
+///
+/// The curve only ever ducks: unity is the BGM as recorded, and a depth that
+/// is zero, negative or not a number is a setting with no ducking in it rather
+/// than an error. A negative depth would put this floor above unity, where
+/// `gain.clamp(floor, 1.0)` has no interval to clamp into and panics.
+fn duck_floor(depth_db: f32) -> f64 {
+    if !depth_db.is_finite() || depth_db <= 0.0 {
+        return 1.0;
+    }
+    // Positive depths are clamped from above as well: a depth of a few hundred
+    // dB rounds the floor to zero, which is a gain no key can carry.
+    10.0_f64
+        .powf(-f64::from(depth_db) / 20.0)
+        .clamp(f64::MIN_POSITIVE, 1.0)
 }
 
 fn raw_spans(envelope: &Envelope, threshold_db: f32, frame: f64) -> Vec<SpeechSpan> {
@@ -334,7 +351,7 @@ mod tests {
         let span = plan.speech[0];
         assert!((span.start - 0.5).abs() < 0.03, "{span:?}");
         assert!((span.end - 1.0).abs() < 0.03, "{span:?}");
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         let deepest = plan.keys.iter().map(|key| key.gain).fold(1.0_f64, f64::min);
         assert!(
             (deepest - floor).abs() < 1e-6,
@@ -351,7 +368,7 @@ mod tests {
         let envelope = analyze(&burst(3.0, 0.4, 0.8), RATE);
         let params = DuckingParams::default();
         let plan = duck(&envelope, &params, 3.0);
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         for pair in plan.keys.windows(2) {
             assert!(pair[0].at < pair[1].at, "{:?}", plan.keys);
         }
@@ -362,6 +379,31 @@ mod tests {
         }
         assert_eq!(plan.keys.first().map(|key| key.at), Some(0.0));
         assert_eq!(plan.keys.last().map(|key| key.at), Some(3.0));
+    }
+
+    #[test]
+    fn a_negative_depth_leaves_the_bgm_alone_instead_of_panicking() {
+        // `depth_db` is how far down the BGM goes, so a negative depth asks for
+        // a floor above unity and `gain.clamp(floor, 1.0)` had no interval to
+        // clamp into. It is a nonsense setting, not a crash: nothing ducks.
+        let envelope = analyze(&burst(2.0, 0.5, 1.0), RATE);
+        let params = DuckingParams {
+            depth_db: -3.0,
+            ..DuckingParams::default()
+        };
+        let plan = duck(&envelope, &params, 2.0);
+        assert_eq!(plan.speech.len(), 1, "the voice is still reported");
+        assert!(!plan.keys.is_empty());
+        for key in &plan.keys {
+            assert!(
+                (key.gain - 1.0).abs() < 1e-12,
+                "a negative depth cannot raise or lower: {key:?}"
+            );
+        }
+        for step in 0..=2000 {
+            let at = step as f64 * 0.001;
+            assert!((value_at(&plan.keys, at) - 1.0).abs() < 1e-12, "at {at}");
+        }
     }
 
     #[test]
@@ -385,7 +427,7 @@ mod tests {
         let envelope = analyze(&burst(4.0, 0.5, 1.1), RATE);
         let params = DuckingParams::default();
         let plan = duck(&envelope, &params, 4.0);
-        let floor = 10.0_f64.powf(-f64::from(params.depth_db) / 20.0);
+        let floor = duck_floor(params.depth_db);
         for step in 0..=4000 {
             let at = step as f64 * 0.001;
             let ideal = gain_at(&plan.speech, &params, floor, at);

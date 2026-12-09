@@ -104,6 +104,10 @@ pub struct ReviewPane {
     selected: Option<String>,
     /// A refusal, in the words of what refused.
     message: String,
+    /// Why the panel must not write the file, when it must not: what is there
+    /// is not a file this build reads, so it may hold notes a build that does
+    /// read it wrote, and a whole-file write from here would throw them away.
+    unread: Option<String>,
 }
 
 impl ReviewPane {
@@ -266,42 +270,61 @@ impl ReviewPane {
     /// Reads the project's sidecar, or begins one; and the bin the notes are
     /// judged against.
     fn reload(&mut self, studio: &Studio) {
-        self.review = Review::new();
         self.bin.clear();
         self.missing.clear();
         self.selected = None;
         self.text.clear();
-        self.message.clear();
-        let Some(folder) = folder_of(studio).map(PathBuf::from) else {
-            self.folder = None;
+        let folder = folder_of(studio).map(PathBuf::from);
+        self.folder = folder
+            .as_ref()
+            .map(|folder| folder.to_string_lossy().into_owned());
+        let Some(folder) = folder else {
+            // No project, no file: the panel holds nothing and writes nothing.
+            self.review = Review::new();
+            self.message.clear();
+            self.unread = None;
             return;
         };
-        self.folder = Some(folder.to_string_lossy().into_owned());
         self.bin = doc_view::bin(studio.committed())
             .map(|(id, media)| (id.to_string(), media.path.clone()))
             .collect();
+        self.read(&folder);
+        self.rejudge(&folder);
+    }
+
+    /// Reads the sidecar in `folder` into the panel.
+    ///
+    /// A file that cannot be read, or that is not one this build understands,
+    /// leaves the panel holding nothing and writing nothing: the file may hold
+    /// notes a newer build wrote, and a whole-file write from here would throw
+    /// them away. The panel says so, in the crate's words, and carries on
+    /// showing no notes rather than writing over what it did not understand.
+    fn read(&mut self, folder: &Path) {
+        self.review = Review::new();
+        self.message.clear();
+        self.unread = None;
         let file = folder.join(review::FILE);
         match std::fs::read_to_string(&file) {
             Ok(text) => match Review::parse(&text) {
                 Ok(review) => self.review = review,
                 Err(fail) => {
-                    // The file is not one this build reads: the panel says so
-                    // in the crate's words and holds nothing, rather than
-                    // writing over a file it did not understand.
                     log::error!(
                         "review: {}: {fail}; nothing is shown or written",
                         file.display()
                     );
-                    self.message = tf("review.unreadable", &[&format!("{fail}")]);
+                    let why = tf("review.unreadable", &[&format!("{fail}")]);
+                    self.message = why.clone();
+                    self.unread = Some(why);
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 log::error!("review: {}: {error}", file.display());
-                self.message = tf("review.unreadable", &[&format!("{error}")]);
+                let why = tf("review.unreadable", &[&format!("{error}")]);
+                self.message = why.clone();
+                self.unread = Some(why);
             }
         }
-        self.rejudge(&folder);
     }
 
     /// What the notes point at that is not there any more, in the crate's
@@ -326,6 +349,13 @@ impl ReviewPane {
 
     /// Writes the whole sidecar, and says what happened.
     fn store(&mut self) -> Result<(), String> {
+        // The file there now is not one this build reads: it may hold notes a
+        // build that does read it wrote, and this panel cannot tell what a
+        // write would throw away. It refuses, and says why.
+        if let Some(why) = self.unread.clone() {
+            log::error!("review: the file could not be read; nothing was written over it");
+            return Err(why);
+        }
         let Some(folder) = self.folder.clone().map(PathBuf::from) else {
             return Err(t("review.noProject"));
         };
@@ -645,5 +675,113 @@ mod tests {
         assert!(rows[0].missing.contains("n1"), "{}", rows[0].missing);
         assert!(rows[0].missing.contains("m1"), "{}", rows[0].missing);
         assert!(rows[1].missing.is_empty(), "a note about nothing is quiet");
+    }
+
+    /// A folder that goes away when the test ends, pass or fail: its name
+    /// carries the process id and the thread's, so two tests running at once
+    /// never share one.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "concat-review-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("a scratch folder");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // Best effort: a leftover scratch must not fail a run that its
+            // test already decided.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A file this build cannot read is not written over: adding a note is
+    /// refused, and the bytes on the disk are the ones that were there.
+    #[test]
+    fn an_unreadable_file_is_not_written_over() {
+        let _language = crate::i18n::language_lock();
+        let folder = Scratch::new("unreadable");
+        let file = folder.0.join(review::FILE);
+        let unreadable = b"{\"notes\":[this build does not know this file".to_vec();
+        std::fs::write(&file, &unreadable).expect("a file to leave alone");
+
+        let mut pane = ReviewPane::default();
+        pane.folder = Some(folder.0.to_string_lossy().into_owned());
+        pane.read(&folder.0);
+        assert_eq!(
+            pane.review.len(),
+            0,
+            "nothing is read from a file it cannot read"
+        );
+        assert!(
+            !pane.message.is_empty(),
+            "the panel says the file was not read"
+        );
+        assert!(pane.unread.is_some(), "and it will not write over it");
+
+        // Adding a note writes the whole file, so it is refused before it
+        // touches it.
+        let problem = "字挡住了脸".to_owned();
+        pane.commit("a note written down", |review, stamp| {
+            review
+                .add(
+                    Draft {
+                        at: 1.0,
+                        problem,
+                        ..Draft::default()
+                    },
+                    stamp,
+                )
+                .map(|_| ())
+                .map_err(|fail| format!("{fail}"))
+        });
+        assert!(
+            !pane.message.is_empty(),
+            "the panel says the note was not written"
+        );
+        assert!(
+            pane.store().is_err(),
+            "the write is refused while the file is not one this build reads"
+        );
+        assert_eq!(
+            std::fs::read(&file).expect("read"),
+            unreadable,
+            "the file's bytes are as they were"
+        );
+    }
+
+    /// A file this build does read - or no file at all - is still written
+    /// whole: the refusal above is about a file that was not read, not about
+    /// the panel never writing.
+    #[test]
+    fn a_file_it_reads_is_written_whole() {
+        let _language = crate::i18n::language_lock();
+        let folder = Scratch::new("written");
+        let mut pane = ReviewPane::default();
+        pane.folder = Some(folder.0.to_string_lossy().into_owned());
+        pane.read(&folder.0);
+        assert!(pane.unread.is_none());
+        assert!(pane.message.is_empty());
+        pane.review
+            .add(
+                Draft {
+                    at: 2.0,
+                    problem: "口型对不上".to_owned(),
+                    ..Draft::default()
+                },
+                Stamp::unix(1_800_000_000),
+            )
+            .expect("a note with words in it");
+        pane.store().expect("a file it read is written whole");
+        let text = std::fs::read_to_string(folder.0.join(review::FILE)).expect("the file");
+        assert_eq!(text, pane.review.to_text());
     }
 }

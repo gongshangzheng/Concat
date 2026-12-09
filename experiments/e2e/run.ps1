@@ -304,10 +304,26 @@ function Invoke-Process {
     }
 }
 
+# The sha256 of a file's bytes, from the framework rather than from a cmdlet:
+# `Get-FileHash` is a command the PowerShell module system has to have loaded,
+# and in a bare child shell (`powershell -NoProfile -File`, a cut-down
+# `$PSModulePath`, no auto-loading) it is not there - a
+# CommandNotFoundException, and with it the number every criterion here rests
+# on. This is language and .NET only: no cmdlet, not even `New-Object`, and
+# `ComputeHash` reads the stream in its own chunks, so a large export costs no
+# more memory than a small one. The contract is unchanged: a missing file is
+# '', everything else is lower-case hex.
 function Get-Sha256 {
     param([string] $Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not [System.IO.File]::Exists($Path)) { return '' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        return ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
 }
 
 function Get-Lines {

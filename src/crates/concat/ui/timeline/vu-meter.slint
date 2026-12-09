@@ -268,7 +268,9 @@ export component VuMeter inherits Rectangle {
         width: root.label-w;
         height: root.label-h;
         text: "\{db}";
-        color: Theme.fg-dim;
+        // A number being read rather than a mark on the scale: `fg-muted` is the
+        // ink that clears 4.5:1, and `fg-dim` is for the ticks beside it.
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-xs;
         horizontal-alignment: right;

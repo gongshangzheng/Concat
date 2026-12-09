@@ -32,14 +32,20 @@
 //     become light in the same edit, or every activated control loses its
 //     label — which is exactly what the light palette does. The same pairing
 //     holds for `on-green` and `on-scrim`.
-//   - The five media kinds are pairs: a vivid mark and the darker same-hue
-//     ground it sits on. A card in the bin and the clip it becomes on a track
-//     wear the same pair, which is what makes them read as one object moved.
+//   - The ten media kinds are pairs: a mark and the darker same-hue ground it
+//     sits on. A card in the bin and the clip it becomes on a track wear the
+//     same pair, which is what makes them read as one object moved.
 //   - The lanes are *darker* than the pane they are in. A timeline is a well
 //     the clips sit in, and lanes brighter than the pane make the empty
 //     stretches read as content.
-//   - The clip-ink family holds against all five kind hues, not against a
-//     grey. It cannot be borrowed from the text colours for that reason.
+//   - A kind's mark is a ground, and `clip-ink` is the ink drawn on it, so
+//     the two are a contrast requirement rather than a matter of taste:
+//     4.5:1, in this palette and in the light one. How that holds is not
+//     written here — `tests/theme_contrast.rs` reads the ten pairs out of
+//     both files and fails under it, which is a claim that can be wrong in
+//     a way a sentence cannot. It is also why the clip-ink family is not a
+//     reach into the text colours: it lands on ten hues and their wells,
+//     not on a grey.
 //
 // ── the palette ──────────────────────────────────────────────────────────────
 //
@@ -166,53 +172,58 @@ export global Dark {
 
     // media kinds
     //
-    // Each kind gets a vivid mark and the darker same-hue ground it sits on.
-    // The pair is deliberately shared with the timeline: a card in the bin and
+    // Each kind gets a mark and the darker same-hue ground it sits on. The
+    // pair is deliberately shared with the timeline: a card in the bin and
     // the clip it becomes on a track are the same two colours, so they read as
     // one object moved rather than two things that happen to have the same
     // name.
     //
-    // The marks are a step down from the brand's vivid five: they are the
-    // header strip of every clip and the ground of every card's badge, and
-    // at full chroma a stack of eight tracks shouts. Darker, they still say
-    // the kind and let the white ink on them read.
-    out property <color> kind-video: #3373d1;
+    // A mark is the header strip of every clip and the ground of every card's
+    // badge, and every word written on it is `clip-ink` — white. So how bright
+    // a mark may be is measured and not chosen: 4.5:1 against white is what
+    // the label on it needs, and at this value only a deep hue reaches that.
+    // Ten hues of one value are told apart by hue alone, so they are spread
+    // round the wheel — red, amber, olive, green, teal, blue, indigo, violet,
+    // magenta, rose. Brighten one for the look of it and
+    // `tests/theme_contrast.rs` goes red, which is the reason it exists; that
+    // test is also where the numbers are, so none are quoted here.
+    out property <color> kind-video: #2a6ecd;
     out property <color> kind-video-well: #142238;
     // Green, and a step off the lime accent so a selected sound clip still
     // reads as selected; the waveform below is a wash of this hue.
-    out property <color> kind-audio: #34c46f;
+    out property <color> kind-audio: #14824a;
     out property <color> kind-audio-well: #12301c;
-    out property <color> kind-image: #9f63d6;
+    out property <color> kind-image: #934bd0;
     out property <color> kind-image-well: #2a1e34;
-    out property <color> kind-text: #cf5a99;
+    out property <color> kind-text: #c2357f;
     out property <color> kind-text-well: #321c29;
     // A filter layer is not a medium — nothing was imported to make one —
     // so it wears a hue none of the four media kinds has: an indigo, bluer
     // than the image kind's violet by enough to tell the two bars apart on
     // a stack, and the colour every editor's users already read as "a look
     // laid over the picture".
-    out property <color> kind-filter: #6d63e8;
+    out property <color> kind-filter: #6a5ce6;
     out property <color> kind-filter-well: #23204a;
-    // The other bars over the picture each take a bright hue none of the
-    // rest has, as vivid as the shape's amber and the sound layer's teal:
-    // an effect coral, something happening to the picture; an adjustment
-    // layer fuchsia, a grade and not a look, and clear of the video's blue
-    // it is stacked over; a transition lime, a join between shots.
-    out property <color> kind-effect: #f2674f;
+    // The other bars over the picture each take a hue none of the rest has,
+    // as far apart from its neighbours as the wheel allows: an effect red,
+    // something happening to the picture; an adjustment layer fuchsia, a
+    // grade and not a look, and clear of the video's blue it is stacked over;
+    // a transition olive, a join between shots.
+    out property <color> kind-effect: #cf3318;
     out property <color> kind-effect-well: #3d1913;
-    out property <color> kind-adjustment: #d153e0;
+    out property <color> kind-adjustment: #b52ad2;
     out property <color> kind-adjustment-well: #36173b;
-    out property <color> kind-transition: #8fc23a;
+    out property <color> kind-transition: #557a16;
     out property <color> kind-transition-well: #24300f;
     // A shape wears amber: warm where every medium is cool, so a square
     // over the picture is told from the picture's own clips at a glance,
     // and the colour the consumer editors already give their shapes.
-    out property <color> kind-shape: #d4a24b;
+    out property <color> kind-shape: #96661a;
     out property <color> kind-shape-well: #3a2d14;
     // A sound layer wears teal: a filter's kin, as cool as one, and
     // between the sound's green and the picture's blue, for a treatment
     // laid over what is heard rather than one more thing heard.
-    out property <color> kind-sound-layer: #2bb3a8;
+    out property <color> kind-sound-layer: #0f7c73;
     out property <color> kind-sound-layer-well: #10302d;
 
     // timeline
@@ -271,7 +282,7 @@ export global Dark {
     // Everything drawn *on* a clip rather than on a panel. A clip brings its
     // own ground — the kind's mark for its header, the kind's well for its
     // body — so none of these can be one of the greys above: they have to hold
-    // against five hues and their two tones, which is what makes them a family
+    // against ten hues and their two tones, which is what makes them a family
     // of their own rather than a reach into the text colours.
     out property <color> clip-ink: #ffffff;
     /// A title's words in the body of its clip. Warm and dimmed, so they read

@@ -276,7 +276,17 @@ pub(crate) fn build_timeline(
     let mut stabilized: HashMap<ClipId, StabilizeJob> = HashMap::new();
     let mut highlight: Option<ClipId> = None;
 
-    let lanes = visible.iter().map(|clip| clip.track).max().unwrap_or(0) + 1;
+    // A lane is an index into the stack, and a track is made for each lane
+    // up to the highest one named. The preview is handed clips the export
+    // has not vetted (see `checked_clips`), so the stack stops at the
+    // ceiling and a clip naming a lane past it is given no track to draw on
+    // rather than an allocation the machine cannot answer.
+    let lanes = visible
+        .iter()
+        .map(|clip| clip.track.saturating_add(1))
+        .max()
+        .unwrap_or(0)
+        .min(MOST_TRACKS);
     let tracks: Vec<_> = (0..lanes)
         .map(|index| timeline.add_track(Track::new(format!("T{index}"), TrackKind::Video)))
         .collect();
@@ -347,7 +357,10 @@ pub(crate) fn build_timeline(
         // frame grid the overlap does, or the dissolve ends a frame early.
         engine_clip.video_fade_in = quantise(clip.video_fade_in, rate);
 
-        if let Some(id) = timeline.add_clip(tracks[clip.track], engine_clip) {
+        if let Some(id) = tracks
+            .get(clip.track)
+            .and_then(|&track| timeline.add_clip(track, engine_clip))
+        {
             // A stand-in is stacked where the clip it extends is.
             tracks_of.insert(id, clip.stack_at.unwrap_or(clip.track));
             for &(span, incoming) in &clip.roles {

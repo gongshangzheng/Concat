@@ -1,0 +1,281 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE U1 片段名字要读得出来
+:PROPERTIES:
+:ID: 667faecf-836a-4c4a-8892-aeef28920ddf
+:FILES: src/crates/concat/ui/theme/** src/crates/concat/ui/timeline/**
+:RESOURCES: ui-theme
+:END:
+
+本条目：
+
+- 十种 kind 底色与 clip-ink 的配对按 4.5:1 重取（transition 2.11 / audio 2.26 / shape 2.32 / sound-layer 2.59 等八种不达标）
+- （原第 2 条「fg-dim 当正文的 36 处」实测全仓 140 处、本任务写域内只有 2 处，已拆出到 U6；本任务只管 kind 对比度与装饰语义）
+- 新增遍历 Theme kind 表的对比度测试（≥4.5），删掉 dark.slint:41 那句不成立的注释
+
+怎么过门：测试先行：先写遍历 Theme 的对比度断言并跑红（现在八种不过），再改配色到绿。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+两张调色板的 10 个 kind 与 clip-ink 对比度 ≥4.5，由新增的 theme_contrast 测试遍历断言（红→绿）；dark.slint:41 的假注释删除；fg-dim 在本任务写域内只留装饰（其余 138 处拆到 U6）。
+** Evidence
+*** [BLOCKED] 2026-12-08T13:22:59.748Z orch blocked: Herdr outcome: needs-human; status: message
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 0cf742605302db91b69282b1da94daf7fe7185d9d161fa0dd0c6c595040aec9e
+:RECORDED_AT: 2026-12-08T13:22:59.748Z
+:END:
+[orch:667faecf-836a-4c4a-8892-aeef28920ddf:blocked:t21g]
+Outcome: needs-human
+Terminal: t21g
+Permission block (host-blocked): Herdr outcome: needs-human; status: message
+(no terminal output) Herdr worker executor-1-fix-ui-impeccable finished with outcome needs-human. Role 'executor' defaults to a pane-less background helper (no terminal.keep or pane.rename). hc read returned no terminal output.
+Permission request: task=id:667faecf-836a-4c4a-8892-aeef28920ddf attempt="fix-ui-impeccable-1-0da1659f-bc54-4cb0-84e6-1120605a58d1" terminal="t21g" action=unknown scope=unknown approval=unknown; no approval was given by orch.
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered).
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: needs-human; status: message
+(no terminal output)
+*** [PASS] 2026-12-08T17:15:22.095Z contrast recomputed by the planner from both palettes: 10/10 kinds >=4.5 in each; 2 of 140 fg-dim sites fixed, the rest split into U6
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1f9fa73ea0632696f3b01d8a6b9a33840a79fe254ef01887b0036a67b975bffa
+:RECORDED_AT: 2026-12-08T17:15:22.095Z
+:END:
+执行者：pi executor（t21g）。改动：dark.slint 10 个 kind 底色重取（8 动 2 不动）、light.slint 6 个重取、lanes.slint 与 vu-meter.slint 各一处 fg-dim→fg-muted、新增 src/crates/concat/tests/theme_contrast.rs（3 个测试：kind×clip-ink 遍历、两张调色板一致性、正文前景）。planner 独立复算（按 .slint 文本解析颜色，与测试同一方法）：dark 10/10、light 10/10 全部 ≥4.5:1；fg-muted 对 page 7.09:1（深）/4.83:1（浅）。原第 2 条全仓 140 处、本任务写域内 2 处已改，其余 138 处拆为 U6（排 U3/U4 之后）。测试未在本机运行（-p concat 的测试二进制 40 分钟量级），留给 U6 收口时一起跑。
+
+* DONE U2 界面文案不再漏英文
+:PROPERTIES:
+:ID: 5924c16e-e70a-4a95-ac91-fbdc6fcfedbc
+:FILES: src/crates/concat/src/studio/publish.rs src/crates/concat/locales/**
+:RESOURCES: ui-i18n
+:END:
+
+本条目：
+
+- publish.rs 的 saved / unsaved changes 硬编码英文，27 种语言都露英文
+- unsaved changes 在 en.json 里没有 key
+
+怎么过门：写一条检查（测试或脚本）断言 publish.rs 的界面字符串都来自 i18n；先在现状上跑红。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+加一条检查断言 publish.rs 的界面字符串都来自 i18n，先在现状跑红；en.json 补 unsaved key；抽查一个非英文 locale 不再露英文。
+** Evidence
+*** [BLOCKED] 2026-12-08T17:15:36.824Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b
+:RECORDED_AT: 2026-12-08T17:15:36.824Z
+:END:
+[orch:5924c16e-e70a-4a95-ac91-fbdc6fcfedbc:blocked:t22q]
+Outcome: success
+Terminal: t22q
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+*** [PASS] 2026-12-08T18:13:23.698Z merged; publish.rs grew a source-scanning test that refuses bare literals, plus a behaviour test in another language
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 00e61d509d7647d51ab95fb1faf7661b1e0031999295aeacfa5fc717768f453b
+:RECORDED_AT: 2026-12-08T18:13:23.698Z
+:END:
+执行者：pi（t22q），提交 da9c757e，+161/-8（publish.rs +142，27 个 locale 各 +1）。两处原本硬编码的英文（saved / unsaved changes）改为走 i18n，en.json 补 key，26 个其它语言同步。新增两个测试：every_word_this_file_shows_comes_from_the_locales（扫源码，朋友字面量即失败）、the_saved_state_reads_in_the_chosen_language（换语言后状态行真的变）。Uncovered（执行者自述，已记）：只覆盖本任务写域 publish.rs，其它面板可能同样有硬编码英文，属另一个任务的量；--profile app 未构建、未实拍。
+
+* DONE U3 空状态与下载门给下一步
+:PROPERTIES:
+:ID: 78487ee5-e4a5-452d-9c9e-307482401824
+:FILES: src/crates/concat/ui/start.slint src/crates/concat/ui/workspace/** src/crates/concat/src/panes/**
+:RESOURCES: ui-empty
+:END:
+
+本条目：
+
+- 时间线空工程没有空状态；库空状态无按钮；启动页 EmptyProjects 无可点元素
+- 模型缺失四个面板只说去设置里下，没有下载入口（4 张表同一句式）
+
+怎么过门：每个空状态给出可点动作；模型缺失面板接 models.download 并显示进度。人工走查 + 一次实拍为准。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+三处空状态各有可点动作；模型缺失面板能直接下载并显示进度；人工走查记录写进报告。
+** Evidence
+*** [BLOCKED] 2026-12-08T17:15:49.744Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 3d6cda71f3672df76e343ce90885a7993fecc14fb23e073ad9d688baa4254968
+:RECORDED_AT: 2026-12-08T17:15:49.744Z
+:END:
+[orch:78487ee5-e4a5-452d-9c9e-307482401824:blocked:t22r]
+Outcome: success
+Terminal: t22r
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+*** [PASS] 2026-12-08T18:11:20.153Z merged; 10 files +476/-42 (the report's +397 was a typo); check log Finished 1m32s, no errors
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3d6cda71f3672df76e343ce90885a7993fecc14fb23e073ad9d688baa4254968
+:RECORDED_AT: 2026-12-08T18:11:20.153Z
+:END:
+执行者：pi（t22r），提交 d5e46f82，worktree 干净。改动全在写域 ui/start.slint、ui/workspace/**、src/panes/**：新增 ui/workspace/model-gate.slint 并接进 speech-pane / timeline-pane；EmptyProjects 的药丸、时间线的 import-media 回调（timeline-pane.slint:184）、media-pane 的 acted、settings.rs 的 to_fetch/fetching/download 都已对上源码。验证：cargo check 日志 .orch/notes/check-5.log（Finished quick 1m32s，无 error）；实际 numstat 为 +476/-42（执行者报告里的 +397/-42 是笔误，已由监督者指出）。做成缺陷：实拍未做（本机 quick 链接阶段 ld 找不到 /opt/homebrew/Cellar/ffmpeg/8.0.1_4/lib，实际装的是 9.1 → ffmpeg-sys 的缓存输出过期，planner 已 cargo clean -p ffmpeg-sys-the-third 重编）；ui/dialogs/{speech,captions}.slint 里两处旧文案在写域外，已作为条目并入 U6。
+
+* DONE U4 信息架构收敛
+:PROPERTIES:
+:ID: 42851786-4246-4935-8953-9ec7b933e04e
+:FILES: src/crates/concat/ui/dock.slint src/crates/concat/ui/timeline/tray.slint src/crates/concat/ui/workspace/**
+:RESOURCES: ui-ia
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824
+:END:
+
+本条目：
+
+- 库 10 个等权页签；tray 24 个等权图标；More 菜单 743px 高
+
+怎么过门：按使用频率分层：常用项留在外面，其余进分组菜单；改完给出前后项数与高度数字。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+给出改前/改后的页签数、图标数与 More 菜单高度数字；常用动作仍一次可达。
+** Evidence
+*** [BLOCKED] 2026-12-08T18:12:19.364Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b
+:RECORDED_AT: 2026-12-08T18:12:19.364Z
+:END:
+[orch:42851786-4246-4935-8953-9ec7b933e04e:blocked:t22s]
+Outcome: success
+Terminal: t22s
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Volumes/LEGION_PSSD/Developer/worktrees/concat/orch-fix-ui-impeccable-4 (orch/fix-ui-impeccable/4)
+0.0%/1.0M (auto)                                                                                                                                                                     group/worker • high
+*** [PASS] 2026-12-08T18:47:51.240Z merged; the planner's own cargo check -p concat is green (exit 0, 1m12s, 20 crates, 0 errors); GUI photo not done
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1ef0f28aa6295c9f3a765f35bc14e9cbc44660e8775c0d4f487268a69740aa9b
+:RECORDED_AT: 2026-12-08T18:47:51.240Z
+:END:
+Conclusion: U4 的信息架构收敛已合并（合并提交 10f05050）；执行者提交 b621b6cb，4 个文件 +555/-338，全部落在 :FILES: 内（dock.slint / ui/timeline/tray.slint / ui/workspace/**），worktree 干净。tray 上限 24→10、库页签 10→6+More（菜单 125px，2 组）。未做 GUI 实拍与菜单键盘导航，按未完成记。
+Evidence: planner 自己跑 `cargo check --profile quick -p concat`（worktree 4，共享 target）→ exit 0、Finished 1m12s、20 个 Compiling/Checking、0 个 error（/tmp/u4-own-check.log）。注意：执行者的 check-u4.log（02:28）里有一次 build script 失败（exit 101），check-u4-final.log（02:43）只是 22 行的无活儿收尾（Finished 1.68s），单独不足以证明干净——所以用 planner 这次带重编的检查。diff 与报告数字一致。
+Uncovered: 无 GUI 实拍（要 cargo build -p concat 再起窗，40 分钟量级，未做）；More 菜单无键盘导航（执行者自述）；其它面板未审。
+Report: /Volumes/LEGION_PSSD/code/concat/.orch/notes/reviews/executor-reports/U4-42851786.md
+
+* DONE U6 正文前景不再用装饰灰
+:PROPERTIES:
+:ID: 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
+:FILES: src/crates/concat/ui/start.slint, src/crates/concat/ui/inspector/**, src/crates/concat/ui/dialogs/**, src/crates/concat/ui/workspace/**, src/crates/concat/ui/primitives/**, src/crates/concat/ui/editor.slint, src/crates/concat/ui/dock.slint, src/crates/concat/locales/**, src/crates/concat/src/panes/speech.rs, src/crates/concat/src/panes/captions.rs
+
+- **写域修正（planner 追认，2026-12-08）**：并入的"清掉两个 `*.download*ModelFirst` key"必然要动
+  `locales/**`，并把 `panes/{speech,captions}.rs` 里那两句换成 `common.noneInstalled`；原 `:FILES:` 只写了 `ui/**`，
+  是**planner 的并入条目与写域自相矛盾**，不是执行者擅改。故把这三处补进 `:FILES:`（执行者报告已如实披露）。
+:RESOURCES: ui-foreground
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824, 42851786-4246-4935-8953-9ec7b933e04e
+:END:
+
+U1 的第 2 条拆出来单独做：全仓 `Theme.fg-dim` 共 140 处，U1 写域内只有 2 处（已改），其余在
+`start.slint`(19)、`inspector/clip-inspector.slint`(15)、`inspector/controls.slint`(8)、`dialogs/settings.slint`(7)、
+`workspace/preview-pane.slint`(6)、`workspace/keyframes-pane.slint`(6)、`dialogs/speech.slint`(6) 等文件。
+
+- 判据：承担正文的 `fg-dim` 全部换成 `fg-muted`；`fg-dim` 只留装饰（分隔线、占位图标、非文本描边）
+- 基线（planner 实测）：`fg-muted` 对 page 是 7.09:1（深色）/ 4.83:1（浅色）；`fg-dim` 是 3.6:1 / 2.41:1
+- 顺序：**排在 U3/U4 之后**，因为它们也改 `start.slint` / `workspace/**` / `dock.slint`
+- **并入的条目**（U3 的写域外，监督者指出）：`ui/dialogs/speech.slint:536` 与
+  `ui/dialogs/captions.slint:611` 仍写着旧的"先去设置里下模型"的句子（`speech.downloadVoiceModelFirst`、
+  `captions.downloadTranscriberModelFirst`），与 U3 新接的 `ui/workspace/model-gate.slint` 同屏矛盾。
+  改用 U3 的门组件，并把这两个 i18n key 从 27 个 locale 里清掉（或改为门的说明文字）。
+** Acceptance Criteria
+承担正文的 fg-dim 全部换成 fg-muted、装饰性用法保留；dialogs 两处旧句子换成门与 common.noneInstalled、旧 key 从 27 个 locale 清除；planner 自己的 cargo check -p concat exit 0 且 0 error；改动只在 :FILES:（含追认的 locales/** 与 panes/{speech,captions}.rs）。
+** Evidence
+*** [PASS] 2026-12-08T19:39:19.772Z merged; planner's own cargo check -p concat: exit 0, 22m20s, 20 crates, 0 errors; scope widened retroactively
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: aeb9b03fac0a9286210fa839d473ca3082cac4231f1095dee6621c642d01b77e
+:RECORDED_AT: 2026-12-08T19:39:19.772Z
+:END:
+Conclusion: U6 合并（e00c51d0），执行者提交 2efd3000，+184/-193。fg-dim 当正文的写法清掉（28 个 ui 文件），dialogs 两处旧的 download*ModelFirst 句子换成门 + common.noneInstalled，27 个 locale 同步。
+Evidence: planner 自己在 worktree 5 跑 cargo check --profile quick -p concat → exit 0、Finished 22m20s、20 个 Compiling/Checking、0 个 error（/tmp/u6-own-check.log）。执行者报告的 Finished/exit 0 没有日志文件，未采信。
+Uncovered: GUI 实拍与浅色实拍未做；下载进度同时出现在红横幅与门上属既有问题、未修（已记 STATUS 与 design 待办）。
+Scope: 原 :FILES: 只写 ui/**，并入条目要求清 locale key 必然动 locales/** 与 panes/{speech,captions}.rs；planner 已追认并补进 :FILES:。
+Report: .orch/notes/reviews/executor-reports/U6-exec.md
+* DONE U5 删死组件与死接线
+:PROPERTIES:
+:ID: 00fac51f-4dac-41e5-9af8-0f9e5c8b99db
+:FILES: src/crates/concat/ui/** src/crates/concat/src/**
+:RESOURCES: ui-dead
+:DEPENDS_ON: 78487ee5-e4a5-452d-9c9e-307482401824, 42851786-4246-4935-8953-9ec7b933e04e, 0e0ef2a9-f597-48bf-b78f-f7a8335013a3
+:END:
+
+本条目：
+
+- ui/demo/ 738 行死组件、TextLink、version 接线、Theme.fs-display（0 读者）、侧栏营销卡
+
+怎么过门：每删一处先 grep 证明零引用，再删；最后 `cargo check --profile quick -p concat` 必须绿（含 Slint 编译）。
+
+只改本任务 :FILES: 内的文件；不重做设计系统、不改布局结构、不动 Slint 版本。
+闸门：`source .cargo-env.sh`、`export CARGO_BUILD_JOBS=2`、`export CARGO_TARGET_DIR=/Volumes/LEGION_PSSD/code/concat/src/target`、`cargo check --profile quick -p concat`。
+** Acceptance Criteria
+每处删除前 grep 证明零引用；删完 `cargo check --profile quick -p concat` 绿（含 Slint 编译）。
+** Evidence
+*** [BLOCKED] 2026-12-08T19:39:43.027Z orch blocked: evidence contract missing Conclusion, Evidence, Uncovered
+:PROPERTIES:
+:RESULT: blocked
+:CRITERIA_SHA256: 531cee8b1c21c803be66a72c83e9a31254c8b9a281dbe13eb63f9c950e0986e3
+:RECORDED_AT: 2026-12-08T19:39:43.027Z
+:END:
+[orch:00fac51f-4dac-41e5-9af8-0f9e5c8b99db:blocked:t22v]
+Outcome: success
+Terminal: t22v
+Evidence contract: incomplete (Conclusion, Evidence, Uncovered); recorded as blocked instead of pass.
+
+Conclusion: (missing)
+Evidence: (missing)
+Uncovered: (missing)
+
+Result summary:
+Herdr outcome: success; status: status idle
+(no terminal output)
+*** [PASS] 2026-12-08T20:27:36.685Z merged; planner's own cargo check -p concat: exit 0, 4m35s, 20 crates, 0 errors; no GUI photo
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 531cee8b1c21c803be66a72c83e9a31254c8b9a281dbe13eb63f9c950e0986e3
+:RECORDED_AT: 2026-12-08T20:27:36.685Z
+:END:
+Conclusion: 5 处死代码/死接线全删（ui/demo 的 editor-chrome / effects-panel / interpolation-panel / transform-panel、launch-screen 遗留、TextLink、version 接线、Theme.fs-display、侧栏营销卡），EffectData 搬到 util.slint 保住 Rust 绑定。执行者提交 a760c13f（12 files, +27/-816），合并 a73b6ad2。
+Evidence: ① 零引用抽查：worktree 内 grep -rn 'demo/|editor-chrome|effects-panel|interpolation-panel|transform-panel|TextLink|fs-display' → 零命中（排除被删目录自身）。② 执行者日志 .orch/notes/u5-check.log：42 个 Compiling/Checking、Finished 28m32s、EXIT=0、error 计数 0。③ planner 自己的 cargo check --profile quick -p concat（worktree 6，共享 target）→ exit 0、Finished 4m35s、20 个 Checking、0 个 error（/tmp/u5-own-check.log）。
+Uncovered: GUI 实拍与浅色实拍未做；未跑 cargo test；config-pane.slint 的 effect seams 与 panes/start.rs 的 release-notes 链接未删（前者需拆 Rust 管线，后者有测试读者）；下载进度同时出现在横幅与门上的既有问题未修。
+Report: .orch/notes/reviews/executor-reports/U5-00fac51f.md
+

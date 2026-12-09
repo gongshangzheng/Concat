@@ -259,9 +259,9 @@ pub enum Fail {
     },
     /// A cut that would leave a piece shorter than a frame beside it.
     #[error(
-        "the cut at {at} on lane {lane} is within a sixtieth of a second of the edge of a clip, \
-         which is shorter than the clip a split or a trim can leave. Move the cut, or take the \
-         whole clip's worth"
+        "the cut at {at} on lane {lane} leaves a sixtieth of a second or less between it and the \
+         edge of a clip, which is shorter than the piece a split can leave beside a cut. Move the \
+         cut, or take the whole clip's worth"
     )]
     NearAClipEdge {
         /// The lane.
@@ -508,7 +508,7 @@ fn cut_lane(
     // its id from the split, and what is inside is the head, which keeps the
     // clip's own.
     let split = last.start < hi && hi < last.end() && {
-        if too_short(hi.get() - last.start.get()) || too_short(last.end().get() - hi.get()) {
+        if cannot_split(hi.get() - last.start.get()) || cannot_split(last.end().get() - hi.get()) {
             return Err(Fail::NearAClipEdge {
                 lane: lane.lane,
                 at: hi,
@@ -671,30 +671,46 @@ fn cut_caption(
         changed = true;
     }
     let mut now = was.clone();
-    if let Some(left) = &left
-        && left.text != was
-    {
-        let mut title = clip.title.clone().expect("a cue with a title");
-        if left.text.chars().count() != was.chars().count() {
-            // The runs are character ranges, and the characters have moved.
-            title.runs.clear();
+    if let Some(left) = &left {
+        // What was cut out of the cue can be silence, and then its characters
+        // are the ones they were and only the cue got shorter - but the words
+        // said after the silence are timed where the cue used to be, so they
+        // are timed again even though the text is unchanged.
+        let timed_again = clip
+            .title
+            .as_ref()
+            .is_some_and(|title| title.words != left.words);
+        if left.text != was || timed_again {
+            let mut title = clip.title.clone().expect("a cue with a title");
+            if left.text.chars().count() != was.chars().count() {
+                // The runs are character ranges, and the characters have moved.
+                title.runs.clear();
+            }
+            title.content = left.text.clone();
+            title.words = left.words.clone();
+            commands.push(Command::UpdateClip {
+                item: clip.item,
+                patch: ItemPatch {
+                    title: Some(title),
+                    ..ItemPatch::default()
+                },
+            });
+            if left.text == was {
+                notes.push(format!(
+                    "cue {} is timed again over what is left of it: what was cut out of it was \
+                     silence, and its words still ended where it used to",
+                    clip.item
+                ));
+            } else {
+                notes.push(format!(
+                    "cue {} now says {:?}: {} of its characters were cut, and the ones left are \
+                     timed again over what is left of the speech",
+                    clip.item, left.text, left.removed
+                ));
+            }
+            now = left.text.clone();
+            changed = true;
         }
-        title.content = left.text.clone();
-        title.words = left.words.clone();
-        commands.push(Command::UpdateClip {
-            item: clip.item,
-            patch: ItemPatch {
-                title: Some(title),
-                ..ItemPatch::default()
-            },
-        });
-        notes.push(format!(
-            "cue {} now says {:?}: {} of its characters were cut, and the ones left are timed \
-             again over what is left of the speech",
-            clip.item, left.text, left.removed
-        ));
-        now = left.text.clone();
-        changed = true;
     }
     if !changed {
         return None;
@@ -758,6 +774,17 @@ fn ticks_at(ms: f64) -> Option<Tick> {
 /// Whether a piece of a clip is shorter than a split or a trim may leave.
 fn too_short(ticks: i64) -> bool {
     ticks < MIN_LEN.get()
+}
+
+/// Whether a piece of a clip is too short for a split to leave it.
+///
+/// One tick stricter than [`too_short`], because that is the tick the document
+/// itself refuses: `SplitClips` leaves a piece only if it is *longer* than
+/// [`MIN_LEN`]. A plan that asked for a split the command then quietly did not
+/// make would go on to trim a clip it believed was already cut in two, and take
+/// the rest of it off.
+fn cannot_split(ticks: i64) -> bool {
+    ticks <= MIN_LEN.get()
 }
 
 #[cfg(test)]

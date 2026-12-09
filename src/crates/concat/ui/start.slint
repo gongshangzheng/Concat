@@ -30,8 +30,8 @@ import { SegmentedControl } from "primitives/segmented-control.slint";
 //   one in its folder or forget it, a missing folder shown as missing, and
 //   a search and a sort once there are more than a page of them;
 // - the links: the guides, the shortcuts, the repository, the Discord and
-//   how to report a problem, one line each, and what is new in this
-//   version on a card that opens the post about it.
+//   how to report a problem, one line each, and Concat's home on the web
+//   on a card that opens the site.
 //
 // The settings are behind the title strip's gear, as they are in the
 // editor.
@@ -49,8 +49,8 @@ import { SegmentedControl } from "primitives/segmented-control.slint";
 // wrap:
 //
 // - wide, a desk's window from 680px up: a sidebar that stays put, with
-//   the verbs at its head and the news and the links at its foot, and the
-//   projects as a grid in a panel beside it that scrolls on its own;
+//   the verbs at its head and the links at its foot, and the projects as a
+//   grid in a panel beside it that scrolls on its own;
 // - narrow, a phone held upright: stacked the way a phone's own apps are -
 //   New project across the width, the projects as a list of rows with the
 //   forget cross on every one, since there is no hover to reveal it with,
@@ -253,7 +253,7 @@ component PlainInput inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: parent.width;
         text: root.placeholder;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: root.face;
         font-size: root.size;
         overflow: elide;
@@ -526,7 +526,7 @@ component FormRow inherits Rectangle {
         y: root.stacked ? 14px : root.body-y + 9px;
         width: root.stacked ? root.width : root.label-w;
         text: root.label;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-xs;
         letter-spacing: 0.9px;
@@ -790,7 +790,7 @@ component CreateTile inherits Pressable {
 
             Text {
                 text: root.note;
-                color: root.primary ? root.ink.with-alpha(0.72) : Theme.fg-dim;
+                color: root.primary ? root.ink.with-alpha(0.72) : Theme.fg-muted;
                 font-size: Theme.fs;
                 overflow: elide;
             }
@@ -819,7 +819,7 @@ component FrameFact inherits HorizontalLayout {
 
     Text {
         text: root.frame;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-family: Theme.font-technical;
         font-size: Theme.fs-sm;
         vertical-alignment: center;
@@ -1012,7 +1012,7 @@ component PosterCard inherits Pressable {
             Text {
                 horizontal-stretch: 1;
                 text: root.project.missing ? root.project.path : root.project.when;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 overflow: elide;
             }
@@ -1157,7 +1157,7 @@ component ProjectRow inherits Pressable {
                     horizontal-stretch: 1;
                     text: root.project.missing ? I18n.t("start.folderNotFound")
                         : root.project.when;
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs-sm;
                     overflow: elide;
                 }
@@ -1179,7 +1179,7 @@ component ProjectRow inherits Pressable {
                 y: (parent.height - self.height) / 2;
                 glyph: Glyph.close;
                 size: 14px;
-                tint: forget.pressed || forget.has-hover ? Theme.fg : Theme.fg-dim;
+                tint: forget.pressed || forget.has-hover ? Theme.fg : Theme.fg-muted;
             }
 
             forget := TouchArea {
@@ -1231,7 +1231,7 @@ component SearchField inherits Rectangle {
         y: (parent.height - self.height) / 2;
         glyph: Glyph.search;
         size: 14px;
-        tint: Theme.fg-dim;
+        tint: Theme.fg-muted;
     }
 
     input := TextInput {
@@ -1254,7 +1254,7 @@ component SearchField inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: parent.width - 34px - 12px;
         text: root.placeholder;
-        color: Theme.fg-dim;
+        color: Theme.fg-muted;
         font-size: Theme.fs-lg;
         overflow: elide;
     }
@@ -1383,38 +1383,7 @@ component SideLink inherits Pressable {
             Icon {
                 glyph: Glyph.arrow-up-right;
                 size: 12px;
-                tint: root.lit ? Theme.fg-muted : Theme.fg-dim;
-            }
-        }
-    }
-}
-
-// A word that goes somewhere: the version line's release notes.
-component TextLink inherits Pressable {
-    in property <string> text;
-
-    label: root.text;
-    radius: Theme.r-xs;
-    width: link-text.preferred-width + 14px;
-    height: 22px;
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 3px;
-
-        link-text := Text {
-            text: root.text;
-            color: root.lit ? Theme.fg : Theme.fg-muted;
-            font-size: Theme.fs-sm;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                glyph: Glyph.arrow-up-right;
-                size: 11px;
-                tint: root.lit ? Theme.fg : Theme.fg-dim;
+                tint: root.lit ? Theme.fg : Theme.fg-muted;
             }
         }
     }
@@ -1583,9 +1552,22 @@ component SectionHead inherits HorizontalLayout {
 }
 
 // What the projects section says when there are none: what will be here,
-// not a blank. The verbs that fill it are the sidebar's, or the tile's on
-// the narrow page.
+// not a blank. The verbs that fill it are the page's own - New project,
+// Open project, and CapCut's drafts when this machine has them - carried
+// here as buttons, because a page that says "nothing yet" and offers no
+// way to make one is a page that has given up. They are the sidebar's
+// verbs and the create tile's, in the same order, and they do the same
+// thing: this is a way into them, not a second set of them.
 component EmptyProjects inherits Rectangle {
+    /// CapCut's drafts are on this machine, so they can come in as
+    /// projects: the sidebar has the verb there too.
+    in property <bool> capcut;
+    in property <bool> enabled: true;
+
+    callback compose();
+    callback open();
+    callback import-capcut();
+
     border-radius: Theme.r-lg;
     border-width: 1px;
     border-color: Theme.line;
@@ -1633,6 +1615,42 @@ component EmptyProjects inherits Rectangle {
                 font-size: Theme.fs-lg;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+            }
+        }
+
+        // The way out of the blank, side by side where the panel has the
+        // room for two words, and one under the other on the narrow page,
+        // which is why they are two rows and not one: a pill pair at a
+        // phone's width meets in the middle.
+        Rectangle { height: 8px; }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            PillButton {
+                primary: true;
+                glyph: Glyph.plus;
+                label: I18n.t("start.newProject");
+                enabled: root.enabled;
+                clicked => { root.compose(); }
+            }
+
+            PillButton {
+                glyph: Glyph.folder;
+                label: I18n.t("start.openProject");
+                enabled: root.enabled;
+                clicked => { root.open(); }
+            }
+        }
+
+        if root.capcut: HorizontalLayout {
+            alignment: center;
+            PillButton {
+                glyph: Glyph.import;
+                label: I18n.t("start.importCapcut");
+                enabled: root.enabled;
+                clicked => { root.import-capcut(); }
             }
         }
     }
@@ -1751,8 +1769,8 @@ component NewsCard inherits Pressable {
 // Two panels on the window's ground, the shape a creative tool's home has:
 //
 // - a sidebar that stays put: the verbs at its head - New project, Open
-//   project and, where CapCut has drafts here, Import - then what is new in
-//   this version, and the page's links as a column of lines at its foot;
+//   project and, where CapCut has drafts here, Import - and the page's
+//   links as a column of lines at its foot;
 // - the projects, in a panel of their own that takes every pixel the
 //   sidebar leaves and scrolls by itself, so the verbs and the links never
 //   leave the screen however many projects there are.
@@ -1762,7 +1780,6 @@ component WideHome inherits Rectangle {
     in property <string> query;
     in property <int> sort;
     in property <bool> busy;
-    in property <string> version;
     /// CapCut has drafts on this machine, which can come in as projects.
     in property <bool> capcut;
 
@@ -1798,14 +1815,6 @@ component WideHome inherits Rectangle {
         border-radius: 18px;
         background: Theme.launch-panel;
 
-        property <int> verbs: root.capcut ? 3 : 2;
-        property <length> verbs-h: self.verbs * 44px + (self.verbs - 1) * 8px;
-        property <length> links-h: Links.desk.length * 34px;
-        property <length> news-h: 156px;
-        /// The news card is the one thing here a short window can do
-        /// without: the verbs and the links keep their room first.
-        property <bool> news: self.height >= self.verbs-h + self.links-h + self.news-h + 64px;
-
         VerticalLayout {
             padding: 12px;
             spacing: 8px;
@@ -1833,14 +1842,6 @@ component WideHome inherits Rectangle {
             }
 
             Rectangle { vertical-stretch: 1; }
-
-            if side.news: NewsCard {
-                height: side.news-h;
-                small: true;
-                title: I18n.t("start.onTheWeb");
-                note: I18n.t("start.onTheWebNote");
-                clicked => { root.link("website"); }
-            }
 
             VerticalLayout {
                 padding-top: 4px;
@@ -1965,7 +1966,13 @@ component WideHome inherits Rectangle {
 
                 Rectangle { height: root.recents-total == 0 ? 24px : 14px; }
 
-                if root.recents-total == 0: EmptyProjects { }
+                if root.recents-total == 0: EmptyProjects {
+                    capcut: root.capcut;
+                    enabled: !root.busy;
+                    compose => { root.compose(); }
+                    open => { root.open(); }
+                    import-capcut => { root.import-capcut(); }
+                }
 
                 if root.recents-total > 0 && root.recents.length == 0: Text {
                     text: I18n.t1("start.noMatches", root.query);
@@ -2006,7 +2013,6 @@ component NarrowHome inherits Rectangle {
     in property <int> recents-total;
     in property <string> query;
     in property <bool> busy;
-    in property <string> version;
     in property <bool> capcut;
 
     callback compose();
@@ -2128,7 +2134,13 @@ component NarrowHome inherits Rectangle {
 
             Rectangle { height: 10px; }
 
-            if root.recents-total == 0: EmptyProjects { }
+            if root.recents-total == 0: EmptyProjects {
+                capcut: root.capcut;
+                enabled: !root.busy;
+                compose => { root.compose(); }
+                open => { root.open(); }
+                import-capcut => { root.import-capcut(); }
+            }
 
             if root.recents-total > 0 && root.recents.length == 0: Text {
                 text: I18n.t1("start.noMatches", root.query);
@@ -2190,8 +2202,6 @@ export component StartScreen inherits Rectangle {
     in property <int> sort;
     /// A project is being made: every verb on the page waits for it.
     in property <bool> busy;
-    /// "0.2.7"
-    in property <string> version;
     /// CapCut has drafts on this machine.
     in property <bool> capcut;
 
@@ -2223,7 +2233,6 @@ export component StartScreen inherits Rectangle {
         query: root.query;
         sort: root.sort;
         busy: root.busy;
-        version: root.version;
         capcut: root.capcut;
         compose => { root.compose(); }
         open => { root.open(); }
@@ -2243,7 +2252,6 @@ export component StartScreen inherits Rectangle {
         recents-total: root.recents-total;
         query: root.query;
         busy: root.busy;
-        version: root.version;
         capcut: root.capcut;
         compose => { root.compose(); }
         open => { root.open(); }
@@ -2477,7 +2485,7 @@ export component NewProjectDialog inherits Modal {
                         horizontal-stretch: 0;
                         Text {
                             text: root.data.size-readout;
-                            color: Theme.fg-dim;
+                            color: Theme.fg-muted;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                         }
@@ -2503,7 +2511,7 @@ export component NewProjectDialog inherits Modal {
 
                     Text {
                         text: "×";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         vertical-alignment: center;
                     }
 
@@ -2549,7 +2557,7 @@ export component NewProjectDialog inherits Modal {
                         horizontal-stretch: 0;
                         Text {
                             text: root.data.rate-readout;
-                            color: Theme.fg-dim;
+                            color: Theme.fg-muted;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                         }

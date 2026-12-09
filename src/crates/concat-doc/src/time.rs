@@ -593,6 +593,9 @@ pub enum RateError {
     /// Not one of the known rates, and finer than a thousandth of a
     /// frame a second: not something a person or a file means by a rate.
     TooFine,
+    /// Finer than a tick: a frame of it would start where the frame before
+    /// it did, so the grid it defines is not a grid.
+    FinerThanATick,
 }
 
 impl fmt::Display for RateError {
@@ -602,6 +605,7 @@ impl fmt::Display for RateError {
             RateError::NotANumber => "a rate is a number above zero",
             RateError::TooLarge => "the rate is too large to hold",
             RateError::TooFine => "the rate is finer than a thousandth and not a known rate",
+            RateError::FinerThanATick => "the rate is finer than a tick",
         })
     }
 }
@@ -662,10 +666,18 @@ impl Rate {
     };
 
     /// `num` frames in `den` seconds, brought to lowest terms. Refused
-    /// when either is zero.
+    /// when either is zero, and when the rate is finer than a tick: a frame
+    /// is counted in whole ticks, so a frame shorter than
+    /// `1 / 705,600,000` of a second has nowhere to start - frame `k + 1`
+    /// would begin at the tick frame `k` began at.
     pub const fn new(num: u32, den: u32) -> Result<Rate, RateError> {
         if num == 0 || den == 0 {
             return Err(RateError::Zero);
+        }
+        // `ticks_in_den` is this many ticks in `den` seconds, and it fits:
+        // `705,600,000 * u32::MAX` is below `i64::MAX`.
+        if num as u64 > TICKS_PER_SECOND as u64 * den as u64 {
+            return Err(RateError::FinerThanATick);
         }
         let shared = gcd(num, den);
         Ok(Rate {
@@ -882,12 +894,14 @@ mod tests {
         let max = i64::from(u32::MAX);
         // 46 bits times 32 bits: 78 bits inside, the day again outside.
         assert_eq!(rescale(day, max, max), Some(day));
-        // The same through the grid: a rate of u32::MAX frames a second.
-        let rate = Rate::new(u32::MAX, 1).unwrap();
-        // Its frames are a sixth of a tick long: six more of them start
-        // inside the day's last tick, and the last to start is showing.
-        assert_eq!(rate.frame_at(Tick::new(day)), Some(24 * 3600 * max + 6));
-        assert_eq!(rate.frame_start(24 * 3600 * max), Some(Tick::new(day)));
+        // The same through the grid, on the finest rate there is - one frame
+        // a tick: 46 bits times 30 bits is past 64 inside, and the frame
+        // number again outside. A rate finer than that is not a rate; see
+        // `a_rate_finer_than_the_tick_is_refused`.
+        let finest = Rate::new(TICKS_PER_SECOND as u32, 1).unwrap();
+        assert_eq!(finest.frame_len().map(|len| len.get()), Some(1));
+        assert_eq!(finest.frame_at(Tick::new(day)), Some(day));
+        assert_eq!(finest.frame_start(day), Some(Tick::new(day)));
         // And a rate of one frame every u32::MAX seconds.
         let slow = Rate::new(1, u32::MAX).unwrap();
         assert_eq!(slow.frame_at(Tick::new(day)), Some(0));
@@ -1085,11 +1099,14 @@ mod tests {
     fn the_grid_says_none_at_the_ends_of_time_and_does_not_wrap() {
         assert_eq!(Rate::FPS_24.frame_start(i64::MAX), None);
         assert_eq!(Rate::FPS_24.frame_at(Tick::MAX), None);
+        // The finest rate there is cannot be finer than a tick, so its frame
+        // numbers near the end of time are worked out in 128 bits and still
+        // answered; nothing wraps.
         assert_eq!(
-            Rate::new(u32::MAX, 1)
+            Rate::new(TICKS_PER_SECOND as u32, 1)
                 .unwrap()
                 .frame_at(Tick::new(i64::MAX - 1)),
-            None
+            Some(i64::MAX - 1)
         );
         assert_eq!(Rate::FPS_24.snap(Tick::new(i64::MAX - 1), Snap::Ceil), None);
         assert!(Rate::FPS_24.frame_at(Tick::MIN).is_some());
@@ -1213,6 +1230,28 @@ mod tests {
         assert!(serde_json::from_str::<Rate>(r#"{"num":0,"den":1}"#).is_err());
         assert!(serde_json::from_str::<Rate>(r#"{"num":24,"den":0}"#).is_err());
         assert!(serde_json::from_str::<Rate>(r#"{"num":-24,"den":1}"#).is_err());
+    }
+
+    /// A frame shorter than the tick it is counted in has nowhere to start:
+    /// `frame_start(0)` and `frame_start(1)` would be the same tick, `span(1)`
+    /// would be a length of nothing, and `frame_at(frame_start(k))` would
+    /// answer `k + 1`. Nothing outside made such a rate up: a file spells one
+    /// as two whole numbers, the second of which can be anything up to
+    /// `u32::MAX`.
+    #[test]
+    fn a_rate_finer_than_the_tick_is_refused() {
+        assert!(Rate::new(705_600_001, 1).is_err());
+        // The boundary from the other side: exactly one tick a frame.
+        let one_tick = Rate::new(705_600_000, 1).unwrap();
+        assert_eq!(one_tick.frame_len().map(|len| len.get()), Some(1));
+        assert_eq!(one_tick.frame_start(0), Some(Tick::new(0)));
+        assert_eq!(one_tick.frame_start(1), Some(Tick::new(1)));
+        // A file's spelling of the same rate is refused with it.
+        assert!(serde_json::from_str::<Rate>(r#"{"num":705600001,"den":1}"#).is_err());
+        // A rate under the tick that the tick does not divide still has a
+        // grid, and every frame of it starts after the last.
+        let odd = Rate::new(2997, 100).unwrap();
+        assert!(odd.frame_start(0) < odd.frame_start(1));
     }
 
     #[test]

@@ -459,6 +459,37 @@ impl Studio {
         self.captions.pace = Default::default();
         self.speech.running = false;
         self.speech.pace = Default::default();
+        // The read-aloud panel is of the project that is closing, and it
+        // was left holding it. Two things go with the project here, in this
+        // order.
+        //
+        // The run first, through the panel's own Cancel: the worker's stop
+        // flag is the panel's private state, so a stop asked for any other
+        // way could only be a drop, and a drop stops no thread. Left to run,
+        // the answer is not lost to a check the panel makes - it never comes
+        // back at all: `deliver` drops a result whose project epoch has gone
+        // (`crate::host::next_project_epoch` above), and the `Finished` message that
+        // would have taken `running` back out of the panel is dropped with
+        // it. The panel kept the run for ever: the bar stood still, the
+        // button was never ready again, and the next project's panel opened
+        // on it (audit 2026-12-08, #6).
+        //
+        // Then the panel, which is what a finished run would have left on
+        // it: the candidates, the transcript they were counted against, and
+        // the ticks. `Cancel` forgets those too, but it returns at once when
+        // there is no run - and a list from a run that already finished is
+        // exactly the one that survives a project change. A cut made from
+        // that list is counted against the closed project's sound while the
+        // timeline under it is the next project's.
+        //
+        // The panel goes away with the project it was opened on; pressing its
+        // button opens it again, on this project's clips. A panel left up
+        // over the launch screen and the next project, holding the last one's
+        // run, was the other half of the same defect.
+        self.handle(crate::panes::Msg::Analysis(
+            crate::panes::analysis::AnalysisMsg::Cancel,
+        ));
+        self.analysis = crate::panes::analysis::AnalysisPane::default();
         // No dialog about files the project that just closed could not
         // find stays up over the launch screen.
         self.relink = Default::default();
@@ -734,8 +765,135 @@ pub(super) fn unread_count(notes: &[concat_doc::file::Note]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{earlier_notice, unread_count, unread_notice};
+    use super::*;
+    use concat_doc::commands::Command;
     use concat_doc::file::Note;
+    use concat_doc::model::{Media, MediaKind, Size};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    /// A scratch folder that removes itself when the test ends, pass, fail or
+    /// panic - the pattern the close-out gate's own tests use.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "concat-switch-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("a scratch folder");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Playback's way back to a window there is none of here.
+    struct Silence;
+
+    impl concat_host::playback::PlaybackEvents for Silence {
+        fn position(&self, _seconds: f64) {}
+        fn error(&self, _message: String) {}
+    }
+
+    /// A `Studio` with a project open, and the folders it writes in under
+    /// `root`: the fields `Host::start` fills, with the scratch folder in
+    /// place of the machine's. None where playback cannot start - it needs no
+    /// device to, so that is a broken build rather than a quiet machine.
+    fn studio_with_project(root: &Path, name: &str) -> Option<Studio> {
+        let dirs = concat_host::AppDirs::under(root);
+        let playback = concat_host::playback::Playback::start(Arc::new(Silence)).ok()?;
+        let host = Host {
+            titles: Arc::new(concat_host::Titles::new(&dirs)),
+            cutouts: Arc::new(concat_host::Cutouts::new(&dirs.data)),
+            stabilizers: Arc::new(concat_host::Stabilizers::new()),
+            brushes: Arc::new(concat_host::Brushes::new(&dirs.data)),
+            enhancers: Arc::new(concat_host::Enhancers::new(&dirs.data)),
+            reversers: Arc::new(concat_host::Reversers::new()),
+            playback,
+            monitor: concat_host::preview::Monitor::new(),
+            exporter: concat_host::export::Exporter::new(),
+            transcriber: Arc::new(concat_speech::Transcriber::new()),
+            speech: Arc::new(concat_speech::Speech::new()),
+            dirs,
+            server: None,
+            open_projects: concat_api::OpenProjects::default(),
+        };
+        let mut studio = Studio::new(host);
+        let info = projects::create(root.to_str()?, name, 1920, 1080, 30, 1, [0, 0, 0, 255])
+            .expect("a new project");
+        studio.open_project(info).expect("the project opens");
+        // One clip with sound on the main lane: what the panel lists.
+        let lane = doc_view::lanes(studio.doc())[0];
+        let media = Media {
+            path: "/media/take.mov".to_owned(),
+            name: "take.mov".to_owned(),
+            size: Size::new(1920, 1080),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(3.0)),
+            has_sound: true,
+            ..Media::default()
+        };
+        let media = studio
+            .apply(Command::AddMedia { media })
+            .and_then(|id| id.typed::<concat_doc::model::MediaId>())
+            .expect("the file is in the bin");
+        studio.apply(Command::AddClip {
+            media,
+            lane,
+            start: doc_view::tick(0.0),
+            ripple: false,
+        });
+        Some(studio)
+    }
+
+    /// A read-aloud run belongs to the project it was started in. Letting a
+    /// project go left the run in the panel - and dropped the answer that
+    /// would have taken it out again, since the epoch it was started in went
+    /// with the project - so the panel showed a bar that never moved and a
+    /// button that was never ready again, over the launch screen and over the
+    /// next project (audit 2026-12-08, #6).
+    ///
+    /// The panel's run state and the stop flag its worker reads are private
+    /// to it, so this goes through the window's own messages and a real
+    /// `Studio` over a real project: a run is started, the project is let go
+    /// as a close lets it go, and the panel must hold nothing of it.
+    #[test]
+    fn letting_a_project_go_takes_its_read_aloud_run_with_it() {
+        let _language = crate::i18n::language_lock();
+        let scratch = Scratch::new("analysis");
+        let Some(mut studio) = studio_with_project(&scratch.0, "Leaving") else {
+            eprintln!("playback could not start here; skipped");
+            return;
+        };
+        let epoch = crate::host::project_epoch();
+        studio.handle(crate::panes::Msg::Analysis(
+            crate::panes::analysis::AnalysisMsg::Run,
+        ));
+        let started = studio.analysis.data(&studio);
+        assert!(started.running, "the run is under way: {}", started.message);
+        studio.release_project();
+        assert_ne!(
+            crate::host::project_epoch(),
+            epoch,
+            "the project's jobs were told to stop"
+        );
+        let after = studio.analysis.data(&studio);
+        assert!(!after.running, "the run went with the project");
+        assert!(after.stage.is_empty(), "and so did what it was doing");
+        assert!(
+            studio.analysis.rows().is_empty(),
+            "and the list a run leaves"
+        );
+        assert_eq!(after.source, -1, "no clip of the closed project is held");
+    }
 
     #[test]
     fn a_project_of_an_earlier_concat_says_how_many_parts_came_over_approximately() {

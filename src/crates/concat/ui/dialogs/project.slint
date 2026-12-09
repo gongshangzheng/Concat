@@ -74,7 +74,7 @@ export component ProjectDialog inherits Modal {
             // cannot be changed, and the one most worth being able to read.
             Text {
                 text: root.data.folder;
-                color: Theme.fg-dim;
+                color: Theme.fg-muted;
                 font-family: Theme.font-technical;
                 font-size: Theme.fs-sm;
                 overflow: elide;
@@ -118,7 +118,7 @@ export component ProjectDialog inherits Modal {
 
                     Text {
                         text: "×";
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         vertical-alignment: center;
                     }
 
@@ -165,7 +165,7 @@ export component ProjectDialog inherits Modal {
                     Text {
                         horizontal-stretch: 0;
                         text: root.data.rate-readout;
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-family: Theme.font-technical;
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;

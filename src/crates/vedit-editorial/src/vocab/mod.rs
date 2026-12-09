@@ -573,6 +573,11 @@ pub enum Fail {
 /// no cue says are marked as such; without one, `cue` is `None` and nothing is
 /// refused - which is what a caller that has not opened a document yet wants.
 ///
+/// Only a hit the list would change something of is a suggestion: a variant
+/// that folds to its term's own spelling - `AI=ai` heard as `AI`, for a term
+/// that does not ask for its case - matches the characters that already say what
+/// the list would write, and asking to write them again is nothing to do.
+///
 /// Nothing is refused today: a word list is checked once, in
 /// [`Vocabulary::parse`], and a transcript is a transcript. The answer is a
 /// `Result` because every other plan in this crate is one and the caller
@@ -611,6 +616,15 @@ pub fn suggest(
     // suggestion, not two.
     hits.sort_by_key(|hit| (hit.from, hit.to, hit.term));
     hits.dedup_by_key(|hit| (hit.from, hit.to, hit.term));
+    // A hit that is already what the list would write is no suggestion: a
+    // variant that folds to its term's own spelling matches the spelling itself
+    // wherever the case is not part of the word, and there is nothing there to
+    // rewrite. Taken out before the conflicts are read, since a rewrite nobody
+    // would make cannot be one a person has to choose between.
+    hits.retain(|hit| {
+        let was: String = heard[hit.from..hit.to].iter().collect();
+        was != vocabulary.terms[hit.term].correct
+    });
     let mut conflicts: Vec<Option<String>> = vec![None; hits.len()];
     for early in 0..hits.len() {
         for late in (early + 1)..hits.len() {
@@ -645,7 +659,7 @@ pub fn suggest(
         let term = &vocabulary.terms[hit.term];
         let was: String = heard[hit.from..hit.to].iter().collect();
         let now = term.correct.clone();
-        let (confidence, reason) = judge(&was, &now, term.case_sensitive);
+        let (confidence, reason) = judge(&was, &now);
         let mut cue = None;
         let mut conflict = conflicts[index].clone();
         if let Some(snapshot) = snapshot {
@@ -983,7 +997,13 @@ fn fold(ch: char, case_sensitive: bool) -> char {
 
 /// How sure the list is, and why, by what the difference between the two
 /// spellings is: see the module's table.
-fn judge(was: &str, now: &str, case_sensitive: bool) -> (f64, &'static str) {
+///
+/// Nothing here reads a term's `case` flag. The flag says what counts as the same
+/// word when the transcript is searched, and by the time a hit is judged it has
+/// already been found: the same letters in another case are a keyboard either
+/// way, and judging them by the flag made the 0.90 answer unreachable for the
+/// terms that ask for their case.
+fn judge(was: &str, now: &str) -> (f64, &'static str) {
     if was.chars().map(comparable).eq(now.chars().map(comparable)) {
         return (
             0.95,
@@ -992,8 +1012,8 @@ fn judge(was: &str, now: &str, case_sensitive: bool) -> (f64, &'static str) {
     }
     if was
         .chars()
-        .map(|ch| fold(ch, case_sensitive))
-        .eq(now.chars().map(|ch| fold(ch, case_sensitive)))
+        .map(|ch| fold(ch, false))
+        .eq(now.chars().map(|ch| fold(ch, false)))
     {
         return (
             0.90,

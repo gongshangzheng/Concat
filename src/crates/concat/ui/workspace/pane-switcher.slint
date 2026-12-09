@@ -188,9 +188,9 @@ component RemoveRow inherits Rectangle {
         background: (touch.has-hover && root.enabled) ? Theme.danger-soft
             : Colors.transparent;
 
-        property <brush> ink: !root.enabled ? Theme.fg-dim
-            : touch.has-hover ? Theme.danger
-            : Theme.fg-muted;
+        // The row cannot be picked and says so in words ("only panel"); the
+        // ink stays readable, since `fg-dim` clears no text contrast.
+        property <brush> ink: touch.has-hover && root.enabled ? Theme.danger : Theme.fg-muted;
 
         HorizontalLayout {
             padding-left: 8px;
@@ -329,7 +329,7 @@ export component PaneSwitcher inherits Rectangle {
                 // than anything else in the window: at 1.9 on a 10-unit glyph the
                 // stroke is under a pixel and the chevron greys out to a smudge.
                 weight: 2.6;
-                tint: touch.has-hover ? Theme.fg-muted : Theme.fg-dim;
+                tint: touch.has-hover ? Theme.fg : Theme.fg-muted;
             }
 
             touch := TouchArea {

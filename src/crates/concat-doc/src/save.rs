@@ -369,7 +369,23 @@ fn swap_in(disk: &mut dyn Disk, ready: &Path, path: &Path) -> Result<Saved, Save
             Err(error) => return Err(hold(disk, ready, path, SaveStep::Replace, error)),
         }
     }
-    if let Some(folder) = path.parent() {
+    // A save that was held earlier ([`SaveError::Held`]) left its bytes
+    // beside the project as `.new`; they are older than the save just put in
+    // place, and the next [`open`] would adopt them over it, rolling the
+    // project back. They go, before the folder is flushed, so the removal
+    // lasts as the rename does.
+    disk.remove(&companion(path, ".new"));
+    // A file named with no folder at all - "film.concat" - has the empty
+    // path for its parent, which no disk opens as a folder; the folder it
+    // is in is the one the process is in.
+    let folder = path.parent().map(|folder| {
+        if folder.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            folder
+        }
+    });
+    if let Some(folder) = folder {
         disk.flush_folder(folder)
             .map_err(SaveError::FolderNotFlushed)?;
     }
@@ -505,5 +521,158 @@ fn flush_file(file: &File) -> io::Result<()> {
     #[cfg(not(target_os = "macos"))]
     {
         file.sync_all()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::model::{Media, MediaId, MediaKind};
+    use crate::{Document, Origin};
+
+    /// A disk in memory with the two behaviours these tests cut at: a
+    /// rename over the project's file is refused while `refusals` lasts,
+    /// and a folder flush with no path is refused, as the real disk refuses
+    /// one on a system that opens folders as files.
+    #[derive(Default)]
+    struct Memory {
+        files: BTreeMap<PathBuf, Vec<u8>>,
+        refusals: u32,
+        flushed: Option<PathBuf>,
+    }
+
+    impl Disk for Memory {
+        fn write_new(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            assert!(!self.files.contains_key(path), "written over {path:?}");
+            self.files.insert(path.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn flush(&mut self, _: &Path) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn read(&mut self, path: &Path) -> io::Result<Vec<u8>> {
+            self.files
+                .get(path)
+                .cloned()
+                .ok_or(io::ErrorKind::NotFound.into())
+        }
+
+        fn copy(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+            let bytes = self.read(from)?;
+            self.files.insert(to.to_owned(), bytes);
+            Ok(())
+        }
+
+        fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+            // The project's file is the one another program can hold; a
+            // save's own files are nobody else's.
+            if !to.to_string_lossy().ends_with(".new") && self.refusals > 0 {
+                self.refusals -= 1;
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let bytes = self.files.remove(from).ok_or(io::ErrorKind::NotFound)?;
+            self.files.insert(to.to_owned(), bytes);
+            Ok(())
+        }
+
+        fn flush_folder(&mut self, path: &Path) -> io::Result<()> {
+            if path.as_os_str().is_empty() {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            self.flushed = Some(path.to_owned());
+            Ok(())
+        }
+
+        fn remove(&mut self, path: &Path) {
+            self.files.remove(path);
+        }
+
+        fn exists(&mut self, path: &Path) -> bool {
+            self.files.contains_key(path)
+        }
+
+        fn wait(&mut self, _: Duration) {}
+    }
+
+    /// A project with one file in its bin: two of these are two saves, which
+    /// an open tells apart.
+    fn project(name: &str) -> Document<Model> {
+        let document: Document<Model> = Document::new();
+        let mut draft = document.begin("test", Origin(0));
+        let id: MediaId = draft.mint().expect("an id");
+        draft
+            .media
+            .insert(
+                id,
+                Media {
+                    path: format!("/footage/{name}"),
+                    name: name.to_owned(),
+                    kind: MediaKind::Image,
+                    ..Media::default()
+                },
+            )
+            .expect("a file in the bin breaks no rule");
+        draft
+            .commit()
+            .expect("a file in the bin breaks no rule")
+            .into_document()
+    }
+
+    /// A save left waiting by an earlier held save holds older bytes. The
+    /// save after it lands, and the open after that must read this save, not
+    /// roll back to the one that was waiting.
+    #[test]
+    fn a_save_after_a_held_one_does_not_roll_the_next_open_back() {
+        let path = Path::new("/films/film.concat");
+        let mut disk = Memory::default();
+        let first = project("a.png");
+        let held = project("b.png");
+        let after = project("c.png");
+        save_on(&mut disk, path, file::write(&first).as_bytes()).expect("the first save");
+
+        // The project's file is held for longer than a save is patient.
+        disk.refusals = u32::MAX;
+        let Err(SaveError::Held { waiting, .. }) =
+            save_on(&mut disk, path, file::write(&held).as_bytes())
+        else {
+            panic!("the save is held");
+        };
+        assert_eq!(waiting, companion(path, ".new"));
+
+        // Let go, this save lands; the one waiting before it is older.
+        disk.refusals = 0;
+        save_on(&mut disk, path, file::write(&after).as_bytes()).expect("the file is free again");
+
+        // The open after it reads this save, not the older one.
+        let opened = open_on(&mut disk, path).expect("opens");
+        assert!(
+            file::write(&opened.document) == file::write(&after),
+            "the open rolled back to the save left waiting"
+        );
+        assert_eq!(opened.notes, [], "nothing was adopted from beside it");
+        assert!(
+            !disk.files.contains_key(&waiting),
+            "the older save is left waiting: {:?}",
+            disk.files.keys()
+        );
+    }
+
+    /// A file named with no folder at all is in no folder its own path
+    /// names. The save must flush the folder it really is in, not report a
+    /// failure for a rename that already happened.
+    #[test]
+    fn a_bare_file_name_saves_in_the_folder_it_is_in() {
+        let mut disk = Memory::default();
+        let saved = save_on(&mut disk, Path::new("film.concat"), b"{\"new\":true}");
+        assert!(saved.is_ok(), "the save failed: {saved:?}");
+        assert_eq!(disk.flushed.as_deref(), Some(Path::new(".")));
+        assert_eq!(
+            disk.files[Path::new("film.concat")],
+            b"{\"new\":true}".to_vec()
+        );
     }
 }

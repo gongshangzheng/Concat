@@ -363,7 +363,7 @@ export component VoiceoverPanel inherits Rectangle {
 
                         Text {
                             text: I18n.t("voiceover.clip");
-                            color: root.clipped ? Theme.on-accent : Theme.fg-dim;
+                            color: root.clipped ? Theme.on-accent : Theme.fg-muted;
                             font-size: Theme.fs-xs;
                             font-weight: Theme.weight-title;
                             horizontal-alignment: center;
@@ -558,7 +558,7 @@ export component VoiceoverPanel inherits Rectangle {
                         y: script-box.pad-y;
                         width: parent.width;
                         text: I18n.t("voiceover.scriptPlaceholder");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs-input;
                         wrap: word-wrap;
                     }

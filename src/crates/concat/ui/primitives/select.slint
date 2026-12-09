@@ -182,7 +182,7 @@ export component Select inherits Rectangle {
 
         if root.glyph != Glyph.none && !root.marked: VerticalLayout {
             alignment: center;
-            Icon { glyph: root.glyph; size: 12px; tint: Theme.fg-dim; }
+            Icon { glyph: root.glyph; size: 12px; tint: Theme.fg-muted; }
         }
 
         // A layout of its own rather than the mark on its own, so a marked
@@ -214,7 +214,7 @@ export component Select inherits Rectangle {
         if !root.marked: Text {
             horizontal-stretch: 1;
             text: root.label;
-            color: root.current >= 0 ? (root.flat ? Theme.fg-muted : Theme.fg) : Theme.fg-dim;
+            color: root.current >= 0 ? (root.flat ? Theme.fg-muted : Theme.fg) : Theme.fg-muted;
             font-size: Theme.fs;
             vertical-alignment: center;
             overflow: elide;
@@ -400,7 +400,7 @@ export component Select inherits Rectangle {
                             Icon {
                                 glyph: root.icons[index];
                                 size: 13px;
-                                tint: index == root.active ? Theme.on-accent : Theme.fg-dim;
+                                tint: index == root.active ? Theme.on-accent : Theme.fg-muted;
                             }
                         }
 
@@ -416,8 +416,11 @@ export component Select inherits Rectangle {
                         Text {
                             horizontal-stretch: 1;
                             text: option;
-                            color: root.off(index) ? Theme.fg-dim
-                                : index == root.active ? Theme.on-accent : Theme.fg-muted;
+                            // A row that cannot be picked is faded, like the
+                            // avatar beside it, rather than written in the
+                            // decoration grey.
+                            color: index == root.active && !root.off(index) ? Theme.on-accent : Theme.fg-muted;
+                            opacity: root.off(index) ? 0.45 : 1.0;
                             font-size: Theme.fs;
                             vertical-alignment: center;
                             overflow: elide;
@@ -430,7 +433,8 @@ export component Select inherits Rectangle {
 
                         if index < root.details.length: Text {
                             text: root.details[index];
-                            color: index == root.active && !root.off(index) ? Theme.on-accent : Theme.fg-dim;
+                            color: index == root.active && !root.off(index) ? Theme.on-accent : Theme.fg-muted;
+                            opacity: root.off(index) ? 0.45 : 1.0;
                             font-family: Theme.font-technical;
                             font-size: Theme.fs-sm;
                             vertical-alignment: center;

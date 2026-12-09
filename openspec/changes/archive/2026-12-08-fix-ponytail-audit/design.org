@@ -1,0 +1,64 @@
+#+TITLE: Design — 证据门、20 条的机制与修法方向
+
+* 证据门（每个任务的第一条纪律）
+
+审计条目按"自述"处理。每条动手前二选一，结论写进 `task evidence`：
+
+1. **能复现**：写一个能红的用例（`#[test]`／脚本／一行命令），跑红它，修，再跑绿；红→绿原文入证。
+2. **机制读完**：把相关路径从头读到尾（不是只看审计给的行号），写出因果链：
+   *谁写入什么 → 谁读取什么 → 违反哪条不变式 → 用户看到什么后果*。
+
+两条都做不到的，标 `REJECTED` 并附反例/前提不成立说明，**一个字都不许改**。被拒条目退回审计者。
+
+另外三条通用纪律：不用"闸门绿"当正确性证据（闸门自己会漏 crate）；不为了测试而测试
+（性能/panic 边界可只留反例）；任何"修法"必须是改动最小的一种。
+
+* 逐条机制（已核过，按任务分组）
+
+** 任务一 · 数据与 sidecar
+- ``#1`` ``save.rs``：``save_on`` 写 ``.saving-<pid>`` → ``swap_in`` 直接 rename 覆盖项目文件，**从不清理陈旧 ``.new``**；
+  ``open_on`` 对任何 ``.new`` 无条件采纳 ⇒ 一次被 Held 的旧保存会让下次打开回滚到旧内容。
+  修法方向：成功 ``swap_in`` 之后移除陈旧 ``.new``（或采纳时比较 mtime/内容版本，只有更新的才采纳）。**这是数据丢失，优先级最高。**
+- ``#5`` ``panes/review.rs``：解析失败只设 ``message``，无只读标志；``add()`` 不检查，``store()`` 直接
+  ``std::fs::write`` ⇒ 覆写读不懂的原文件。修法方向：不可读时置只读，``store()`` 拒绝；写入走临时文件+rename。
+- ``#14`` ``save.rs``：``path.parent()`` 对裸文件名是 ``Some("")``；``flush_folder("")`` 在非 Windows 上
+  ``File::open("")`` 失败 ⇒ rename 已成功却报保存失败。修法方向：``flush_folder`` 跳过空路径。
+
+** 任务二 · 口播裁剪语义
+- ``#2``：``too_short`` 用 ``< MIN_LEN``，``split_one`` 拒绝 ``<= MIN_LEN``；恰好等长时 ``SplitClips`` 空操作，
+  后续 ``TrimClip`` 按"已切"前提裁错。修法方向：两处用同一个判据（或让 plan 检查 ``SplitClips`` 是否真的发生）。
+- ``#3``：``captions::matched`` 只取中点最近段，无重叠与距离上限。修法方向：优先取与 cue 时间窗重叠的段，
+  无重叠时不采纳（返回 ``None``）。
+- ``#4``：``UpdateClip`` 只在 ``left.text != was`` 时发；删停顿只 ``TrimClip`` ⇒ ``title.words`` 落在新尾端之外。
+  修法方向：``len`` 变化也重写 ``words``（按剩余字符重分配）。
+- ``#16``：``judge`` 用条目自己的 ``case_sensitive`` 折叠 ⇒ ``| case`` 词条下 0.90 分支不可达；
+  自荐"替换成自己"未过滤。修法方向：大小写判定恒用不敏感比较、与条目开关解耦；命中等于 ``correct`` 时不发建议。
+
+** 任务三 · API 与模板边界
+- ``#7``：``project.save``/``speech.speak``/``clips.freeze``/``media.peaks`` 都不调 ``self.writable``（其余 5 处调了）。
+- ``#8``：``strip_prefix("assets/")`` 后直接 ``join``，无包含性校验。
+- ``#13``：``cancel(job)`` 只要同名任务在跑就取消 ``cutouts/stabilizers/exporter``，不校验归属。
+
+** 任务四 · 语音与音频
+- ``#9``：``window.saturating_sub(total - last*step)`` 只护外层，内层会下溢（debug panic / release 回绕）。
+- ``#17``：``gain.clamp(floor, 1.0)``，``depth_db < 0`` 时 ``min > max`` ⇒ panic。
+- ``#19``：``sha2 = "0.10"`` 已是 ``concat-host`` 依赖，``vedit-speech/sha256.rs`` 是重复实现。
+- ``#20``：前缀和是 ``Vec<f64>``（输入 f32）= 2× 内存；单个 NaN 污染其后所有窗口。
+
+** 任务五 · 工程生命周期
+- ``#6``：``release_project`` 重置了 ``speech``/``captions``，**没碰 ``analysis``/``review``**；epoch 丢弃完成消息 ⇒ 卡死。
+- ``#10``：``writing`` 登记 ``target``，实际写 ``.part.mp4``；``sweep`` 按扩展名 ``mp4`` 匹配 ⇒ 删正在编码的分片。
+
+** 任务六 · 导出
+- ``#15``：``duration`` 由减法得出、只判 ``is_zero``，负值不拦；``lanes = max(track)+1`` 用不可信输入分配。
+
+** 任务七 · 脚本与门禁
+- ``#11``：``bash -c '…' "$url" "$dir" "$deadline"`` 使 xargs 字段落到 ``$3..$5``，实参整体错位；>16 MiB 全失败仍报 PASS。
+- ``#12``：``packages`` 手写五个名字、无 ``vedit-speech``；``has_package`` 整行精确匹配对列表首项失效。
+  修法方向：从 ``cargo metadata`` 推导受影响 crate，不手写。
+- ``#18``：``run.ps1:310`` 仍用 ``Get-FileHash``，而 ``windows-edited-export.ps1:60`` 已写明它在裸壳里不存在 ⇒ 修复漂移。
+
+* 验收
+
+每个任务：其条目要么"红→绿"，要么 `REJECTED` 附反例；`cargo test --profile quick -p <crate>` 绿；
+改动只落在声明的 ``:FILES:`` 内。整体：合并后跑 ``scripts/orch-gate.sh verify`` 与相关 crate 的测试。

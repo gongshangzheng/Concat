@@ -26,7 +26,7 @@ use concat_host::updates::{self, Fixed, Installed, Release, Standing, Version};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::close_window;
-use crate::host::{on_ui, spawn_long};
+use crate::host::{Host, on_ui, spawn_long};
 use crate::i18n::{self, t, tf};
 use crate::keymap;
 use crate::panes::{Msg, server_edit};
@@ -260,6 +260,31 @@ fn note_line(note: Option<server_edit::Note>) -> String {
 /// rows of a sheet's model list.
 pub fn installed(models: &[ModelState]) -> Vec<&ModelState> {
     models.iter().filter(|model| model.installed).collect()
+}
+
+/// The first model on `list` that is not installed and that `wanted`
+/// accepts: the one a panel fetches when it cannot work without a model.
+///
+/// The panels outside the sheet go through this rather than naming a model
+/// of their own, so the model a panel fetches is the model it would have
+/// used had it been on disk.
+pub fn to_fetch<'a>(
+    list: &'a [ModelState],
+    wanted: impl Fn(&ModelState) -> bool,
+) -> Option<&'a ModelState> {
+    list.iter()
+        .find(|model| !model.installed && model_sources(&model.id).is_some() && wanted(model))
+}
+
+/// How far a fetch has got, `0..=1`, and whether one is running at all: the
+/// line a panel shows while the model it needs is coming down.
+pub fn fetching(model: &ModelState) -> Option<f32> {
+    let fetched = model.fetched?;
+    Some(if model.megabytes > 0.0 {
+        (fetched / model.megabytes).clamp(0.0, 1.0)
+    } else {
+        0.0
+    })
 }
 
 /// The settings sheet's state.
@@ -548,7 +573,7 @@ impl SettingsPane {
                 studio.prefs.save(&studio.host.dirs);
                 self.refresh(studio);
             }
-            SettingsMsg::ModelDownload(id) => self.download(&id, studio),
+            SettingsMsg::ModelDownload(id) => self.download(&id, &studio.host),
             SettingsMsg::ModelOpenLink(id) => {
                 if let Some(url) = model_sources(&id).and_then(|(_, urls)| urls.into_iter().next())
                     && let Err(error) = platform::open_link(&url)
@@ -573,7 +598,7 @@ impl SettingsPane {
             SettingsMsg::ModelChosen { id, path } => {
                 if let Some((file, _)) = model_sources(&id) {
                     concat_host::models::supply(&file, path);
-                    self.download(&id, studio);
+                    self.download(&id, &studio.host);
                 }
             }
             SettingsMsg::ModelCancel(id) => {
@@ -1179,7 +1204,15 @@ impl SettingsPane {
     }
 
     /// Starts a download on a worker. Its reports come back as messages.
-    fn download(&mut self, id: &str, studio: &Studio) {
+    ///
+    /// Public because the sheet is not the only place that needs a model: a
+    /// panel that cannot work without one - the speech sheet with no voice
+    /// model, the captions sheet with no transcriber - fetches it here on
+    /// this one downloader rather than sending the person to another sheet
+    /// to do it. `host` rather than the studio, so a pane that holds the
+    /// studio can lend its own slot out to this one without borrowing it
+    /// twice.
+    pub fn download(&mut self, id: &str, host: &Host) {
         let transcriber = self.is_transcriber(id);
         let Some(model) = self.model_mut(id) else {
             return;
@@ -1190,9 +1223,9 @@ impl SettingsPane {
         model.fetched = Some(0.0);
         model.failure = None;
         let id = id.to_owned();
-        let dirs = studio.host.dirs.clone();
-        let whisper = Arc::clone(&studio.host.transcriber);
-        let speech = Arc::clone(&studio.host.speech);
+        let dirs = host.dirs.clone();
+        let whisper = Arc::clone(&host.transcriber);
+        let speech = Arc::clone(&host.speech);
         spawn_long(
             move || {
                 let report = |progress: concat_speech::DownloadProgress| {

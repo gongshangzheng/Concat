@@ -71,23 +71,29 @@ pub fn analyze(samples: &[f32], rate: u32) -> Envelope {
     let hop = ((f64::from(rate) * HOP_SECONDS).round() as usize).max(1);
     let duration = samples.len() as f64 / f64::from(rate);
 
-    let mut prefix = Vec::with_capacity(samples.len() + 1);
-    prefix.push(0.0_f64);
-    for sample in samples {
-        let value = f64::from(*sample);
-        prefix.push(prefix.last().copied().unwrap_or(0.0) + value * value);
-    }
-
     let mut db = Vec::new();
     if samples.len() < window {
         db.push(level(samples));
     } else {
+        // One running sum of squares, moved a hop at a time, not a prefix sum
+        // over the clip: a prefix needs eight bytes per sample on top of the
+        // four the samples already cost, and one NaN in it turns every later
+        // window into NaN - and so into the floor - because `prefix[k]` is
+        // NaN from there on. `energy_of` is what keeps the sum finite.
+        // Sliding needs `hop <= window`, which the two constants give for every
+        // rate: 20 ms of window always covers the 10 ms it moves by.
+        let mut energy: f64 = samples[..window].iter().copied().map(energy_of).sum();
+        db.push(mean_to_db(energy / window as f64));
         let mut start = 0;
-        while start + window <= samples.len() {
-            let energy = prefix[start + window] - prefix[start];
-            let mean = energy / window as f64;
-            db.push(mean_to_db(mean));
+        while start + window + hop <= samples.len() {
+            for sample in &samples[start..start + hop] {
+                energy -= energy_of(*sample);
+            }
+            for sample in &samples[start + window..start + window + hop] {
+                energy += energy_of(*sample);
+            }
             start += hop;
+            db.push(mean_to_db(energy / window as f64));
         }
     }
 
@@ -120,8 +126,20 @@ fn level(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return FLOOR_DB;
     }
-    let energy: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
+    let energy: f64 = samples.iter().copied().map(energy_of).sum();
     mean_to_db(energy / samples.len() as f64)
+}
+
+/// One sample's contribution to a window's energy.
+///
+/// A sample that is not a finite number is nothing a listener hears, and a NaN
+/// or an infinity carried into the sum is not a loudness at all: it either
+/// poisons the whole sum or reports the floor for a window full of sound.
+fn energy_of(sample: f32) -> f64 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
+    f64::from(sample) * f64::from(sample)
 }
 
 fn mean_to_db(mean_square: f64) -> f32 {
@@ -161,6 +179,28 @@ mod tests {
         let envelope = analyze(&vec![0.0; RATE as usize], RATE);
         assert!(envelope.db.iter().all(|db| *db == FLOOR_DB));
         assert_eq!(envelope.peak_db(), FLOOR_DB);
+    }
+
+    #[test]
+    fn one_nan_sample_does_not_poison_the_windows_after_it() {
+        // A prefix sum carries a NaN forward, so one bad sample turned every
+        // later window into NaN and then into the -120 dB floor. The window
+        // that holds the sample - not the rest of the clip - is all it may
+        // affect.
+        let mut samples = sine(1.0, 0.5);
+        let at = RATE as usize / 5;
+        samples[at] = f32::NAN;
+        let envelope = analyze(&samples, RATE);
+        assert!(envelope.db.iter().all(|db| db.is_finite()));
+        // A 0.5 peak sine's RMS is -9.03 dBFS; one missing sample of 960 in a
+        // window moves that by 1e-4 dB.
+        for (index, db) in envelope.db.iter().enumerate() {
+            assert!(
+                (-9.1..=-8.9).contains(db),
+                "window {index} is {db} dBFS; a NaN sample is not loudness"
+            );
+        }
+        assert!(envelope.peak_db() > -10.0);
     }
 
     #[test]

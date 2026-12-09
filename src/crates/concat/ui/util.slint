@@ -2,13 +2,23 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 // Small numeric and string helpers shared by the primitives, plus the
-// globals whose bodies live in Rust.
+// globals whose bodies live in Rust, and the types two files need to agree
+// on without either importing the other.
 
 export struct Bezier {
     x1: float,
     y1: float,
     x2: float,
     y2: float,
+}
+
+// One applied effect, as the inspector's effect list shows it: `audio`
+// picks the chip's ground, `id` is the effect's own and comes back on
+// `remove-effect`. Built in Rust from the clip's chain; see publish.rs.
+export struct EffectData {
+    id: int,
+    name: string,
+    audio: bool,
 }
 
 export global Fmt {

@@ -8,6 +8,7 @@ import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
+import { ModelGate } from "../workspace/model-gate.slint";
 
 /// One word said on a caption style's card, painted by the engine.
 export struct CaptionCardFrame {
@@ -558,7 +559,7 @@ export component CaptionsForm inherits VerticalLayout {
                     x: 0;
                     y: script-box.pad-y;
                     text: I18n.t("captions.typeWordsPutScreen");
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs-lg;
                 }
             }
@@ -605,13 +606,6 @@ export component CaptionsForm inherits VerticalLayout {
                     enabled: !root.data.language-fixed && root.languages.length > 1;
                     changed(index) => { root.language-changed(index); }
                 }
-            }
-
-            if !root.data.ready: Text {
-                text: I18n.t("captions.downloadTranscriberModelFirst");
-                color: Theme.fg-muted;
-                font-size: Theme.fs-prose;
-                wrap: word-wrap;
             }
         }
 
@@ -691,7 +685,7 @@ export component CaptionsForm inherits VerticalLayout {
                     if root.data.left >= 0 && row.left > 0: Text {
                         text: I18n.t2("common.aboutLeft", "\{Math.floor(row.left / 60)}",
                             (Math.mod(row.left, 60) < 10 ? "0" : "") + "\{Math.mod(row.left, 60)}");
-                        color: Theme.fg-dim;
+                        color: Theme.fg-muted;
                         font-size: Theme.fs;
                         vertical-alignment: center;
                     }
@@ -782,6 +776,21 @@ export component CaptionsDialog inherits Modal {
     glyph: Glyph.text-mark;
     surface-width: 480px;
     dismissable: !root.data.running;
+
+    // No transcriber on this machine: the sheet's own download press, the
+    // same component and downloader the Captions page offers, so the page and
+    // the sheet cannot disagree about where the model comes from.
+    if root.data.from-voice && !root.data.ready: HorizontalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 10px;
+
+        ModelGate {
+            horizontal-stretch: 1;
+            note: root.data.message;
+            download => { root.begin(); }
+        }
+    }
 
     CaptionsForm {
         data: root.data;

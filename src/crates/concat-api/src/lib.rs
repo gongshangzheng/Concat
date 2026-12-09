@@ -608,6 +608,11 @@ impl Api {
                     Some(path) => Some(self.session(path)?.path().to_owned()),
                     None => None,
                 };
+                // The outline is cached in the project's `cache/` folder: a
+                // write, and so confined like every other (audit #7).
+                if let Some(project) = &project {
+                    self.writable(project)?;
+                }
                 Ok(Reply::Peaks(peaks(
                     &file,
                     stream,
@@ -857,6 +862,11 @@ impl Api {
 
     /// [`Request::ProjectSave`].
     pub fn save(&mut self, path: &str, name: Option<&str>) -> Result<(), ApiError> {
+        // The save lands in the project folder, and a project this API was
+        // merely allowed to open is not one it may write back over: opening
+        // is a read, and an unconfined one (audit #7).
+        let folder = self.session(path)?.path().to_owned();
+        self.writable(&folder)?;
         self.session_mut(path)?.save(name).map_err(ApiError::failed)
     }
 
@@ -1084,25 +1094,36 @@ impl Api {
                 "could not start the export: {why:?}"
             )));
         }
-        self.jobs.running.push((started.job.clone(), ticket));
+        self.jobs.push(started.job.clone(), true, ticket);
         Ok(started)
     }
 
     /// [`Request::ExportCancel`].
+    ///
+    /// Only the export this API started: the slot, the analysis and the
+    /// stabilisers are shared with an embedder that shows the same export,
+    /// and a name that is not this API's export is not a licence to stop
+    /// the window's render (audit #13).
     pub fn cancel(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
-            return Err(ApiError::new(
+        match self.jobs.find(job).map(|running| running.export) {
+            None => Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
-            ));
+            )),
+            Some(false) => Err(ApiError::new(
+                ErrorCode::Refused,
+                format!("job {job} is not an export: stop it with the request that began it"),
+            )),
+            Some(true) => {
+                // Whichever phase it is in: the analysis ahead of the
+                // render, or the render itself.
+                self.cutouts.cancel();
+                self.stabilizers.cancel();
+                self.exporter.cancel();
+                Ok(())
+            }
         }
-        // Whichever phase it is in: the analysis ahead of the render, or
-        // the render itself.
-        self.cutouts.cancel();
-        self.stabilizers.cancel();
-        self.exporter.cancel();
-        Ok(())
     }
 
     /// [`Request::ClipsBounds`]: each title's and shape's block as the
@@ -1610,7 +1631,7 @@ impl Api {
                 "could not start the {label}: {why:?}"
             )));
         }
-        self.jobs.running.push((started.job.clone(), ticket));
+        self.jobs.push(started.job.clone(), false, ticket);
         Ok(started)
     }
 
@@ -1687,10 +1708,14 @@ impl Api {
         voice: i32,
         speed: Option<f32>,
     ) -> Result<Started, ApiError> {
+        // The reading is written into the project's `audio/`, so it is
+        // refused here - before a job starts - rather than failing in a
+        // background thread outside the roots (audit #7).
+        let project = self.session(path)?.path().to_owned();
+        self.writable(&project)?;
         if text.trim().is_empty() {
             return Err(ApiError::invalid("there is no text to read"));
         }
-        let project = self.session(path)?.path().to_owned();
         let request = concat_speech::tts::SpeakRequest {
             model_id: model,
             voice,
@@ -1745,7 +1770,7 @@ impl Api {
     /// [`Request::SpeechCancel`].
     fn cancel_reading(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+        if self.jobs.find(job).is_none() {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
@@ -2480,6 +2505,10 @@ impl Api {
         time: f64,
         duration: Option<f64>,
     ) -> Result<EditorView, ApiError> {
+        // The still a hold is made from is written into the project folder
+        // (audit #7).
+        let folder = self.session(path)?.path().to_owned();
+        self.writable(&folder)?;
         let (item, still) = {
             let session = self.session(path)?;
             let clip = facts(&session.document(), clip_id)?;
@@ -2672,7 +2701,7 @@ impl Api {
     /// [`Request::ReverseCancel`].
     fn cancel_reverse(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+        if self.jobs.find(job).is_none() {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
@@ -2685,7 +2714,7 @@ impl Api {
     /// [`Request::CaptionsCancel`].
     fn cancel_transcription(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+        if self.jobs.find(job).is_none() {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
@@ -3079,7 +3108,18 @@ fn span_info(span: vedit_speech::Span) -> message::SpanInfo {
 #[derive(Default)]
 struct Jobs {
     minted: u64,
-    running: Vec<(String, concat_host::jobs::sched::Ticket)>,
+    running: Vec<Running>,
+}
+
+/// One job this API has begun.
+struct Running {
+    name: String,
+    /// Whether this is the job holding the export slot. Only that one may
+    /// stop the slot, the analysis or the stabilisers: an embedder shares
+    /// the slot with this API, so cancelling by name alone would stop the
+    /// window's export (audit #13).
+    export: bool,
+    ticket: concat_host::jobs::sched::Ticket,
 }
 
 impl Jobs {
@@ -3089,13 +3129,27 @@ impl Jobs {
         format!("j{}", self.minted)
     }
 
+    /// Remembers a job that is running now.
+    fn push(&mut self, name: String, export: bool, ticket: concat_host::jobs::sched::Ticket) {
+        self.running.push(Running {
+            name,
+            export,
+            ticket,
+        });
+    }
+
+    /// The job named `job`, if this API started it and it is still running.
+    fn find(&self, job: &str) -> Option<&Running> {
+        self.running.iter().find(|running| running.name == job)
+    }
+
     /// Forgets the jobs that have ended. One that ended without its last
     /// event - a panic in the render - is booked as failed.
     fn reap(&mut self, book: &job::Book) {
-        self.running.retain(|(name, ticket)| {
-            let ended = ticket.is_finished();
+        self.running.retain(|running| {
+            let ended = running.ticket.is_finished();
             if ended {
-                book.abandon(name);
+                book.abandon(&running.name);
             }
             !ended
         });
@@ -3103,8 +3157,12 @@ impl Jobs {
 
     /// Waits for the rest.
     fn finish(&mut self) {
-        for (_, ticket) in self.running.drain(..) {
-            while ticket.wait(std::time::Duration::from_secs(60)).is_none() {}
+        for running in self.running.drain(..) {
+            while running
+                .ticket
+                .wait(std::time::Duration::from_secs(60))
+                .is_none()
+            {}
         }
     }
 }
@@ -5136,5 +5194,141 @@ mod tests {
             "{}",
             refused.message
         );
+    }
+
+    /// A job this API started that stays running until the returned sender
+    /// is dropped: a stand-in for a reading or a download, which take
+    /// seconds rather than a frame.
+    fn hold_a_job(api: &mut Api, name: &str, export: bool) -> std::sync::mpsc::Sender<()> {
+        use concat_host::jobs::sched::{Job, Lane};
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let ticket = concat_host::jobs::scheduler().submit_then(
+            Job::infallible(Lane::Background, move |_| {
+                let _ = held.recv();
+            })
+            .label("held"),
+            |_| {},
+        );
+        api.jobs.push(name.to_owned(), export, ticket);
+        release
+    }
+
+    /// The write paths that are neither an export nor a preview file - a
+    /// save, a reading, a freeze, a peaks cache - go through the same roots
+    /// as the rest (audit #7).
+    #[test]
+    fn the_rest_of_the_write_paths_stay_under_the_roots() {
+        let (mut api, scratch, _events) = api();
+        let path = project(&mut api, &scratch, "Confined");
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        }));
+        let (clip_id, item) = clips(&api, &path).remove(0);
+        let half = long(item.len) / 2.0;
+
+        let allowed = scratch.path().join("allowed");
+        std::fs::create_dir_all(&allowed).expect("allowed");
+        api.restrict_writes_to(vec![allowed]);
+
+        // A save writes the document and the manifest into the folder: a
+        // project opened for reading is not one to write back over.
+        let saved = concat_host::session::document_path(Path::new(&path));
+        let before = std::fs::read(&saved).ok();
+        let refused = err(api.dispatch(Request::ProjectSave {
+            path: path.clone(),
+            name: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert_eq!(std::fs::read(&saved).ok(), before, "nothing was written");
+
+        // A reading writes a WAV into the project's `audio/`, so it is
+        // refused before a job starts rather than failing out of sight.
+        let refused = err(api.dispatch(Request::SpeechSpeak {
+            path: path.clone(),
+            text: "hello".to_owned(),
+            model: "kokoro".to_owned(),
+            voice: 0,
+            speed: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert_eq!(api.running(), 0, "no job was started");
+        assert!(!Path::new(&path).join("audio").exists(), "nothing was made");
+
+        // A freeze writes a still into the project folder, and leaves the
+        // timeline alone when it is refused.
+        let refused = err(api.dispatch(Request::ClipsFreeze {
+            path: path.clone(),
+            clip_id: clip_id.to_string(),
+            time: half,
+            duration: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert_eq!(clips(&api, &path).len(), 1, "the timeline did not change");
+
+        // The peaks cache is written into the project's `cache/`.
+        let refused = err(api.dispatch(Request::MediaPeaks {
+            path: Some(path.clone()),
+            file: "/nowhere/sound.wav".to_owned(),
+            stream: None,
+            per_second: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+    }
+
+    /// `export.cancel` reaches the export it names and no further: the slot,
+    /// the analysis and the stabilisers are shared with an embedder, whose
+    /// render a name match must not stop (audit #13).
+    #[test]
+    fn cancelling_its_own_job_leaves_a_windows_export_running() {
+        let (mut api, _scratch, _events) = api();
+        // The window's export, in the slot this API shares with it.
+        let window = Exporter::new();
+        let window_export = window.begin().expect("the window's export");
+        api.share_exporter(window);
+        // A job of this API's own that is not an export, still running.
+        let held = hold_a_job(&mut api, "j1", false);
+
+        let refused = err(api.dispatch(Request::ExportCancel {
+            job: "j1".to_owned(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            !window_export.cancelled(),
+            "the window's export keeps going"
+        );
+
+        let unknown = err(api.dispatch(Request::ExportCancel {
+            job: "j2".to_owned(),
+        }));
+        assert_eq!(
+            unknown.code,
+            ErrorCode::NotFound,
+            "a name this API never started"
+        );
+        drop(held);
+    }
+
+    /// The export it does name is stopped, as before.
+    #[test]
+    fn its_own_export_is_cancelled() {
+        let (mut api, _scratch, _events) = api();
+        let export = api.exporter().begin().expect("this API's export");
+        let held = hold_a_job(&mut api, "j1", true);
+
+        ok(api.dispatch(Request::ExportCancel {
+            job: "j1".to_owned(),
+        }));
+        assert!(export.cancelled(), "the export it named stops");
+        drop(held);
     }
 }

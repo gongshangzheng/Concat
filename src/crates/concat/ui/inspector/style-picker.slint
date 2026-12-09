@@ -161,7 +161,7 @@ export component StylePicker inherits Rectangle {
 
                 if root.matches.length == 0: Text {
                     text: I18n.t("captions.noStylesMatch");
-                    color: Theme.fg-dim;
+                    color: Theme.fg-muted;
                     font-size: Theme.fs;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -200,7 +200,7 @@ export component StylePicker inherits Rectangle {
                             // than the Latin most of the list is in.
                             if !(preset.language == "Latin" || preset.language == "latin"): Text {
                                 text: preset.language;
-                                color: Theme.fg-dim;
+                                color: Theme.fg-muted;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;
                             }
