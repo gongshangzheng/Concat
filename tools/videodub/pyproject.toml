@@ -1,0 +1,26 @@
+[project]
+name = "videodub"
+version = "0.1.0"
+description = "Video translation + voice-cloned dubbing pipeline (yt-dlp + faster-whisper + LLM translate + IndexTTS-2.5)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "yt-dlp>=2025.1.1",
+    "faster-whisper>=1.1.0",
+    "openai>=1.40",
+    "pillow>=10.0",
+    "numpy>=1.26",
+    "soundfile>=0.12",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+# Background-music preservation (vocal removal with Demucs). Pulls in torch.
+bgm = ["demucs>=4.0.1"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+

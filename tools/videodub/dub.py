@@ -1,0 +1,55 @@
+#!/usr/bin/env python
+"""videodub CLI. Run with:  uv run dub.py run <url|local file> [options]"""
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+from dubpipe import pipeline
+from dubpipe.config import DEFAULT_EMO_ALPHA, DEFAULT_LANG, WORK, WHISPER_MODEL
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="dub", description="Translate a video/audio into Chinese with a cloned voice (IndexTTS-2.5).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="run the full pipeline on a URL or local file")
+    r.add_argument("source", help="YouTube/Bilibili URL or local video/audio path")
+    r.add_argument("--work-root", default=str(WORK), help="output root (default: ./work)")
+    r.add_argument("--lang", default=DEFAULT_LANG, help="IndexTTS target language code (ZH/EN/JA/ES/AR)")
+    r.add_argument("--src-lang", default=None, help="force source language for ASR (e.g. en); default auto")
+    r.add_argument("--asr-model", default=WHISPER_MODEL, help="faster-whisper model name")
+    r.add_argument("--emo-alpha", type=float, default=DEFAULT_EMO_ALPHA, help="emotion prompt strength 0..1")
+    r.add_argument("--bgm-gain", type=float, default=0.45, help="background music gain 0..1")
+    r.add_argument("--no-bgm", action="store_true", help="skip Demucs separation, voice only")
+    r.add_argument("--burn-sub", action="store_true", help="burn Chinese subtitles into the video")
+    r.add_argument("--cookies-from-browser", default=None, help="yt-dlp cookies, e.g. chrome / edge")
+    r.add_argument("--cover-time", type=float, default=None, help="seconds of frame used for cover")
+    r.add_argument("--no-materials", action="store_true", help="skip title/description/cover generation")
+    r.add_argument("--max-segments", type=int, default=None, help="only synthesize the first N segments")
+    r.add_argument("--max-height", type=int, default=1080, help="max download height")
+    r.add_argument("--force", action="store_true", help="ignore all caches")
+    r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,translate,tts,assemble,mux,materials")
+    a = ap.parse_args(argv)
+
+    fs = {s.strip(): True for s in a.force_stage.split(",") if s.strip()}
+    try:
+        pipeline.run(
+            a.source, pathlib.Path(a.work_root),
+            lang=a.lang, src_lang=a.src_lang, asr_model=a.asr_model, emo_alpha=a.emo_alpha,
+            bgm_gain=a.bgm_gain, use_bgm=not a.no_bgm, burn_sub=a.burn_sub,
+            cookies_from_browser=a.cookies_from_browser, cover_time=a.cover_time,
+            no_materials=a.no_materials, force=a.force, force_stage=fs,
+            max_segments=a.max_segments, max_height=a.max_height,
+        )
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:  # noqa: BLE001
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
