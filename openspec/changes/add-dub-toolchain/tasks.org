@@ -36,7 +36,7 @@
 :END:
 worker t182 (dub-t1) 提交 75736d3a；合并提交 acd38b13。父会话在 worktree 复核：git diff 20ec8320..75736d3a 全部落在 tools/videodub/**；uv run --directory tools/videodub pytest -q tests/test_imports.py -> 2 passed；test_imports 断言 dub.py --help 含 run 且 dubpipe.config.ROOT.name == videodub。18 个文件：dub.py、dubpipe 11 模块+__init__、pyproject.toml、.gitignore、README.md、uv.lock、tests/test_imports.py。
 
-* TODO 实现多比例主题封面子系统 dubpipe/covers.py
+* DONE 实现多比例主题封面子系统 dubpipe/covers.py
 :PROPERTIES:
 :ID: d6510a74-9f28-4cae-a7c9-56cbc28ba4dc
 :FILES: tools/videodub/dubpipe/covers.py,tools/videodub/tests/test_covers.py
@@ -63,6 +63,14 @@ worker t182 (dub-t1) 提交 75736d3a；合并提交 acd38b13。父会话在 work
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_covers.py` 全绿；该测试覆盖黑帧/模糊帧拒绝与全黑回退、四主题、4:3/3:4/16:9/9:16 尺寸、非法参数 `ValueError`、超长标题。
+** Evidence
+*** [PASS] 2026-12-16T08:15:15.976Z covers.py 四主题四比例渲染器通过单测与真实帧渲染复核
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1d0fce0b2bf623c5f94e45347b651f3f5c998a46f49e312e03e43ee46a12ac86
+:RECORDED_AT: 2026-12-16T08:15:15.976Z
+:END:
+worker t183 (dub-t2) 提交 912f1fed（covers.py 770 行 + test_covers.py 292 行），合并入 vedit-zh。父会话在 worktree 复核：diff 92d6bf7f..912f1fed 仅 tools/videodub/dubpipe/covers.py 与 tests/test_covers.py；uv run --directory tools/videodub pytest -q tests/test_covers.py -> 15 passed；用真实帧 D:\code\VideoDub\work\w2kAh3pO5Tk\cover_frame.png 调 render_covers(theme=tech-grid, ratios=('4:3','3:4')) 产出 1200x900 与 1200x1600 PNG，检查尺寸/角标/青色竖杠/大标题排版正常。
 
 * TODO 文案 prompts 与双平台结构化物料 materials.py
 :PROPERTIES:
