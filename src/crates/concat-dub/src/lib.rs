@@ -16,7 +16,6 @@
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf, absolute};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -42,7 +41,8 @@ pub struct Preflight {
 pub struct DubRequest {
     /// Source media path or supported URL (e.g. YouTube, Bilibili).
     pub source: String,
-    /// Working root folder where runs create their working directories.
+    /// Trusted working root; runs use fresh directories and do not reuse stage caches.
+    /// Concurrent modification of this root by another process is not protected against.
     pub work_root: PathBuf,
     /// Target language code (e.g. "ZH", "EN", "JA").
     #[serde(default)]
@@ -567,6 +567,46 @@ fn new_events_file(root: &Path, job_id: &str) -> Result<PathBuf, String> {
     }
 }
 
+fn prepare_root(root: &Path) -> Result<PathBuf, String> {
+    use std::path::Component;
+    // Verbatim Windows paths expose `..` as a normal component.
+    if root.components().any(|c| matches!(c, Component::ParentDir) || c.as_os_str() == "..") {
+        return Err("work root contains a parent component".into());
+    }
+    let root = absolute(root).map_err(|e| format!("invalid work root: {e}"))?;
+    let mut current = PathBuf::new();
+    for component in root.components() {
+        current.push(component.as_os_str());
+        // A Windows prefix alone (including \\?\C:) is not a directory path.
+        if matches!(component, Component::Prefix(_)) {
+            continue;
+        }
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                let link = {
+                    use std::os::windows::fs::MetadataExt;
+                    meta.file_attributes() & 0x400 != 0
+                };
+                #[cfg(not(windows))]
+                let link = meta.file_type().is_symlink();
+                if link { return Err(format!("work root contains a link: {}", current.display())); }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                match fs::create_dir(&current) {
+                    Ok(()) => {},
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        return Err(format!("work root changed during creation: {}", current.display()));
+                    }
+                    Err(e) => return Err(format!("invalid work root: {e}")),
+                }
+            }
+            Err(e) => return Err(format!("invalid work root: {e}")),
+        }
+    }
+    fs::canonicalize(&root).map_err(|e| format!("invalid work root: {e}"))
+}
+
 fn confined_directory(root: &Path, name: &str) -> Result<PathBuf, String> {
     let root = fs::canonicalize(root).map_err(|e| format!("invalid work root: {e}"))?;
     let path = root.join(name);
@@ -582,17 +622,18 @@ fn confined_directory(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-// A source-specific directory preserves stage caches without interpreting source as a path.
-fn prepare_workdir(root: &Path, source: &str) -> Result<PathBuf, String> {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    source.hash(&mut hash);
-    let work = confined_directory(root, &format!("source-{:016x}", hash.finish()))?;
-    match fs::remove_file(work.join("summary.json")) {
-        Ok(()) => {},
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
-        Err(e) => return Err(format!("failed to remove previous summary: {e}")),
+// Never reuse a directory: existing nested links and another run's summary are untrusted.
+fn prepare_workdir(root: &Path) -> Result<PathBuf, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("run-{}-{n}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("failed to create {}: {e}", path.display())),
+        }
     }
-    Ok(work)
 }
 
 #[derive(Default)]
@@ -739,11 +780,6 @@ impl Dub {
         Arc::new(Self::default())
     }
 
-    /// Access the underlying single-flight gate.
-    pub fn flight(&self) -> &Arc<SingleFlight> {
-        &self.flight
-    }
-
     /// Requests cancellation of the current job. The supervisor kills and reaps
     /// the process tree before reporting the outcome. Returns false if the job is not running.
     pub fn cancel(&self, job_id: &str) -> bool {
@@ -778,16 +814,14 @@ impl Dub {
     {
         let mut running = self.running.lock().unwrap();
         let job_claim = self.flight.begin("dubbing")?;
-        req.work_root = absolute(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
         if Path::new(&req.source).is_file() {
             req.source = absolute(&req.source)
                 .map_err(|e| format!("invalid media path: {e}"))?
                 .to_string_lossy()
                 .into_owned();
         }
-        fs::create_dir_all(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
-        req.work_root = fs::canonicalize(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
-        let workdir = prepare_workdir(&req.work_root, &req.source)?;
+        req.work_root = prepare_root(&req.work_root)?;
+        let workdir = prepare_workdir(&req.work_root)?;
         let events_file = new_events_file(&req.work_root, &job_id)?;
         let mut cmd = dub_command(&preflight.uv_exe, &preflight.project_dir);
         cmd.args(build_run_args(&req, &events_file)).arg("--work-dir").arg(&workdir);
@@ -846,7 +880,7 @@ impl Dub {
         }
         let mut events = Events::default();
         let mut events_error = None;
-        let status = loop {
+        let result = loop {
             let mut state = self.running.lock().unwrap();
             let running = state.as_ref().expect("child registered before supervision");
             // Check the flag and reap under one lock so an accepted cancel cannot race
@@ -854,27 +888,27 @@ impl Dub {
             if running.cancel_flag.load(Ordering::Relaxed) {
                 let pid = state.take().unwrap().pid;
                 drop(state);
-                return match stop_child(&mut child, pid, kill_tree) {
+                break Err(match stop_child(&mut child, pid, kill_tree) {
                     Ok(()) => DubOutcome::Cancelled,
                     Err(error) => DubOutcome::Failed(format!("failed to cancel dubbing: {error}")),
-                };
+                });
             }
             match child.try_wait() {
                 Ok(None) => drop(state),
                 Ok(Some(status)) => {
                     *state = None;
-                    break status;
+                    break Ok(status);
                 }
                 Err(error) => {
                     let pid = state.take().unwrap().pid;
                     drop(state);
                     let stopped = stop_child(&mut child, pid, kill_tree);
-                    return DubOutcome::Failed(match stopped {
+                    break Err(DubOutcome::Failed(match stopped {
                         Ok(()) => format!("failed to wait on uv child: {error}"),
                         Err(stop_error) => {
                             format!("failed to wait on uv child: {error}; {stop_error}")
                         }
-                    });
+                    }));
                 }
             }
             if events_error.is_none() {
@@ -892,6 +926,10 @@ impl Dub {
             let _ = log.join();
         }
         let final_error = events.drain(events_file, &mut on_progress).err();
+        let status = match result {
+            Ok(status) => status,
+            Err(outcome) => return outcome,
+        };
         finish_run(status, &tail.lock().unwrap(), || {
             if let Some(error) = events_error.or(final_error) {
                 return Err(format!("failed to read {}: {error}", events_file.display()));
@@ -1191,7 +1229,7 @@ mod tests {
     fn test_supervisor_requires_zero_exit_and_uses_only_file_events() {
         let dub = Dub::new();
         let dir = TestDir::new();
-        let claim = dub.flight().begin("dubbing").unwrap();
+        let claim = dub.flight.begin("dubbing").unwrap();
         let (events, fields) = summary_fixture(&dir.0);
         let work = events.workdir.unwrap();
         let summary = work.join("summary.json");
@@ -1253,22 +1291,32 @@ mod tests {
         let dir = TestDir::new();
         let outside = TestDir::new();
         let root = fs::canonicalize(&dir.0).unwrap();
-        let work = prepare_workdir(&root, "source").unwrap();
-        fs::remove_dir(&work).unwrap();
+        let old = prepare_workdir(&root).unwrap();
+        let link = old.join("subs");
         let status = Command::new("cmd.exe").args(["/C", "mklink", "/J"])
-            .arg(&work).arg(&outside.0).output().unwrap();
+            .arg(&link).arg(&outside.0).output().unwrap();
         assert!(status.status.success());
-        fs::write(outside.0.join("summary.json"), "keep").unwrap();
-        assert!(prepare_workdir(&root, "source").is_err());
-        assert_eq!(fs::read_to_string(outside.0.join("summary.json")).unwrap(), "keep");
-        fs::remove_dir(&work).unwrap();
+        let fresh = prepare_workdir(&root).unwrap();
+        assert_ne!(old, fresh);
+        assert!(!fresh.join("subs").exists());
+        let nested_root = root.join("linked");
+        let status = Command::new("cmd.exe").args(["/C", "mklink", "/J"])
+            .arg(&nested_root).arg(&outside.0).output().unwrap();
+        assert!(status.status.success());
+        assert!(prepare_root(&nested_root.join("new")).is_err());
+        // Construct the traversal before canonicalizing: joining `..` to a
+        // verbatim Windows path can normalize it before prepare_root sees it.
+        assert!(prepare_root(&dir.0.join("linked").join("..").join("new")).is_err());
+        assert!(!outside.0.join("new").exists());
+        fs::remove_dir(&nested_root).unwrap();
+        fs::remove_dir(&link).unwrap();
 
         let events = root.join("events");
         let status = Command::new("cmd.exe").args(["/C", "mklink", "/J"])
             .arg(&events).arg(&outside.0).output().unwrap();
         assert!(status.status.success());
         assert!(new_events_file(&dir.0, "j1").is_err());
-        assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
         fs::remove_dir(&events).unwrap();
     }
 
@@ -1279,7 +1327,7 @@ mod tests {
         let dir = TestDir::new();
         let root = fs::canonicalize(&dir.0).unwrap();
         let source = "https://example.com/..";
-        let work = prepare_workdir(&root, source).unwrap();
+        let work = prepare_workdir(&root).unwrap();
         fs::write(work.join("summary.json"), "stale").unwrap();
         let script = root.join("fake.ps1");
         fs::write(&script, r#"
@@ -1304,9 +1352,56 @@ exit 7
         let outcome = rx.recv_timeout(Duration::from_secs(15)).unwrap();
         assert!(matches!(outcome, DubOutcome::Failed(_)));
         let stage = progress_rx.try_recv().unwrap_or_else(|e| panic!("missing progress: {e}; outcome: {outcome:?}"));
-        assert_eq!(stage.workdir, work);
+        assert_ne!(stage.workdir, work);
         assert_eq!(stage.name, "tts");
-        assert!(!work.join("summary.json").exists());
+        assert_eq!(fs::read_to_string(work.join("summary.json")).unwrap(), "stale");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn independent_instances_cannot_consume_each_others_summary() {
+        use std::sync::mpsc;
+        let dir = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let script = root.join("concurrent.ps1");
+        fs::write(&script, r#"
+$work = $args[[array]::IndexOf($args, '--work-dir') + 1]
+$events = $args[[array]::IndexOf($args, '--events') + 1]
+$root = $args[[array]::IndexOf($args, '--work-root') + 1]
+[Console]::Error.WriteLine("argv: $($args | ConvertTo-Json -Compress); events: $events; filename: $([IO.Path]::GetFileName($events))")
+$id = if ([IO.Path]::GetFileName($events).StartsWith('a-')) { 'a' } else { 'b' }
+[Console]::Error.WriteLine("selected id: $id")
+[IO.File]::WriteAllText((Join-Path $root $id), $work)
+$other = if ($id -eq 'a') { 'b' } else { 'a' }
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (!([IO.File]::Exists([IO.Path]::Combine($root, $other)))) { if ([DateTime]::UtcNow -gt $deadline) { exit 9 }; Start-Sleep -Milliseconds 20 }
+if ($id -eq 'a') {
+  New-Item -ItemType Directory (Join-Path $work 'subs') | Out-Null
+  foreach ($f in @('final.mp4','subs/zh.srt','subs/bilingual.srt')) { [IO.File]::WriteAllText((Join-Path $work $f),'x') }
+  $summary = @{workdir=$work;final=(Join-Path $work 'final.mp4');title='A';subtitles=@{zh=(Join-Path $work 'subs/zh.srt');bilingual=(Join-Path $work 'subs/bilingual.srt')};tts_failed=@()}
+  [IO.File]::WriteAllText((Join-Path $work 'summary.json'), ($summary | ConvertTo-Json -Compress))
+  [IO.File]::WriteAllText((Join-Path $root 'ready'), 'yes')
+} else {
+  while (!([IO.File]::Exists([IO.Path]::Combine($root, 'ready')))) { if ([DateTime]::UtcNow -gt $deadline) { exit 9 }; Start-Sleep -Milliseconds 20 }
+}
+$lines = @((@{event='work';path=$work}|ConvertTo-Json -Compress),(@{event='done';path=(Join-Path $work 'final.mp4')}|ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($events, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+"#).unwrap();
+        let launcher = root.join("fake.cmd");
+        fs::write(&launcher, format!("@pwsh -NoProfile -File \"{}\" %*\r\n", script.display())).unwrap();
+        let req: DubRequest = serde_json::from_value(serde_json::json!({"source":"same", "workRoot":root})).unwrap();
+        let preflight = Preflight { uv_exe: launcher, project_dir: root.clone() };
+        let (tx, rx) = mpsc::channel();
+        let a = Dub::new();
+        let b = Dub::new();
+        for (dub, id) in [(&a, "a"), (&b, "b")] {
+            let tx = tx.clone();
+            dub.spawn(id.into(), preflight.clone(), req.clone(), |_| {}, move |out| { tx.send((id, out)).unwrap(); }).unwrap();
+        }
+        let results: std::collections::HashMap<_, _> = (0..2).map(|_| rx.recv_timeout(Duration::from_secs(20)).unwrap()).collect();
+        assert!(matches!(results["a"], DubOutcome::Done(_)), "a: {:?}; b: {:?}", results["a"], results["b"]);
+        assert!(matches!(results["b"], DubOutcome::Failed(_)), "{:?}", results["b"]);
+        assert_ne!(fs::read_to_string(root.join("a")).unwrap(), fs::read_to_string(root.join("b")).unwrap());
     }
 
     #[test]
@@ -1332,28 +1427,32 @@ exit 7
     fn test_single_flight_cancellation_dispatches_kill_for_the_current_child() {
         let dub = Dub::new();
         let dir = TestDir::new();
-        let claim = dub.flight().begin("dubbing").unwrap();
+        let claim = dub.flight.begin("dubbing").unwrap();
         let child = fake_child(&dub, "cancel", &claim);
         let pid = child.id();
         assert!(!dub.cancel("old-job"));
         assert!(dub.cancel("j1"));
-        assert!(dub.flight().begin("dubbing").is_err());
+        assert!(dub.flight.begin("dubbing").is_err());
+        let event_file = new_events_file(&dir.0, "j1").unwrap();
+        fs::write(&event_file, format!("{}\n{}\n", serde_json::json!({"event":"work","path":dir.0}), serde_json::json!({"event":"stage","name":"last","state":"done"}))).unwrap();
+        let mut stages = Vec::new();
         let mut killed = Vec::new();
         let outcome = dub.supervise(
             child,
             &dir.0,
-            &dir.0.join("unused.jsonl"),
+            &event_file,
             &dir.0,
-            |_| panic!("cancel must not need progress"),
+            |stage| stages.push(stage),
             |pid| {
                 killed.push(pid);
                 Ok(())
             },
         );
         assert_eq!(killed, [pid]);
+        assert_eq!(stages.len(), 1);
         assert!(matches!(outcome, DubOutcome::Cancelled));
         assert!(!dub.cancel("j1"));
         drop(claim);
-        assert!(!dub.flight().is_busy());
+        assert!(!dub.flight.is_busy());
     }
 }
