@@ -72,7 +72,7 @@ worker t182 (dub-t1) 提交 75736d3a；合并提交 acd38b13。父会话在 work
 :END:
 worker t183 (dub-t2) 提交 912f1fed（covers.py 770 行 + test_covers.py 292 行），合并入 vedit-zh。父会话在 worktree 复核：diff 92d6bf7f..912f1fed 仅 tools/videodub/dubpipe/covers.py 与 tests/test_covers.py；uv run --directory tools/videodub pytest -q tests/test_covers.py -> 15 passed；用真实帧 D:\code\VideoDub\work\w2kAh3pO5Tk\cover_frame.png 调 render_covers(theme=tech-grid, ratios=('4:3','3:4')) 产出 1200x900 与 1200x1600 PNG，检查尺寸/角标/青色竖杠/大标题排版正常。
 
-* TODO 文案 prompts 与双平台结构化物料 materials.py
+* DONE 文案 prompts 与双平台结构化物料 materials.py
 :PROPERTIES:
 :ID: 39cd8d7a-60de-4eb9-9abd-0d0846a707fd
 :FILES: tools/videodub/dubpipe/materials.py,tools/videodub/dubpipe/prompts/**,tools/videodub/tests/test_materials.py
@@ -93,6 +93,14 @@ worker t183 (dub-t2) 提交 912f1fed（covers.py 770 行 + test_covers.py 292 �
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_materials.py` 全绿，覆盖正常结构化输出、超限截断、LLM 失败回退、prompt 来源与缓存复用。
+** Evidence
+*** [PASS] 2026-12-16T08:18:16.875Z 双平台文案 prompts + materials 结构化字段，单测与真实回退路径通过
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9dd98220c6d9bf96ec196f5a607768196af47304dcb40e8f8ab35e3d1a8c4983
+:RECORDED_AT: 2026-12-16T08:18:16.875Z
+:END:
+worker t184 (dub-t3) 提交 3adcd91d（materials.py、prompts/{bilibili_copy,douyin_copy,cover_design}.md、tests/test_materials.py），合并入 vedit-zh。父会话复核：diff e8de84bd..HEAD 仅 5 个文件均在 tools/videodub/**；uv run --directory tools/videodub pytest -q tests/test_materials.py tests/test_imports.py -> 7 passed；worker 全量 pytest -q -> 22 passed；douyin_copy.md 注明 skills.sh 来源 URL 并为中文原则改写。注意：旧 cover.jpg 渲染暂保留，由后续 U4 替换。
 
 * TODO 封面渲染接入管线与 CLI 参数
 :PROPERTIES:
