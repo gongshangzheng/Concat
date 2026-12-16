@@ -139,6 +139,8 @@ pub enum SpeechMsg {
     Open,
     /// The Audio page's Voices shelf: the sheet with that voice or style.
     OpenWith(VoiceChoice),
+    /// The Audio page's Text to speech sub-item came into view, or left it.
+    Shown(bool),
     /// The name a sample is to be saved under, typed.
     SaveNameEdited(String),
     /// A picture for the voice being saved, from the system's picker.
@@ -283,108 +285,122 @@ pub struct SpeechPane {
 }
 
 /// On a desk with room in its dock, Text to speech is a pane of it, as
-/// Keyframes is; on a phone or in the compact dock it is a sheet. The pane
-/// being in the dock and the tool being open are one fact there, kept so
-/// from whichever side moved: the tool opened or closed (the tray's Speak,
-/// the menu, the Voices shelf, the sheet's ×), or the dock changed by hand
-/// (the switcher put the pane in, took it out, or swapped it away).
+/// The Audio page's Text to speech sub-item on a wide window, and a sheet
+/// on the compact dock: the tool being open and the library showing that
+/// sub-item are one fact, kept from whichever side moved — the tray's Speak,
+/// the menu, the Voices shelf, the sheet's ×, or the Audio page's own rows.
 impl Studio {
-    /// After the tool was opened or closed, or the window crossed
-    /// `COMPACT_WIDTH`: an open tool gets its pane where there is room for
-    /// one, and a closed one gives its pane back. A dock of one seat keeps
-    /// it, as a window with no seats has nowhere to put anything back.
-    pub(crate) fn speech_to_dock(&mut self) {
-        let docked = self.dock.contains(PaneKind::Speech);
-        if self.speech.open && !docked && !self.compact {
-            crate::add_pane(self, PaneKind::Speech);
-        } else if !self.speech.open
-            && docked
-            && matches!(self.dock, crate::dock::Dock::Split { .. })
-            && let Some(path) = self.dock.path_of(PaneKind::Speech)
-        {
-            self.dock.remove_leaf(&path);
+    /// Turns the library to Audio › Text to speech on a wide window, adding
+    /// a library seat when the dock has none. On the compact dock the sheet
+    /// is the tool's home and no jump is needed.
+    pub(crate) fn show_speech_page(&mut self) {
+        if self.compact {
+            return;
         }
-        self.speech_docked = self.dock.contains(PaneKind::Speech);
-        if self.speech_docked != docked {
+        if !self.dock.contains(PaneKind::Media) {
+            crate::add_pane(self, PaneKind::Media);
             self.remember_layout_soon();
         }
+        self.audio_jump = self.audio_jump.wrapping_add(1);
+        self.audio_jump_category = 12;
     }
 
-    /// After the dock changed by hand: a pane put in opens the tool on what
-    /// is selected, the way the menu does, and one taken out puts the tool
-    /// away. A read under way goes on either way, and shows again with the
-    /// pane.
-    pub(crate) fn speech_from_dock(&mut self) {
-        let docked = self.dock.contains(PaneKind::Speech);
-        if docked && !self.speech.open {
-            self.handle(Msg::Speech(SpeechMsg::Open));
-        } else if !docked && self.speech_docked && self.speech.open {
-            self.speech.open = false;
+    /// Leaves Audio › Text to speech for the Audio page's Mine shelf when the
+    /// tool is closed from the tray or menu; the compact sheet just closes.
+    pub(crate) fn close_speech_page(&mut self) {
+        if self.compact {
+            return;
         }
-        self.speech_docked = self.dock.contains(PaneKind::Speech);
+        self.audio_jump = self.audio_jump.wrapping_add(1);
+        self.audio_jump_category = 0;
     }
 }
 
 impl SpeechPane {
+    /// Resets the form on opening: the selected title's words (or a blank
+    /// script), the model that reads them, the voice kept from last time and
+    /// the bin recording a clone would start from.
+    fn prepare(&mut self, studio: &mut Studio) {
+        let title = studio.sole_selection().and_then(|id| {
+            let clip = studio.clip(&id)?;
+            let words = doc_view::title(clip)?.content.clone();
+            Some((id, words))
+        });
+        let installed = installed(&studio.settings.voices);
+        let model = installed.iter().position(|model| model.active).unwrap_or(0);
+        let language = self.language.take();
+        let family = installed
+            .get(model)
+            .map(|model| family_of(&model.id))
+            .unwrap_or_default();
+        *self = SpeechPane {
+            open: true,
+            clip: title.as_ref().map(|(id, _)| id.clone()),
+            text: title.map(|(_, words)| words).unwrap_or_default(),
+            voice: 0,
+            model,
+            family,
+            speed: 1.0,
+            use_sample: false,
+            sample: 0,
+            reference_start: 0.0,
+            speakers: std::mem::take(&mut self.speakers),
+            timings: std::mem::take(&mut self.timings),
+            saved: std::mem::take(&mut self.saved),
+            new_voice: std::mem::take(&mut self.new_voice),
+            pictures: std::mem::take(&mut self.pictures),
+            ..SpeechPane::default()
+        };
+        // The voice chosen last time, if the model reads with it; and the
+        // selected clip's recording as the sample to start from, since that
+        // is the voice most likely wanted.
+        let wanted = studio.prefs.tts_voice;
+        // The language that voice reads; else the one chosen before; else
+        // the interface's.
+        self.language = wanted
+            .and_then(|id| self.language_of(id))
+            .or(language)
+            .or_else(|| self.default_language());
+        self.voice = self.voice_row(wanted);
+        self.sample = self.default_sample(studio);
+    }
+
     /// Applies one message. The studio is the rest of the window; while
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: SpeechMsg, studio: &mut Studio) {
         match msg {
             // A reading in progress is shown as it is when the panel is
             // asked for again: closing it never stopped the reading.
-            SpeechMsg::Open if self.running => self.open = true,
+            SpeechMsg::Open if self.running => {
+                self.open = true;
+                studio.show_speech_page();
+            }
             SpeechMsg::Open => {
-                let title = studio.sole_selection().and_then(|id| {
-                    let clip = studio.clip(&id)?;
-                    let words = doc_view::title(clip)?.content.clone();
-                    Some((id, words))
-                });
-                let installed = installed(&studio.settings.voices);
-                let model = installed.iter().position(|model| model.active).unwrap_or(0);
-                let language = self.language.take();
-                let family = installed
-                    .get(model)
-                    .map(|model| family_of(&model.id))
-                    .unwrap_or_default();
-                *self = SpeechPane {
-                    open: true,
-                    clip: title.as_ref().map(|(id, _)| id.clone()),
-                    text: title.map(|(_, words)| words).unwrap_or_default(),
-                    voice: 0,
-                    model,
-                    family,
-                    speed: 1.0,
-                    use_sample: false,
-                    sample: 0,
-                    reference_start: 0.0,
-                    speakers: std::mem::take(&mut self.speakers),
-                    timings: std::mem::take(&mut self.timings),
-                    saved: std::mem::take(&mut self.saved),
-                    new_voice: std::mem::take(&mut self.new_voice),
-                    pictures: std::mem::take(&mut self.pictures),
-                    ..SpeechPane::default()
-                };
-                // The voice chosen last time, if the model reads with it;
-                // and the selected clip's recording as the sample to start
-                // from, since that is the voice most likely wanted.
-                let wanted = studio.prefs.tts_voice;
-                // The language that voice reads; else the one chosen
-                // before; else the interface's.
-                self.language = wanted
-                    .and_then(|id| self.language_of(id))
-                    .or(language)
-                    .or_else(|| self.default_language());
-                self.voice = self.voice_row(wanted);
-                self.sample = self.default_sample(studio);
+                self.prepare(studio);
+                studio.show_speech_page();
             }
             SpeechMsg::OpenWith(choice) => {
                 if !self.running {
-                    self.update(SpeechMsg::Open, studio);
+                    self.prepare(studio);
                     self.choose(choice, studio);
                 } else {
                     self.open = true;
                 }
+                studio.show_speech_page();
             }
+            // The Audio page's own sub-item came into view or left it. When
+            // it comes into view without the tool being prepared yet, open
+            // the form the same way the menu does without jumping again.
+            SpeechMsg::Shown(true) => {
+                if !self.open {
+                    if self.running {
+                        self.open = true;
+                    } else {
+                        self.prepare(studio);
+                    }
+                }
+            }
+            SpeechMsg::Shown(false) => self.open = false,
             SpeechMsg::SaveNameEdited(name) => self.save_name = name,
             SpeechMsg::PicturePicked(path) => self.save_picture = Some(path),
             SpeechMsg::SaveVoice => self.save_voice(studio),
@@ -482,7 +498,10 @@ impl SpeechPane {
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
-            SpeechMsg::Close => self.open = false,
+            SpeechMsg::Close => {
+                self.open = false;
+                studio.close_speech_page();
+            }
             SpeechMsg::TextEdited(text) => self.text = text,
             // The row past the named voices is "Clone from a sample…":
             // the sample switch, turned on from where a voice is chosen.
@@ -555,13 +574,14 @@ impl SpeechPane {
                 self.reference_start = 0.0;
             }
             SpeechMsg::Begin => self.run(studio),
-            // Stops the read. A pane of the dock stays where it is, with the
-            // words still in it; only a sheet over the editor goes (#1025).
+            // Stops the read. On the wide window the Audio sub-item stays
+            // where it is, with the words still in it; only the compact
+            // window's sheet goes (#1025).
             SpeechMsg::Cancel => {
                 studio.host.speech.cancel();
                 concat_speech::apart::cancel_speech();
                 self.running = false;
-                if !studio.speech_docked {
+                if studio.compact {
                     self.open = false;
                 }
             }
@@ -582,9 +602,10 @@ impl SpeechPane {
                             doc_view::media_at_path(studio.committed(), &summary.path)
                                 .map(|(id, _)| id)
                         });
-                        // A pane of the dock stays open for the next line
-                        // (#1025); a sheet steps aside to show the clip.
-                        if !studio.speech_docked {
+                        // The Audio sub-item stays open for the next line
+                        // (#1025); the compact sheet steps aside to show the
+                        // clip.
+                        if studio.compact {
                             self.open = false;
                         }
                         self.message.clear();
@@ -616,10 +637,10 @@ impl SpeechPane {
                             studio.notify(&t("speech.voiceAddedTimeline"), false);
                         }
                     }
-                    // Asked for: a sheet is already on its way down, and a
-                    // pane of the dock stays.
+                    // Asked for: the compact sheet is already on its way
+                    // down, and the Audio sub-item stays.
                     Err(Halt::Cancelled) => {
-                        if !studio.speech_docked {
+                        if studio.compact {
                             self.open = false;
                         }
                     }
@@ -1152,9 +1173,9 @@ impl SpeechPane {
         let length = sample.map_or(0.0, length_of);
         let named = self.offered().len();
         SpeechSheetData {
-            // The sheet, which is up only while the dock is not showing the
-            // tool as its pane.
-            open: self.open && !studio.dock.contains(PaneKind::Speech),
+            // The dialog is the compact dock's home for the tool; on a wide
+            // window Text to speech is an Audio page sub-item instead.
+            open: self.open && studio.compact,
             text: self.text.as_str().into(),
             voice: self
                 .saved_voice

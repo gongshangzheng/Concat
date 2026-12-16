@@ -1,0 +1,27 @@
+#+TITLE: concat-chinese-speech Specification — nest-speech-under-audio delta
+
+* ADDED Requirements
+
+** Requirement: Text to speech 归属 Audio 页
+
+Text to speech SHALL 作为 Library 的 Audio 页下的子项（侧栏行）呈现，内容区 SHALL 渲染同一 `SpeechForm`，无语音模型时 SHALL 显示模型下载入口。桌面宽窗 MUST NOT 为 Text to speech 提供独立的 dock `PaneKind` 或独立面板；`File › Text to speech`、托盘 Speak 与 Audio 页 Voices 卡片 SHALL 切到 Audio 页并选中 Text to speech 子项；关闭工具 SHALL 回到 Audio 页的 Mine 子项。compact/窄窗 SHALL 保留现有 `SpeechDialog` sheet。旧保存布局中的 `speech` 座位 SHALL 迁移为 library 座位而非整份布局失效。
+
+*** Scenario: 宽窗从菜单或托盘打开 Text to speech
+- *GIVEN* 一个宽窗项目，dock 当前不在 Audio 页且没有独立 Speech pane
+- *WHEN* 用户触发 File › Text to speech 或托盘 Speak，或点击 Voices 卡片
+- *THEN* Library 切到 Audio 页并选中 Text to speech 子项，显示同一 SpeechForm/语音与脚本状态；dock 不新增独立 Speech 面板
+
+*** Scenario: Audio 页直接选择子项
+- *GIVEN* 宽窗项目在 Library
+- *WHEN* 用户点击 Audio 页侧栏的 Text to speech 子项
+- *THEN* 内容区显示 SpeechForm，托盘 Speak 状态为开；切到 Mine/Voices/其它页后 Speak 状态为关
+
+*** Scenario: 关闭工具与窄窗兜底
+- *GIVEN* 宽窗正在 Text to speech 子项且未运行任务
+- *WHEN* 用户再次触发 Speak/菜单关闭
+- *THEN* Audio 页切回 Mine 子项；窄窗/compact 下打开仍显示 SpeechDialog sheet
+
+*** Scenario: 旧布局迁移
+- *GIVEN* 保存的 dock 布局含名为 `speech` 的 pane
+- *WHEN* 打开窗口读取布局
+- *THEN* 该座位变成 library（Media）座位，布局可正常打开且不存在 Speech 面板

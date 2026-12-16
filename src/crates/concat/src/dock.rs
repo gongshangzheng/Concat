@@ -139,6 +139,7 @@ impl Dock {
     }
 
     /// Where the first view of this kind is, as a path from the root.
+    #[allow(dead_code)]
     pub fn path_of(&self, kind: PaneKind) -> Option<Vec<bool>> {
         match self {
             Dock::Leaf(held) => (*held == kind).then(Vec::new),
@@ -343,18 +344,19 @@ fn pane_name(kind: PaneKind) -> &'static str {
         PaneKind::Inspector => "inspector",
         PaneKind::Timeline => "timeline",
         PaneKind::Keyframes => "keyframes",
-        PaneKind::Speech => "speech",
     }
 }
 
 fn pane_of(name: &str) -> Option<PaneKind> {
     Some(match name {
         "media" => PaneKind::Media,
+        // A layout saved while Text to speech was its own pane brings the
+        // library back in that seat; the tool now lives under Audio.
+        "speech" => PaneKind::Media,
         "preview" => PaneKind::Preview,
         "inspector" => PaneKind::Inspector,
         "timeline" => PaneKind::Timeline,
         "keyframes" => PaneKind::Keyframes,
-        "speech" => PaneKind::Speech,
         _ => return None,
     })
 }
@@ -476,13 +478,26 @@ mod saved_tests {
         let path = dock.path_of(PaneKind::Inspector).unwrap();
         assert!(matches!(dock.at(&path), Dock::Leaf(PaneKind::Inspector)));
         let timeline = dock.path_of(PaneKind::Timeline).unwrap();
-        dock.split_leaf(&timeline, PaneKind::Speech, DockSide::Right);
-        let speech = dock.path_of(PaneKind::Speech).unwrap();
-        assert!(matches!(dock.at(&speech), Dock::Leaf(PaneKind::Speech)));
-        dock.remove_leaf(&speech);
-        assert!(!dock.contains(PaneKind::Speech));
-        assert!(dock.path_of(PaneKind::Speech).is_none());
+        dock.split_leaf(&timeline, PaneKind::Keyframes, DockSide::Right);
+        let keyframes = dock.path_of(PaneKind::Keyframes).unwrap();
+        assert!(matches!(dock.at(&keyframes), Dock::Leaf(PaneKind::Keyframes)));
+        dock.remove_leaf(&keyframes);
+        assert!(!dock.contains(PaneKind::Keyframes));
+        assert!(dock.path_of(PaneKind::Keyframes).is_none());
         assert_eq!(dock.to_saved(), default_dock().to_saved());
+    }
+
+    #[test]
+    fn a_saved_speech_pane_comes_back_as_the_library() {
+        let saved = SavedDock::Split {
+            columns: true,
+            ratio: 0.5,
+            first: Box::new(SavedDock::Pane("speech".to_owned())),
+            second: Box::new(SavedDock::Pane("preview".to_owned())),
+        };
+        let dock = Dock::from_saved(&saved).unwrap();
+        assert!(dock.contains(PaneKind::Media));
+        assert!(dock.contains(PaneKind::Preview));
     }
 
     /// The full-screen preview's layout: its one view over the whole box,

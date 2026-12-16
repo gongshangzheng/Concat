@@ -1221,9 +1221,10 @@ pub struct Studio {
     pub dock_aside: Dock,
     /// Whether `dock` is the compact one.
     pub compact: bool,
-    /// Whether `dock` held the Text to speech pane when last looked at, so
-    /// a dock change can tell the pane taken out from one never put in.
-    pub speech_docked: bool,
+    /// Bumped when the library should turn to its Audio page at a category:
+    /// see `Editor.audio-jump-token` and `Editor.audio-jump-category`.
+    pub audio_jump: i32,
+    pub audio_jump_category: i32,
     pub workspace: (f32, f32),
     pub divider_press: Option<(usize, f32, f32)>,
     pub gesture: Gesture,
@@ -3092,7 +3093,8 @@ impl Studio {
             dock,
             dock_aside,
             compact: false,
-            speech_docked: false,
+            audio_jump: 0,
+            audio_jump_category: 0,
             workspace: (0.0, 0.0),
             divider_press: None,
             gesture: Gesture::None,

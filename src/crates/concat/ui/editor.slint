@@ -89,6 +89,10 @@ export global Editor {
     /// Bumped when the library should turn to its Media page: a file the
     /// editor made and put in the bin, selected, is there to be seen.
     in-out property <int> media-jump-token;
+    /// Bumped when the library should turn to its Audio page, at
+    /// `audio-jump-category` (0 Mine, 10 Voices, 11 Styles, 12 Text to speech).
+    in-out property <int> audio-jump-token;
+    in-out property <int> audio-jump-category;
 
     callback import-media();
     callback media-filter-changed(filter: MediaFilter);
@@ -520,6 +524,8 @@ export global Editor {
     callback captions-import-srt();
     callback captions-export-srt();
     in-out property <bool> speech-open;
+    /// The library's Audio page is on its Text to speech sub-item, or left it.
+    callback speech-shown(shown: bool);
     in-out property <bool> voiceover-open;
     /// The microphone while the voiceover panel is open, as positions
     /// along a meter, `0..1`: the peak (beside the tray's button too) and

@@ -1,0 +1,57 @@
+#+TITLE: Design — nest-speech-under-audio（Text to speech 归入 Audio 页子项）
+
+* 目标
+
+将 TTS 从独立 dock pane 改为 Library 的 Audio 页下的一个分类子项，复用同一 `SpeechForm`、`Speech` 全局数据与语音合成任务；不改变合成/试听/保存 voice 的逻辑与模型下载。宽窗不再自动新增面板，窄窗保留 sheet。
+
+* 决策
+
+** D1 UI 归属
+
+- `media-pane.slint` 引入 `SpeechForm`（及 `Speech` 全局）；Audio 侧栏的 Voices 分组下追加 `CategoryRow`：
+  - label `speech.textToSpeech`，`current: root.audio-category == 12`，点击 `root.audio-category = 12`。
+- Audio 内容区：
+  - 原 Voices/Styles 分支条件收窄为 `root.audio-category == 10 || root.audio-category == 11`；
+  - 新增 `if root.tab == 8 && root.audio-category == 12: VerticalLayout { padding: 8px; spacing: 8px; if !Speech.data.ready: ModelGate{...}; SpeechForm{} }`。
+- 去掉 `PaneKind.speech`：
+  - `pane-switcher.slint` 移除枚举项、`Panes.label/id/glyph` 分支、`PaneSwitcher`/`AddPaneButton` 的 speech 行；列表高度从 6 行更新为 5 行。
+  - 删除 `ui/workspace/speech-pane.slint`；`seat.slint` 移除 import 与 SpeechPane 实例。
+- `ui/dialogs/speech.slint` 的 `SpeechDialog` 保留给 compact（`Speech.data.open` 仅在 `studio.compact` 时为真）。
+
+** D2 跳转与状态
+
+- `Editor` 新增 `audio-jump-token: int`、`audio-jump-category: int` 与 `callback speech-shown(shown: bool)`；`Studio` 新增 `audio_jump` / `audio_jump_category` 并在 `publish` 里发布到 Editor（`studio/keyframes.rs`）。
+- `seat.slint` 的 `MediaPane` 传入：
+  - `audio-jump-token: Editor.audio-jump-token`、`audio-jump-category: Editor.audio-jump-category`；
+  - `speech-shown(shown) => Editor.speech-shown(shown)`。
+- `media-pane.slint`：
+  - `changed audio-jump-token => { root.tab = 8; root.audio-category = root.audio-jump-category; if (root.audio-jump-category >= 10) root.voices-open = true; }`；
+  - `property <bool> showing-speech: root.tab == 8 && root.audio-category == 12; changed showing-speech => root.speech-shown(showing-speech);`。
+- `SpeechPane`（`panes/speech.rs`）：
+  - 把原 `Open` 的字段初始化抽为 `prepare(studio)`（保留 selected title words / model / language / voice / sample 规则）。
+  - `Open`：运行中只 `open=true`；否则 `prepare`；随后 `studio.show_speech_page()`。
+  - `OpenWith(choice)`：非运行中 `prepare` 后 `choose`；运行中只 `open=true`；随后 `studio.show_speech_page()`。
+  - 新增 `Shown(true)`：若还未 open，运行中只 `open=true`，否则 `prepare`；`Shown(false)`：`open=false`。不触发反向跳转，避免循环。
+  - `Close`：`open=false`，并 `studio.close_speech_page()`（宽窗切回 Audio Mine；compact 无操作）。
+  - `Cancel` / `Finished(Ok)` / `Finished(Cancelled)` 只在 `studio.compact` 时 `open=false`；宽窗 Audio 子项保持打开，与旧 dock pane 行为一致。
+  - `data()` 的 `open` 改为 `self.open && studio.compact`。
+- `Studio::show_speech_page()`：compact 直接返回；否则宽窗若 `dock` 无 `PaneKind::Media` 则 `crate::add_pane(self, PaneKind::Media)` 并 `remember_layout_soon()`；然后 `audio_jump += 1`、`audio_jump_category = 12`。
+- `Studio::close_speech_page()`：compact 返回；否则 `audio_jump += 1`、`audio_jump_category = 0`。
+- `Studio::set_compact`：跨过 `COMPACT_WIDTH` 切换 dock 后，若变宽且 `speech.open` 为真，调用 `show_speech_page()`；不再有 `speech_docked` 状态、`speech_to_dock`、`speech_from_dock`。
+- `project_files.rs` 移除打开项目时因 dock 含 Speech 就自动 Open 的分支，以及 Speech 消息后的 `speech_to_dock`；`lib.rs` 移除 dock 回调的 `speech_from_dock`，新增 `editor.on_speech_shown` → `SpeechMsg::Shown`。
+- `dock.rs`：移除 `PaneKind::Speech` 的 `pane_name`/`pane_of`；`pane_of("speech")` 返回 `PaneKind::Media` 迁移旧布局；更新 dock 测试并新增迁移测试。`path_of` 仅测试使用，加 `#[allow(dead_code)]`。
+
+** D3 验证
+
+- `cargo check --locked --profile quick -p concat`；运行 `cargo test --locked --profile quick -p concat --lib dock` 与 `speech` 相关单测；必要时全量 `--with-concat` 不跑（按仓库约定，太重）。
+- 构建 `concat.exe --profile quick`，用测试项目启动窗口并截图/窗口树确认：
+  - Audio 页侧栏出现 `Text to speech` 子项，点击后显示 Script/Voice/Generate 表单；
+  - 不再有独立 Speech 面板；`File › Text to speech`/Speak 切到 Audio → Text to speech；
+  - 关闭 Speak 回到 Audio Mine。
+- 如手动点击受限于窗口焦点，用已验证的 Win32 `PostMessage` 坐标点击（用户在上一轮已同意临时接管）并读截图；结果如实记入 Evidence。
+
+* 风险
+
+- `SpeechDialog` 与 Audio 子项共用 `Speech.data` 和 `SpeechPane.open`；在 compact↔wide 切换时由 `set_compact` 调 `show_speech_page`，避免宽窗只隐藏 sheet 却不显示子项。
+- 旧布局迁移可能多出 Media 座位；不丢数据，可手动关闭。
+- `SpeechForm` 原为 520px 表单设计，在 Audio 页内容区宽度随窗口；`DialogSection`/`DialogRow` 自适应宽度，必要时在 UI 验收时调整内边距/宽度。

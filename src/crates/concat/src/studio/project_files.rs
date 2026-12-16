@@ -40,14 +40,6 @@ impl Studio {
                 log::error!("project: opening {name} failed: {error}; {left}");
             }
         }
-        // A Text to speech pane the layout brought back, or one the last
-        // project left up, opens on this project's selection and bin.
-        if opened.is_ok() && self.dock.contains(crate::ui::PaneKind::Speech) && !self.speech.running
-        {
-            self.handle(crate::panes::Msg::Speech(
-                crate::panes::speech::SpeechMsg::Open,
-            ));
-        }
         // The review notes are this project's file, and a panel left up
         // across a close and an open reads it again: what it shows is the
         // sidecar as it is now, not the copy the last project left in
@@ -587,7 +579,6 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.speech);
                 pane.update(msg, self);
                 self.speech = pane;
-                self.speech_to_dock();
             }
             crate::panes::Msg::Voiceover(msg) => {
                 let mut pane = std::mem::take(&mut self.voiceover);

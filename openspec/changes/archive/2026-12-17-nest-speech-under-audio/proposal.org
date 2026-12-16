@@ -1,0 +1,28 @@
+#+TITLE: Proposal — 把 Text to speech 归入 Audio 页作为子项（不再单独占 dock 面板）
+
+* Why
+
+此前 Text to speech 被做成独立的 dock pane（`PaneKind::Speech` + `speech-pane.slint`），打开工具会往工作区塞第三/第四个面板，占掉预览或素材区。实际语音合成与 Audio 页（Mine / Voices / Styles）同属音频工作流，应该作为 Audio 页下的一个子项出现；点击 Speak、File › Text to speech 或 Voices 卡片时切到 Audio 页并打开该子项，而不是新开一个 dock 面板。窄窗/紧凑 dock 仍保留现有 `SpeechDialog` sheet 兜底。
+
+* What Changes
+
+1. **移除独立 Speech dock pane**：`PaneKind` 移除 `speech`，删除 `ui/workspace/speech-pane.slint`，`seat.slint` 不再渲染 SpeechPane；`dock.rs` 不再写出 speech pane，读到旧布局里的 `speech` 时迁移为 `media`（library）座位。
+2. **Audio 页新增 Text to speech 子项**：`media-pane.slint` 的 Audio 侧栏在 Voices / Styles 旁增加 Text to speech 行（`audio-category == 12`），内容区渲染同一 `SpeechForm`（无语音模型时显示 `ModelGate` 下载入口）。
+3. **跳转与状态同步**：`Editor` 新增 `audio-jump-token` / `audio-jump-category` 与 `speech-shown` 回调；`MediaPane` 收到 token 时切到 Audio 对应子项；`SpeechPane` 的 `Open`/`OpenWith` 在宽窗切到 Audio → Text to speech（没有 library 座位时补一个），`Close` 回到 Audio Mine；`Shown(true/false)` 保持 `speech.open` 与 Audio 子项一致。宽窗 `Speech.data.open` 恒为 false（不弹 sheet），compact 仍为 true 时显示 `SpeechDialog`。
+4. **清理**：更新相关注释/文档；补 `dock.rs` 的 speech→media 迁移测试；验证宽窗 Audio 页子项与 compact sheet 行为。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-chinese-speech/spec.org`：ADDED「Text to speech 归属 Audio 页」。
+
+* Impact
+
+- 修改 `src/crates/concat/ui/workspace/{pane-switcher,seat,media-pane}.slint`、`ui/editor.slint`、`ui/dialogs/speech.slint`；删除 `ui/workspace/speech-pane.slint`；`src/crates/concat/src/{dock,studio,panes/speech,lib}.rs`、`studio/{keyframes,publish,project_files}.rs`。
+- 不改 `Cargo.toml`/`Cargo.lock`、不改 `models/manifest.toml`；主工作树既有未提交文件保持原样。
+- 风险：旧保存布局含 speech 时多出一个 library 座位（可关闭）；`MediaPane` 多处 Media 座位会同时跟随 audio-jump 切页；窄窗仍是 sheet，与宽窗 Audio 子项是同一 SpeechForm/全局数据。

@@ -1,0 +1,31 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE 把 Text to speech 改为 Audio 页子项并移除独立 Speech dock pane
+:PROPERTIES:
+:ID: 75e2179c-76b1-4c8d-b3a9-3be52dbb7f73
+:FILES: src/crates/concat/ui/workspace/pane-switcher.slint,src/crates/concat/ui/workspace/seat.slint,src/crates/concat/ui/workspace/media-pane.slint,src/crates/concat/ui/workspace/speech-pane.slint,src/crates/concat/ui/editor.slint,src/crates/concat/ui/dialogs/speech.slint,src/crates/concat/src/dock.rs,src/crates/concat/src/studio.rs,src/crates/concat/src/panes/speech.rs,src/crates/concat/src/lib.rs,src/crates/concat/src/studio/keyframes.rs,src/crates/concat/src/studio/publish.rs,src/crates/concat/src/studio/project_files.rs,openspec/changes/nest-speech-under-audio/**,openspec/specs/concat-chinese-speech/spec.org
+:END:
+
+按 `openspec/changes/nest-speech-under-audio/design.org` 实现：
+
+1. 移除 `PaneKind.speech`、`speech-pane.slint` 与 seat 渲染；`dock.rs` 的 `speech` 保存名迁移为 Media 并补测试。
+2. `media-pane.slint` Audio 侧栏加 Text to speech 行（audio-category 12），内容区放 SpeechForm + ModelGate；`audio-jump-token/category` 与 `speech-shown` 回调全链接线。
+3. `speech.rs`/`studio.rs`/`publish.rs`/`project_files.rs`/`lib.rs`：`prepare` 抽取、`Shown`、`show_speech_page`/`close_speech_page`、`set_compact` 处理、宽窗不弹 sheet（`open && studio.compact`），移除 `speech_docked`/`speech_to_dock`/`speech_from_dock` 与项目打开自动 Open。
+4. 测试/验证：cargo check/test（dock/speech）、构建窗口并验证 Audio 子项与不再出现独立 Speech pane（必要时用已获同意的 PostMessage 坐标点击+截图）；更新 evidence，归档并合并 spec，提交。
+5. 不触碰主工作树未提交文件（`docs/windows-build.md`、`src/Cargo.lock`、`concat-media/**`、`concat-text/**`、`.orch/skills.json`、`WINDOWS-*.md`）。
+
+** Acceptance Criteria
+
+宽窗 TTS 只存在于 Audio 页子项且不再有独立 Speech pane；菜单/托盘/Voices 打开会切到 Audio 子项；关闭回 Mine；compact 仍用 sheet；旧布局 speech 迁移为 library；`cargo check`/相关测试通过；窗口截图/窗口树验证通过；OpenSpec 归档校验通过。
+
+** Evidence
+*** [PASS] 2026-12-17T01:15:00Z Text to speech 已归入 Audio 页子项
+:PROPERTIES:
+:RESULT: pass
+:END:
+- `cargo check --locked --profile quick -p concat` 通过；`cargo test --locked --profile quick -p concat --lib dock` → 6 passed（含旧布局 `speech` → library 座位迁移测试）；`--lib speech` → 5 passed；`cargo build --locked --profile quick -p concat` 成功。
+- 真实窗口截图验证（测试项目 `D:\Temp\ui-project\UiTest`）：不再有独立 Text to speech dock 面板；旧布局的 speech 座位迁移为第二个 library 座位。切到 Audio 页后侧栏包含 Sounds/My sounds、Voices/Voices/Styles、Text to speech 子项；点选 Text to speech 后内容区显示同一 `SpeechForm`（Script、Model/Voice、Use sample voice、Generate speech），窗口可访问性树确认各控件存在。
+- Uncovered：未自动化播放 Speak 快捷键/托盘图标的开/关高亮与 compact 窗口 sheet 回归（逻辑改动已编译、dock/speech 单测通过）；未实测点击 Voices 卡片跳转 TTS（代码路径 `OpenWith` → `show_speech_page` 已接）。

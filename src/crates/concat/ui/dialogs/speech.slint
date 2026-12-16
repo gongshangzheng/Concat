@@ -29,11 +29,9 @@ import { ModelGate } from "../workspace/model-gate.slint";
 // whatever you type. While it runs the sheet is the progress report, with a
 // clock beside it.
 //
-// On a desk it is a pane of the dock, like Keyframes: it sits beside the
-// timeline for as long as it is wanted, and is moved, split and switched
-// like any other pane (workspace/speech-pane.slint). Where the dock has no
-// room for a third pane - a phone, a window narrower than COMPACT_WIDTH -
-// it is a sheet instead. Either way, put away, the read goes on, and shown
+// On a desk it is the Audio page's own Text to speech sub-item, beside the
+// Sounds and Voices shelves; on a phone or in the compact dock, where the
+// library is reached one seat at a time, it is a sheet instead. Either way, put away, the read goes on, and shown
 // again the tool shows it.
 
 export struct SpeechSheetData {
@@ -733,7 +731,8 @@ export component SpeechForm inherits VerticalLayout {
 }
 
 // The tool as a sheet: a phone's, and a window too narrow for a third pane.
-// Everywhere else it is a pane of the dock (workspace/speech-pane.slint).
+// On the compact dock it is the sheet; on a wide window the Audio page's
+// own sub-item carries the same form.
 export component SpeechDialog inherits Modal {
     open: Speech.data.open;
     title: I18n.t("speech.textToSpeech");

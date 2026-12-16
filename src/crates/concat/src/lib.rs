@@ -1011,9 +1011,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // whichever is showing.
         state.set_compact(width < studio::COMPACT_WIDTH);
     }));
-    // These three can put Text to speech in the dock or take it out, which
-    // opens or puts away the tool itself, so the whole window is published
-    // and not the seats alone.
+    // These three can change the dock layout, so the whole window is
+    // published and not the seats alone.
     editor.on_dock_set(on_window!(|state, seat: i32, kind: PaneKind| {
         let Some(path) = state.dock.leaf_path(seat.max(0) as usize) else {
             return;
@@ -1021,7 +1020,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         if let Dock::Leaf(held) = state.dock.at_mut(&path) {
             *held = kind;
         }
-        state.speech_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_dock_dropped(on_dock!(|state, from: i32, onto: i32, side: DockSide| {
@@ -1054,7 +1052,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
         add_pane(&mut state, kind);
-        state.speech_from_dock();
         state.remember_layout_soon();
     }));
     // Not in the compact dock: there the two seats are the monitor and
@@ -1069,7 +1066,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             return;
         };
         state.dock.remove_leaf(&path);
-        state.speech_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_divider_pressed(on_dock!(|state, index: i32| {
@@ -2804,6 +2800,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             SpeechMsg::Open
         };
         state.handle(Msg::Speech(msg));
+    }));
+    editor.on_speech_shown(on_window!(|state, shown: bool| {
+        state.handle(Msg::Speech(SpeechMsg::Shown(shown)));
     }));
 
     app.on_captions_closed(on_window!(|state| {
