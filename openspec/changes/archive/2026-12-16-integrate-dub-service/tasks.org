@@ -1,0 +1,119 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE 给 videodub 增加 --work-dir 与 --events 机器可读事件
+:PROPERTIES:
+:ID: 64dc889a-06b3-4968-8503-c533fe5b7b23
+:FILES: tools/videodub/dub.py,tools/videodub/dubpipe/pipeline.py,tools/videodub/README.md,tools/videodub/tests/test_pipeline_events.py
+:RESOURCES: worktree/videodub
+:END:
+
+先读 `openspec/changes/integrate-dub-service/design.org` D1 与 `specs/concat-dub-toolchain/spec.org`（「videodub 机器可读事件」）；在 worktree 的 `tools/videodub` 下实现：
+
+1. `dub.py run` 新增 `--work-dir PATH`（若给则 `pipeline.run(..., work_dir=Path(...))` 跳过 `workdir_for`）与 `--events FILE`（透传 `events_path`）。
+2. `dubpipe/pipeline.py::run` 新增 `work_dir`、`events_path` 关键字参数；开始时清空/新建事件文件并写 `{"event":"work","path":<abs workdir>}`；`step(name, fn)` 进入前写 `{"event":"stage","name":name,"state":"start"}`，完成后写 `{"event":"stage","name":name,"state":"done","seconds":<float>}`；成功写出 summary 后写 `{"event":"done","path":<abs final>}`；失败（`tts_failed` 非空）不写 `done`；每次写后 flush。不传新参数时行为/输出完全不变。
+3. `README.md` 选项与产物补 `--work-dir`、`--events` 与事件行格式。
+4. 新建 `tests/test_pipeline_events.py`（离线 monkeypatch 各阶段，参照 `test_pipeline_segment_fix.py` 的 stub 方式）断言：`--work-dir` 生效、事件文件首行 work / 各阶段 start+done 成对 / 末行 done；不传 `--events` 不产生事件文件；全量既有测试不回归。
+
+约束：只写 `:FILES:` 四个文件；不碰 `segment_fix.py`/`translate.py` 等其它文件、`openspec/**`、`src/**`；不加依赖、不联网。不要运行 `openspec` 命令、不要 push。完成后 `git add tools/videodub && git commit -s -m "tools/videodub: --work-dir and machine-readable --events"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q` 全绿（既有 61 项不回归 + 新增事件测试）；事件文件行格式与 design D1 一致；`dub.py run --help` 含 `--work-dir` 与 `--events`。
+** Evidence
+*** [PASS] 2026-12-16T09:14:43.462Z videodub --work-dir/--events JSONL 事件落地，全量 65 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1021239574f2cff9d9bd4d2e690733e823cb7a4b263afd121a050436d527c6d0
+:RECORDED_AT: 2026-12-16T09:14:43.462Z
+:END:
+worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pipeline.py、README.md、新增 tests/test_pipeline_events.py；父会话复核 diff 仅这 4 文件；uv run --directory tools/videodub pytest -q -> 65 passed；dub.py run --help 含 --work-dir/--events。
+
+* DONE 新增薄桥 crate concat-dub
+:PROPERTIES:
+:ID: 8c66f55d-e4a9-458e-92f9-1f780939a629
+:FILES: src/crates/concat-dub/**,src/Cargo.toml
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 64dc889a-06b3-4968-8503-c533fe5b7b23
+:END:
+
+先读 `openspec/changes/integrate-dub-service/design.org` D2/D5/D6 与 `D:\worktrees\_prompts\concat-service-integration-research.md` §2.2–§2.5；参照 `src/crates/concat-host/src/jobs.rs`（`SingleFlight`、`Lane::Background`）、`src/crates/concat-worker/src/lib.rs`、`src/crates/concat-host/src/updates.rs`、`src/crates/concat-api/src/lib.rs`（`speak` 的 job 形态）实现 `src/crates/concat-dub`：
+
+1. 新建 `src/crates/concat-dub/Cargo.toml` 与 `src/lib.rs`（可拆子模块）：`Dub`（`SingleFlight` + 单飞、互斥保存运行中 pid/pgid 与取消标志、公共 API 供 `concat-api` 调用：spawn 请求 + 进度/结果回调、cancel、bundle、preflight）；`DubRequest`/`DubStage`/`DubOutcome`（Done 含 `summary.json` 读出的 output/subtitles/title/workdir/summary 路径；Failed 含截断错误消息；Cancelled）；工具目录发现（`CONCAT_DUB_PROJECT` → `<config>/dubbing/tool` → exe 旁 `tools/videodub` → debug 下 `CARGO_MANIFEST_DIR/../../../tools/videodub`）、`uv` 发现（`CONCAT_UV` → PATH 上 `uv`，探测 `--version`）、具名预检错误句；argv 构造（`uv run --directory <project> python dub.py run <source> --work-root <root> --events <file>` + 各选项映射，见 design D2）；子进程监督（stdin null/stdout+stderr piped，Windows `CREATE_NO_WINDOW`、Unix process_group；事件行逐行解析并回调进度；stderr 记日志并保留尾部；`try_wait` 轮询；退出码 0 读 `<workdir>/summary.json` 回调 Done，否则 Failed；被取消回调 Cancelled）；取消杀树（Windows `taskkill /T /F /PID <pid>`，Unix 进程组 TERM/KILL）；`bundle()` 同步跑 `dub.py export-bundle`；`PYTHONUNBUFFERED=1`/`PYTHONIOENCODING=utf-8` 环境。
+2. `src/Cargo.toml`：`members` 加 `"crates/concat-dub"` 一行、`[workspace.dependencies]` 加 `concat-dub = { path = "crates/concat-dub" }`，只加行不改既有条目（LIMITED 注册点）。
+3. 测试（`#[cfg(test)]` 或 `tests/`，不依赖真实 GPU/python 端到端）：argv 映射（各选项与默认值、`--cover-ratios`/`--force-stage` 逗号串）、事件行解析（work/stage start+done/done）、退出码 0 读 summary 成功/非零失败、取消走注入的 fake killer/命令记录、预检缺 uv/缺目录返回具名错误、bundle argv；可暴露纯函数便于单测。
+
+约束：只写 `src/crates/concat-dub/**` 与 `src/Cargo.toml` 的加行；不碰 `src/crates/concat-api/**`、`concat-mcp/**`、`models/manifest.toml`、`tools/videodub/**`；不新增外部 crate 依赖（用 workspace 已有 serde/serde_json/log 等，单飞用 `concat-host` 的 `SingleFlight` 或按现有依赖方式）；不加 sidecar。不要运行 `openspec` 命令、不要 push。完成后 `git add src/crates/concat-dub src/Cargo.toml && git commit -s -m "concat-dub: thin bridge crate for videodub subprocess"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+新 crate 存在且 `src/Cargo.toml` 注册成员/依赖（只加行）；公共 API 文档注释说明 spawn/cancel/bundle/preflight 与事件结构；crate 内单测覆盖 argv 映射、事件行解析、退出码 0/非零结果、取消杀树、预检错误、bundle；尝试 `cargo check --profile quick -p concat-dub`（若本机环境不可用/超时在报告 Uncovered 如实写明，不得伪报）。
+** Evidence
+*** [PASS] 2026-12-16T14:54:18.068Z concat-dub 薄桥实现 17 项测试通过：Job Object 进程树、跨进程恢复锁、独立运行目录与路径约束
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e1850db278d04ffa4c7e2ac91210c615096ddbadb2c7dfbfe65c6c06b903034c
+:RECORDED_AT: 2026-12-16T14:54:18.068Z
+:END:
+隔离分支 integrate-dub-service/2 最终提交 882e7f5c（前置 c2212467、acc090ed、2f18dc9c、a3e2a43f），合并入 vedit-zh 为 fca2d9d5。父会话独立运行 Windows cargo test --locked --profile quick -p concat-dub --lib -> 17 passed；覆盖 Windows Job Object 绑定与真实父子进程取消/回调 panic 清理、根进程先退出后代清理、每次独立目录、显式恢复跨进程锁与链接拒绝、事件 JSONL 与 summary 匹配、\?\ 路径参数处理。src/Cargo.lock 中用户既有未提交修改已备份并原样叠加保留，仅提交 concat-dub 新条目。Uncovered：真实 uv/python/IndexTTS 进程树与录制流程未端到端测试；Job 嵌套环境下拒绝行为需在集成环境实测。
+
+* DONE 在 concat-api 注册 dub.run / dub.cancel / dub.bundle 与三个事件
+:PROPERTIES:
+:ID: 832111a6-c381-4bfa-912a-b2734793223e
+:FILES: src/crates/concat-api/Cargo.toml,src/crates/concat-api/src/message.rs,src/crates/concat-api/src/lib.rs,src/crates/concat-api/src/job.rs,src/crates/concat-api/src/contract.rs
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 8c66f55d-e4a9-458e-92f9-1f780939a629
+:END:
+
+先读 `openspec/changes/integrate-dub-service/design.org` D3/D5、`specs/concat-dub-toolchain/spec.org`（「Dubbing job API 与事件」）、`D:\worktrees\_prompts\concat-service-integration-research.md` §2.4–§2.5，以及刚合并的 `src/crates/concat-dub/src/lib.rs` 公共 API（按它的真实签名接线，不要凭猜）：
+
+1. `message.rs`：`Request` 末尾追加 `dub.run`（字段对应 `dub.py run` 选项，`source` 必填、其余 `Option<T>` 带 serde 默认，camcelCase 字段名与文档注释写默认值）、`dub.cancel { job }`、`dub.bundle { workdir }`；`Event` 末尾追加 `dub.progress { job, path, workdir, stage, fraction }`、`dub.done { job, path, workdir, output, subtitlesZh, subtitlesBilingual, summary, title }`、`dub.failed { job, path, error }`；`Event::job()` 加三臂。
+2. `job.rs`：`Book::record` 加三臂（progress 记 running 阶段；done → 完成；failed → error.code==Cancelled 判 Cancelled 否则 Failed）。
+3. `lib.rs`：`Api` 加 `dub: Arc<concat_dub::Dub>` 字段与构造；`API::run` 加三臂：`dub_run`（校验 source 非空/本地存在或 http(s) URL、coverTheme 合法、coverRatios 合法、forceStage 合法集合 → Invalid 并列出合法值；解析 work_root 默认 `<AppDirs::data>/dubbing`（照 `speak`/`download_model` 获取 dirs 的写法）；`self.writable(&work_root)?`；`concat_dub` 预检失败 → Failed(具名句)；`self.jobs.mint()` + `Started { job, path: String::new(), output: String::new() }`；后台 spawn，回调把 DubStage→`Event::DubProgress`、Done→`Event::DubDone`、Failed→`Event::DubFailed` 经现有事件发射通道发出；SingleFlight busy → Busy）、`dub_cancel`（`jobs.reap` + `jobs.find(job)`，未知 job → `NotFound("no job {job} is running")`，再 `self.dub.cancel()`）、`dub_bundle`（同步校验 workdir、预检、调 `bundle`，失败 Failed，成功按现有 reply 变体返回并登记 contract，如 `Written { path }`/`Done` 以仓库实际变体为准）。`CAPABILITIES` 加 `"dub"`（照现有格式）。`concat-api/Cargo.toml` 加 `concat-dub = { workspace = true }`。
+4. `contract.rs`：`reply_schema` 对 `"dub.run"`/`"dub.cancel"`/`"dub.bundle"` 各登记一条（只加行，照 `speak`/`transcribe`/`models.download` 的写法）。
+5. 测试：在 `concat-api` 现有测试风格下加最小用例（非法参数如 `coverTheme:"neon"` 或空 source → Invalid；`dub.cancel` 未知 job → NotFound），不真实起 `uv`；合约测试保证每条方法有 reply。
+
+约束：只写 `:FILES:` 五个文件；不改既有方法名/字段/枚举顺序（只在末尾追加）；不碰 `models/manifest.toml`、`panes`、`concat-mcp`、`tools/videodub`；不加依赖（除 `concat-dub` workspace 依赖）。不要运行 `openspec` 命令、不要 push。完成后 `git add` 五文件并 `git commit -s -m "concat-api: dub.run/cancel/bundle methods and events"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+`Request`/`Event`/`Event::job`/`Book::record`/`API::run`/`contract.rs reply_schema`/`CAPABILITIES` 全部接线；`dub.run` 非法参数与 `dub.cancel` 未知 job 单测通过；`concat-api` 合约测试（每方法有 reply）通过或 cargo 不可用时报告 Uncovered。
+** Evidence
+*** [PASS] 2026-12-16T15:07:12.131Z concat-api dub.run/cancel/bundle 与事件契约接线，cargo check 与 84 项 schema feature 测试通过
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c1d6f36d5a60d44514ed59b348d12821d6a91d3a91622f39af76a0b56a231c6c
+:RECORDED_AT: 2026-12-16T15:07:12.131Z
+:END:
+隔离分支 integrate-dub-service/3 提交 a7f11f16，合并入 vedit-zh 为 0f1da4ce；修改 concat-api/Cargo.toml、message.rs、lib.rs、job.rs、contract.rs 与生成的 Cargo.lock 1 行。父会话复核 cargo check --locked --profile quick -p concat-api -> exit 0；修正新测试闭包 mut 后用 cargo test --locked --features schema --profile quick -p concat-api --lib -> 84 passed（现有契约/schema 测试覆盖新方法 reply）。主 checkout 原未提交 Cargo.lock 修改继续备份并原样叠回。Uncovered：未真实通过 API 启动 uv/videodub 端到端；MCP 工具与 UI 尚未接（后续叶子 4 / M2）。
+
+* DONE 在 concat-mcp 注册 5 个 dub 工具并补文档
+:PROPERTIES:
+:ID: 8279e09c-ffb7-4fbb-9b52-20ea518198c2
+:FILES: src/crates/concat-mcp/src/tools.rs,docs/MCP.md,src/README.md
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 832111a6-c381-4bfa-912a-b2734793223e
+:END:
+
+先读 `openspec/changes/integrate-dub-service/design.org` D4/D5、`specs/concat-dub-toolchain/spec.org`（「Dubbing MCP 工具」）、`D:\worktrees\_prompts\concat-service-integration-research.md` §2.6，以及 `src/crates/concat-mcp/src/tools.rs`（`Action`/`Tool`/`catalogue`/`input_schema`/`run`/`ExportWait`/`export_wait`/`Toolbox` 测试）：
+
+1. `tools.rs` 的 `catalogue()` 追加 5 个工具（只加不改已有）：`dub_start`（`dub.run`，非只读非幂等，description 写明参数默认值与“立刻返回 job，用 dub_wait/dub_status 跟进”）、`dub_status`（映射 `export.status`，只读幂等）、`dub_cancel`（`dub.cancel`，破坏性）、`dub_bundle`（`dub.bundle`，非只读）、`dub_wait`（新 `Action::DubWait`，仿 `ExportWait`：schema 由 `export.status` + `timeoutSeconds`（默认 60、上限 600）构成；`run` 循环 `export.status` 直到完成/失败/取消/超时，进度按 dub 阶段表折算后走 MCP progress；client 取消返回 `stopped waiting; the dubbing goes on`）。
+2. `input_schema`/`run`/`Toolbox`/catalogue 示例测试补 5 个工具样例（sample arguments 能构建 `Request` 并通过 schema 校验；`Toolbox::new()` 不 panic；工具名只加不改）。
+3. `docs/MCP.md` 工具表加一行 `Dubbing | dub_start, dub_status, dub_wait, dub_cancel, dub_bundle`；`src/README.md` crate 表若存在，加 `concat-dub` 一行（薄桥职责）。
+4. 不手写 arguments schema（全部由 `Request` 自动派生）。
+
+约束：只写 `:FILES:` 三个文件；不碰 `concat-api/**`、`concat-dub/**`、`models/manifest.toml`、`panes`；不加依赖。不要运行 `openspec` 命令、不要 push。完成后 `git add` 三文件并 `git commit -s -m "concat-mcp: dub_start/status/wait/cancel/bundle tools"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+`tools.rs` catalogue 出现 5 个新工具且名称/只读/破坏性标记与 design D4 一致；sample arguments 测试通过且 `Toolbox::new()` 不 panic；`docs/MCP.md` 含 Dubbing 行；尝试 `cargo test -p concat-mcp`（若 cargo 环境不可用/超时在报告 Uncovered 如实写明）。
+** Evidence
+*** [PASS] 2026-12-16T15:14:15.466Z concat-mcp 5 个 dub 工具与文档，独立复验 lib 14 + e2e 3 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e705a06654833eb286826af18e279b9faf23c94ee2451e71367f18c1b89445a8
+:RECORDED_AT: 2026-12-16T15:14:15.466Z
+:END:
+隔离分支 integrate-dub-service/4 提交 1de5bf68，合并入 vedit-zh 为 e864fb67；仅改 tools.rs、docs/MCP.md、src/README.md。父会话独立运行 Windows cargo test --locked --profile quick -p concat-mcp -> lib 14 passed、e2e 3 passed（含 every_tool_has_a_schema_and_a_sample、every_sample_fits_its_schema_and_reads_as_its_request、dub_wait 进度/客户端取消测试）；schema 由 Request 派生，Action::DubWait 仿 ExportWait。Uncovered：真实 uv/videodub 子进程端到端通过 MCP 触发未测；Dubbing 窗口面板（M2）尚未实现。

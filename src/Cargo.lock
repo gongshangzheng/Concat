@@ -1197,6 +1197,7 @@ dependencies = [
  "base64 0.22.1",
  "concat-core",
  "concat-doc",
+ "concat-dub",
  "concat-effects",
  "concat-export",
  "concat-host",
@@ -1259,6 +1260,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "concat-dub"
+version = "0.2.14"
+dependencies = [
+ "concat-host",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

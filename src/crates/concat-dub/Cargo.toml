@@ -1,0 +1,17 @@
+[package]
+name = "concat-dub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Thin bridge crate supervising videodub subprocess jobs (uv/Python), streaming JSONL events and managing process trees."
+
+[dependencies]
+concat-host.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+log = "0.4"
+
+[lints]
+workspace = true

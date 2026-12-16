@@ -51,6 +51,29 @@ fn stage_place(stage: &str) -> usize {
     }
 }
 
+/// The stages a dubbing run reports, in order: the ones the pipeline names.
+const DUB_STAGES: &[&str] = &[
+    "fetch",
+    "asr",
+    "fix",
+    "translate",
+    "tts",
+    "assemble",
+    "subtitles",
+    "burn",
+    "materials",
+    "covers",
+];
+
+/// Where a stage comes in a dubbing run, from 0. One this does not know
+/// counts as the first.
+fn dub_stage_place(stage: &str) -> usize {
+    DUB_STAGES
+        .iter()
+        .position(|name| *name == stage)
+        .unwrap_or(0)
+}
+
 /// What a tool does with its arguments.
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
@@ -75,6 +98,8 @@ pub enum Action {
     Captions,
     /// `export.status` until the job ends or the time is up.
     ExportWait,
+    /// `export.status` for a dubbing job until it ends or the time is up.
+    DubWait,
     /// `updateClip` with only a mask.
     Mask,
     /// `preview.frame`, as an image.
@@ -562,6 +587,45 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: true,
             action: Action::PreviewFrame,
         },
+        method(
+            "dub_start",
+            "Start a dubbing run",
+            "Runs the videodub pipeline on a local media file or an http(s) URL (`source`) as a job, returning at once with a `job` id; follow it with `dub_wait` or `dub_status`. Every option is optional and defaults to `dub.py run`'s own: `workRoot` (the app data `dubbing` folder when absent), `resumeWorkdir` (an existing run directory under `workRoot` to resume; a new one is made each run when absent), `lang` (`ZH`, `EN`, `JA`, `ES` or `AR`; `ZH`), `srcLang` (force the ASR language), `asrModel`, `emoAlpha` (0-1), `bgmGain` (0-1; 0.45), `noBgm`, `burnSub`, `cookiesFromBrowser`, `coverTime`, `coverTheme` (`editorial-dark`, `clean-light`, `tech-grid` or `warm-card`; `tech-grid`), `coverRatios` (from `4:3`, `3:4`, `16:9`, `9:16`), `noMaterials`, `noSegmentFix`, `forceStage` (from `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `mux`, `materials`), `force`, `maxSegments`, `maxHeight` (1080). One dub runs at a time; a second is refused as busy. Progress arrives as `dub.progress` and the run ends with `dub.done` or `dub.failed`.",
+            "dub.run",
+            Raw,
+        ),
+        method(
+            "dub_status",
+            "Dubbing status",
+            "How a dubbing job stands, at once: `state` (\"running\", \"done\", \"cancelled\" or \"failed\"), `stage` (the pipeline stage: `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `subtitles`, `burn`, `materials` or `covers`), `fraction` of the stage (0-1), and once done the output file, or the error.",
+            "export.status",
+            Raw,
+        )
+        .reading(),
+        method(
+            "dub_cancel",
+            "Cancel a dubbing run",
+            "Stops a running dubbing job by name: its process tree is terminated and the job ends as \"cancelled\" (`dub.failed` with code `cancelled`), keeping its working directory.",
+            "dub.cancel",
+            Raw,
+        )
+        .destroying(),
+        method(
+            "dub_bundle",
+            "Bundle a dubbing run",
+            "Writes `publish.json` for a finished dubbing work directory (`workdir`, from `dub_wait`/`dub_status` or the `dub.done` event), synchronously, returning the bundle file's `path`.",
+            "dub.bundle",
+            Raw,
+        ),
+        Tool {
+            name: "dub_wait",
+            title: "Wait for a dubbing run",
+            description: "Waits for a dubbing job to end, up to `timeoutSeconds` (60 by default, 600 at most), reporting progress through its stages as it goes, and returns its status as `dub_status` does. If it is still running when the time is up, call it again.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::DubWait,
+        },
     ]
 }
 
@@ -705,6 +769,17 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             });
             Some(schema)
         }
+        Action::DubWait => {
+            let mut schema = schemas.method("export.status")?;
+            schema["properties"]["timeoutSeconds"] = json!({
+                "type": "number",
+                "minimum": 0,
+                "maximum": WAIT_LONGEST,
+                "default": WAIT_DEFAULT,
+                "description": "How long to wait, in seconds.",
+            });
+            Some(schema)
+        }
         Action::PreviewFrame => schemas.method("preview.frame"),
         Action::Mask => {
             let update = schemas.command("updateClip")?;
@@ -815,6 +890,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             Ok(Outcome::json(summary::view(&result)))
         }
         Action::ExportWait => export_wait(arguments, backend, context.cancelled, context.progress),
+        Action::DubWait => dub_wait(arguments, backend, context.cancelled, context.progress),
         Action::PreviewFrame => preview(arguments, backend),
         Action::Mask => {
             let result = backend.call(mask(arguments)?)?;
@@ -981,6 +1057,71 @@ fn export_wait(
         }
         if Instant::now() >= until {
             current["note"] = json!("still running: call export_wait again, or export_status");
+            return Ok(Outcome::json(current));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// `dub_wait`: the job's status once it has ended, or when the time is
+/// up, with progress reported on the way through the pipeline stages.
+fn dub_wait(
+    mut arguments: Value,
+    backend: &mut dyn Backend,
+    cancelled: &AtomicBool,
+    progress: Option<&dyn Fn(f64, f64, String)>,
+) -> Result<Outcome, ApiError> {
+    let timeout = match arguments
+        .as_object_mut()
+        .and_then(|fields| fields.remove("timeoutSeconds"))
+    {
+        None | Some(Value::Null) => WAIT_DEFAULT,
+        Some(value) => value
+            .as_f64()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+            .ok_or_else(|| {
+                ApiError::invalid("invalid arguments: `timeoutSeconds` is a number of seconds")
+            })?
+            .min(WAIT_LONGEST),
+    };
+    let status = request("export.status", arguments)?;
+    let until = Instant::now() + Duration::from_secs_f64(timeout);
+    let mut reported = -1.0_f64;
+    loop {
+        let mut current = backend.call(status.clone())?;
+        let running = current["state"] == "running";
+        if let Some(progress) = progress {
+            let stage = current["stage"].as_str().unwrap_or_default();
+            let place = dub_stage_place(stage) as f64;
+            let fraction = current["fraction"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+            let overall = if running {
+                ((place + fraction) / DUB_STAGES.len() as f64 * 100.0).min(99.9)
+            } else {
+                100.0
+            };
+            // A progress value must rise; a stage that starts over at 0
+            // says nothing new until it passes where the last one was.
+            if overall > reported {
+                reported = overall;
+                let state = current["state"].as_str().unwrap_or_default();
+                progress(
+                    (overall * 10.0).round() / 10.0,
+                    100.0,
+                    format!("{state} {stage}").trim().to_owned(),
+                );
+            }
+        }
+        if !running {
+            return Ok(Outcome::json(current));
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ApiError::new(
+                ErrorCode::Cancelled,
+                "stopped waiting; the dubbing goes on",
+            ));
+        }
+        if Instant::now() >= until {
+            current["note"] = json!("still running: call dub_wait again, or dub_status");
             return Ok(Outcome::json(current));
         }
         std::thread::sleep(POLL);
@@ -1270,6 +1411,21 @@ mod tests {
                 "preview_frame",
                 json!({ "path": "/tmp/Cut", "time": 1.5, "width": 320, "height": 180 }),
             ),
+            (
+                "dub_start",
+                json!({
+                    "source": "/tmp/talk.mp4",
+                    "lang": "ZH",
+                    "coverTheme": "editorial-dark",
+                    "coverRatios": ["16:9", "9:16"],
+                    "forceStage": ["tts"],
+                    "maxHeight": 1080
+                }),
+            ),
+            ("dub_status", json!({ "job": "j1" })),
+            ("dub_cancel", json!({ "job": "j1" })),
+            ("dub_bundle", json!({ "workdir": "/tmp/dubbing/run1" })),
+            ("dub_wait", json!({ "job": "j1", "timeoutSeconds": 30 })),
         ]
     }
 
@@ -1317,6 +1473,13 @@ mod tests {
                 Action::TimelineRead => request("project.get", sample.clone()),
                 Action::Captions => captions(sample.clone()),
                 Action::ExportWait => {
+                    let mut sample = sample.clone();
+                    sample
+                        .as_object_mut()
+                        .map(|fields| fields.remove("timeoutSeconds"));
+                    request("export.status", sample)
+                }
+                Action::DubWait => {
                     let mut sample = sample.clone();
                     sample
                         .as_object_mut()
@@ -1506,6 +1669,53 @@ mod tests {
             *seen.borrow(),
             vec![(50.0, 100.0), (60.0, 100.0), (99.9, 100.0), (100.0, 100.0)]
         );
+    }
+
+    /// A dubbing job reports its pipeline stage names, and the wait's
+    /// progress climbs through the dub stage table to the end.
+    #[test]
+    fn dub_wait_progress_follows_the_pipeline_stages() {
+        let running = |stage: &str, fraction: f64| {
+            json!({ "state": "running", "stage": stage, "frame": 0, "total": 0, "fraction": fraction })
+        };
+        let mut backend = Statuses(
+            [
+                running("fetch", 0.5),
+                running("asr", 0.5),
+                running("tts", 0.5),
+                json!({ "state": "done", "stage": "covers", "frame": 0, "total": 0, "fraction": 1.0 }),
+            ]
+            .into(),
+        );
+        let seen = std::cell::RefCell::new(Vec::new());
+        let report =
+            |progress: f64, total: f64, _: String| seen.borrow_mut().push((progress, total));
+        let cancelled = AtomicBool::new(false);
+        let outcome = dub_wait(
+            json!({ "job": "j1" }),
+            &mut backend,
+            &cancelled,
+            Some(&report),
+        )
+        .expect("waits");
+        assert!(!outcome.is_error);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(5.0, 100.0), (15.0, 100.0), (45.0, 100.0), (100.0, 100.0)]
+        );
+    }
+
+    #[test]
+    fn dub_wait_stops_when_the_client_cancels() {
+        let mut backend = Statuses(
+            [json!({ "state": "running", "stage": "tts", "fraction": 0.1 })].into(),
+        );
+        let cancelled = AtomicBool::new(true);
+        let error = dub_wait(json!({ "job": "j1" }), &mut backend, &cancelled, None)
+            .err()
+            .expect("cancelled");
+        assert_eq!(error.code, ErrorCode::Cancelled);
+        assert!(error.message.contains("the dubbing goes on"));
     }
 
     #[test]

@@ -1,0 +1,33 @@
+#+TITLE: Proposal — 把 videodub 翻译配音服务集成进 Concat（薄桥 + API/MCP）
+
+* Why
+
+`tools/videodub/` 已作为独立外部工具链进仓并有 61 项离线测试，但它只能在命令行单独跑：Concat 窗口、CLI、MCP 都看不到它，用户不能在编辑器工作流里触发配音、拿不到进度/取消语义，也拿不到成片回导。用户明确要求「把这个服务集成进 Concat 里面」。
+
+调研（`D:\worktrees\_prompts\concat-service-integration-research.md`，只读）结论：Concat 所有服务都挂在 `concat-api` 单一 dispatcher 上——`Request` 枚举（`src/crates/concat-api/src/message.rs`）→ `Api::dispatch`（`lib.rs`）→ CLI/socket/MCP/窗口 transport；长任务统一用 job 模型（`Started{job}` + `Event` 流 + 通用 `export.status` + 领域 `*.cancel`，`Api::background`/`Lane::Background`/`SingleFlight`）；重推理放独立 crate；`concat-worker` 只能起同二进制 `--worker`，全仓没有调任意外部进程的先例。
+
+因此对 Python 管线的合适集成是**薄桥**：新增 crate `src/crates/concat-dub` 只负责预检、起子进程 `uv run --directory tools/videodub python dub.py …`、解析阶段事件、取消时杀进程树、读 `summary.json`；把结果接入 Concat 的 job/事件模型与 MCP 工具。管线逻辑一行不搬（不重写成 ONNX、不套 concat-worker、不做常驻 sidecar）。本变更同时把 `concat-dub-toolchain` 规格中「不侵入 Concat 核心」修订为「工具仍独立可运行；Concat 侧是可选的薄桥」。
+
+* What Changes
+
+1. **videodub 小补丁**（~30 行）：`dub.py run` 新增 `--work-dir <path>`（显式指定工作目录）与 `--events <jsonl>`（机器可读阶段事件行：`{"event":"work","path":...}`、`{"event":"stage","name":...,"state":"start"|"done","seconds":...}`、`{"event":"done","path":...}`）；既有默认行为与测试不变；补测试。
+2. **新 crate `src/crates/concat-dub`**：`Dub`（`SingleFlight` 单飞 + 子进程监督线程 + 阶段事件解析 + 取消杀进程树（Windows `CREATE_NO_WINDOW` / `taskkill /T /F /PID`，Unix process_group + kill）+ `bundle()` + 从 `summary.json` 读结果）；工具目录与 `uv` 发现（`CONCAT_DUB_PROJECT` / `<config>/dubbing/tool` / exe 旁 tools/videodub / debug 下仓内路径；`CONCAT_UV` / PATH 上的 `uv`）；预检具名失败句；默认工作根 `<AppDirs::data>/dubbing`。加入 `src/Cargo.toml` workspace（1-2 行，LIMITED 注册点）。
+3. **concat-api 集成**：`Request` 末尾追加 `dub.run`/`dub.cancel`/`dub.bundle`；`Event` 末尾追加 `dub.progress`/`dub.done`/`dub.failed` 并在 `Event::job()` 与 `concat-api/src/job.rs::Book::record` 各加三臂；`Api` 持 `Arc<concat_dub::Dub>`、`API::run` 三臂、`dub_run`/`dub_cancel`/`dub_bundle` 处理（`writable(&work_root)`、预检先于起 job、`SingleFlight` Busy、`--force-stage`/`--cover-ratios` 逗号串、argv 映射）；`contract.rs` 的 `reply_schema` 三行（LIMITED 注册点）；`CAPABILITIES` 加 `dub`。状态查询复用 `export.status`。
+4. **concat-mcp**：`tools.rs` 追加 5 个工具 `dub_start` / `dub_status` / `dub_wait` / `dub_cancel` / `dub_bundle`（`dub_wait` 新 `Action::DubWait`，照 `export_wait` 轮询 `export.status`）；schema 由 `Request` 自动生成，补 `catalogue` 的 sample arguments 测试；`docs/MCP.md` 工具表加一行；`src/README.md` crate 表加 `concat-dub` 一行（若存在）。
+5. 不在本变更：Dubbing 面板（M2，后续 change）、取消杀树在真实 Windows 上的端到端实测（需 GPU/模型，实现后在验收备注里留未覆盖）。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：MODIFIED「不侵入 Concat 核心」为「工具独立可运行 + Concat 侧可选薄桥」；ADDED「videodub 机器可读事件」「Dubbing job API 与事件」「Dubbing MCP 工具」。
+
+* Impact
+
+- 修改文件（M1）：`tools/videodub/{dub.py,dubpipe/pipeline.py,README.md}` 与测试；`src/Cargo.toml`（LIMITED，+2 行内）；新增 `src/crates/concat-dub/**`；`src/crates/concat-api/src/{message.rs,lib.rs,job.rs,contract.rs,Cargo.toml}`；`src/crates/concat-mcp/src/tools.rs`；`docs/MCP.md`；`src/README.md`。
+- 不改：`models/manifest.toml`、`assets/**`、`src/crates/concat-doc`、`concat-export`、面板注册点（M1 不碰 `panes/mod.rs`，把 LIMITED 预算留给 M2）。
+- 依赖/风险：打包版 Concat 不含 Python/uv/IndexTTS 权重/独占 7.5 GB 显存/LLM 网关；集成只对已配置环境的开发机/agent 可用，缺项由预检以具名句子失败，不在 Rust 内复制本机默认路径。IndexTTS 权重为非商用许可（不捆绑进安装包）。`message.rs`/`lib.rs` 是 upstream 高频文件，变体只追加枚举末尾。取消杀树（`uv → python → tts_worker`）需实测，未验证前在文档中写明风险。

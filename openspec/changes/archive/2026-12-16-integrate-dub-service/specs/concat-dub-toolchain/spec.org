@@ -1,0 +1,60 @@
+#+TITLE: concat-dub-toolchain Specification — integrate-dub-service delta
+
+* MODIFIED Requirements
+
+** Requirement: 不侵入 Concat 核心
+
+`tools/videodub/**` SHALL 保持为独立 Python 3.12 + `uv` 工具链：不依赖 Concat 构建即可单独运行、测试与交付，默认 CLI 行为与产物不变。Concat 侧集成 MUST 只以可选的薄桥 crate `src/crates/concat-dub` 存在：Rust 只负责预检、以子进程方式运行 `uv run --directory <tools/videodub> python dub.py …`、转发阶段事件、取消时终止进程树并读取 `summary.json`；MUST NOT 把翻译/配音/切段管线逻辑重写进 Rust 或 ONNX，MUST NOT 增设常驻 sidecar 守护进程，MUST NOT 往 `models/manifest.toml` 增删条目。videodub 的外部依赖（`uv`、Python、IndexTTS 权重、ASR 模型缓存、LLM 网关、GPU 显存）MUST 经环境变量或显式路径传入，缺项时 MUST 以具名句子明确失败，Rust 侧 MUST NOT 硬编码某台机器的绝对路径默认值。
+
+*** Scenario: 工具链仍可独立运行
+- *GIVEN* 一台只有 Python 3.12 + `uv` 的机器且未构建 Concat
+- *WHEN* 直接运行 `uv run --directory tools/videodub pytest -q` 或 `dub.py run`
+- *THEN* 工具独立工作，不引用任何 Concat 二进制或 `src/**` 文件
+
+*** Scenario: 缺 uv 或工具目录时提前失败
+- *GIVEN* `uv` 不在 PATH 且未设 `CONCAT_UV`，或找不到 `tools/videodub` 且未设 `CONCAT_DUB_PROJECT`
+- *WHEN* 调用 `dub.run`
+- *THEN* 在创建 job 之前返回明确错误，消息点名缺的组件（如 `uv was not found on PATH; install uv or set CONCAT_UV`），不留下运行中 job 或半成品工作目录
+
+*** Scenario: 变更只新增 tools 目录
+- *WHEN* 检查纯工具链类 change 的提交文件列表
+- *THEN* 改动路径全部位于 `tools/videodub/`、`openspec/changes/add-dub-toolchain/`，或归档后的 `openspec/specs/concat-dub-toolchain/`；若某个 change 是 Concat 侧集成，则允许范围以该 change 的 design 中显式的薄桥路径清单为准（`src/crates/concat-dub/**` 与登记的 API/MCP 注册点）
+
+* ADDED Requirements
+
+** Requirement: videodub 机器可读事件
+
+`dub.py run` SHALL 支持 `--work-dir <path>`（显式指定工作目录，覆盖默认 `<work-root>/<key>` 计算）与 `--events <jsonl>`（机器可读事件文件，每行一个 JSON 对象，写后 flush）。事件 SHALL 包含：开头的 `{"event":"work","path":"<abs workdir>"}`；每个阶段开始与结束各一行 `{"event":"stage","name":"<name>","state":"start"|"done","seconds":<number>}`（`name` 取现有阶段名：`fetch, asr, fix, translate, tts, assemble, subtitles, burn, materials, covers`）；成功收尾的 `{"event":"done","path":"<abs final>"}`。未传 `--events` 时 MUST 不改变既有 stdout/文件行为。
+
+*** Scenario: 事件文件记录阶段顺序
+- *GIVEN* 一次离线打桩的 `dub.py run <src> --work-dir <dir> --events <file>` 运行
+- *WHEN* 运行结束
+- *THEN* `<file>` 首行为 `work` 事件且 `path` 等于 `--work-dir`，随后出现各阶段 `start`/`done` 成对行，末行为 `done` 事件；`<dir>` 被用作工作目录
+
+** Requirement: Dubbing job API 与事件
+
+`concat-api` SHALL 在 `Request` 末尾追加三个方法：`dub.run`（字段对应 `dub.py run` 选项，全部可选并用 serde 默认值；必填 `source`）、`dub.cancel { job }`、`dub.bundle { workdir } -> Written { path }`（同步）。`Event` 末尾 SHALL 追加 `dub.progress { job, path, workdir, stage, fraction }`、`dub.done { job, path, workdir, output, subtitlesZh, subtitlesBilingual, summary, title }`、`dub.failed { job, path, error }`，并在 `Event::job()` 与 `Book::record` 中登记（使通用 `export.status` 能反映运行中/完成/取消/失败）。`dub.run` MUST 先做 `writable(&work_root)` 与预检（uv、工具目录、参数合法值：`coverTheme`/`coverRatios`/`forceStage`）再 mint job，MUST 返回 `Started { job }`；同一时刻只允许一个 dub 任务（重复启动返回 `Busy`）。`dub.cancel` MUST 终止整棵子进程树并在确认终止后使该 job 以 `dub.failed` + `ErrorCode::Cancelled` 收尾；Windows 优先使用在进程运行前绑定的 Job Object，无法安全绑定时 MUST 明确失败，不得声称已取消；Unix 使用进程组。工作目录 SHALL 保留，支持经显式选择并通过安全校验的运行恢复与阶段缓存复用；对同一工作目录的恢复 MUST 跨进程互斥，并拒绝可能导致越界写入的链接或重解析点。`dub.done` 的 `output`/字幕/`title`/`summary` MUST 来自 `<workdir>/summary.json`；子进程非零退出时 MUST 以 `dub.failed` + 含 `ERROR:` 句子或 `tts_failed` 段落的 error 收尾。新增方法 MUST 追加在 `Request`/`Event` 枚举末尾、在 `contract.rs` 的 `reply_schema` 登记，不改既有方法名或字段。
+
+*** Scenario: dub.run 起 job 并转发进度
+- *GIVEN* 本机有可用的 `uv` 与 `tools/videodub`，`source` 是存在的本地 mp4
+- *WHEN* 调用 `dub.run { source }`
+- *THEN* 回包是 `Started { job }`，`dub.progress` 按阶段推进，结束时收到 `dub.done`，`output` 指向工作目录里的成片、`summary` 为 `summary.json` 的路径；`export.status(job)` 返回完成状态
+
+*** Scenario: 取消正在运行的 dub
+- *GIVEN* 一个正在运行（如 tts 阶段）的 dub job
+- *WHEN* 调用 `dub.cancel { job }`
+- *THEN* 子进程树被终止，事件流以 `dub.failed` 且错误码为 `Cancelled` 结束，工作目录保留
+
+*** Scenario: 非法参数被提前拒绝
+- *GIVEN* `coverTheme` 为 `"neon"` 或 `source` 既非存在文件也非 http(s) URL
+- *WHEN* 调用 `dub.run`
+- *THEN* 返回 `Invalid` 错误并说明合法值/原因，不创建 job
+
+** Requirement: Dubbing MCP 工具
+
+`concat-mcp` SHALL 在 catalogue 追加 5 个工具且不改已有工具名：`dub_start`（`dub.run`，非只读）、`dub_status`（`export.status`，只读幂等）、`dub_wait`（新 `Action::DubWait`，循环 `export.status` 直到完成/失败/超时，默认 60 秒上限 600 秒，进度用 dub 阶段表折算后上报）、`dub_cancel`（`dub.cancel`，破坏性）、`dub_bundle`（`dub.bundle`，非只读）。工具 input schema MUST 由 `Request` 自动派生（不手写），并在 `tools.rs` 的 catalogue 测试里补 sample arguments 使 `Request` 构造与 schema 校验通过。`docs/MCP.md` 工具表 SHALL 补一行 Dubbing 工具。
+
+*** Scenario: 工具表注册完整
+- *GIVEN* 运行 `concat-mcp` 的 catalogue/Toolbox 测试
+- *WHEN* 检查工具列表与 sample arguments
+- *THEN* `dub_start`/`dub_status`/`dub_wait`/`dub_cancel`/`dub_bundle` 都在，且每个 sample 能构建为合法 `Request` 并通过 schema 校验
