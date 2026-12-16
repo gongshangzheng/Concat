@@ -1,0 +1,4 @@
+schema: spec-driven-org
+created: 2026-12-16
+goal: 按 concat 既有 dispatcher/job/MCP 模式把 tools/videodub 集成进 Concat：新增薄桥 crate
+  concat-dub、dub.run/cancel/bundle API 与事件、5 个 MCP 工具（M1）；修订不侵入核心 requirement

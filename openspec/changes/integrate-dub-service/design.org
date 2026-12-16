@@ -1,0 +1,81 @@
+#+TITLE: Design — integrate-dub-service（M1 薄桥 crate + API/事件 + MCP 工具）
+
+* 目标与约束
+
+按 `D:\worktrees\_prompts\concat-service-integration-research.md` §2 的推荐做 M1：新增薄桥 crate `src/crates/concat-dub`，把 `tools/videodub` 作为子进程服务接入 `concat-api` 的 job/事件模型与 `concat-mcp` 工具表；不改管线逻辑、不重写成 ONNX、不套 `concat-worker`、不做常驻 sidecar。`tools/videodub/**` 仍可独立运行。M2（Dubbing 面板）不在本变更。
+
+已核实事实（详见调研报告，写代码前先读报告与对应源文件）：
+
+- `concat-api` 是唯一 dispatcher：`Request` 枚举 `src/crates/concat-api/src/message.rs`（`#[serde(tag="method")]`，`rename_all_fields="camelCase"`），分派 `lib.rs::Api::run`（`match request`，各方法臂在 `:546` 起）；`Event` 枚举 `message.rs:1577`，`Event::job()` `:1786`；`Book::record` 在 `src/crates/concat-api/src/job.rs:59`；`contract.rs` 的 `reply_schema` 必须有每条方法的 reply（测试强制）；`Api::background`（`lib.rs:1613`）落 `Lane::Background`；`SingleFlight` 在 `src/crates/concat-host/src/jobs.rs:74`；`writable(&path)` 在 `lib.rs:424`；`CAPABILITIES` 在 `lib.rs:92`。
+- `speech.speak`（`lib.rs:1702-1768`）/ `caption.transcribe` / `models.download` 是 job + 进度事件 + `*.cancel` 的模板；`concat-worker` 只能起本进程 `--worker`，**不适用**；全仓唯一 `Command` 先例是 `concat-host/src/updates.rs`（系统工具）。
+- `concat-mcp/src/tools.rs`：`Action`（`:47`）、`Tool`/`catalogue()`（`:166`）、`input_schema`（`:691`）、`run`（`:790`）、`export_wait`（`:923-989`，`ExportWait` `:537`）；`Toolbox::new()` 会拒绝提到不存在方法/命令的工具，并有 sample arguments→`Request`→schema 测试（`:1320-1350`）。
+- `dub.py` 选项与默认见 `tools/videodub/dub.py`；`pipeline.py::step()` 打印 `=== [name] ===`/`=== [name] done in Xs ===`；`summary.json` 字段见 `pipeline.py` 末尾；阶段名：`fetch, asr, fix, translate, tts, assemble, subtitles, burn, materials, covers`（`burn`/`covers`/`materials` 条件出现）。
+- 运行环境：`uv` 本机在 PATH（`uv --version`）；工具目录即仓内 `tools/videodub`；`uv run --directory <dir> python ...` 是 README 推荐写法。
+
+* 决策
+
+** D1 videodub 补丁（~30 行 + 测试）
+
+- `dub.py run` 新增：`--work-dir PATH`（若给，`pipeline.run(..., work_dir=Path(a.work_dir))` 且不使用 `workdir_for`）；`--events FILE`（透传 `pipeline.run(..., events_path=Path(a.events))`）。
+- `pipeline.run` 新增关键字参数 `work_dir: Path | None = None`、`events_path: Path | None = None`；`workdir = Path(work_dir) if work_dir else workdir_for(source, work_root)`；`workdir.mkdir(parents=True, exist_ok=True)`。事件写入函数 `_event(obj)`：若 `events_path` 非空则 `open(..., "a", encoding="utf-8")` 写一行 `json.dumps(obj, ensure_ascii=False)` 并 flush（也可整个 run 保持文件句柄；append 语义即可，但每次 run 开头应覆盖或唯一路径由调用方保证——实现：run 开始时若 events_path 存在则清空/新建）。事件顺序：开始时 `{"event":"work","path": str(workdir.resolve())}`；`step(name, fn)` 进入前 `{"event":"stage","name":name,"state":"start"}`，完成后 `{"event":"stage","name":name,"state":"done","seconds":<float>}`；成功末尾（写 summary 后）`{"event":"done","path": str(final.resolve())}`；异常时由进程退出码表达，不要求 failed 事件（Rust 侧据退出码）。失败（`tts_failed` 非空）也照常记录已发生阶段事件但不写 `done`。
+- 默认（不传新参数）行为与 stdout/缓存完全不变。
+- 测试：更新/新增 `tests/test_pipeline_events.py`（离线 monkeypatch，复用 test_pipeline_segment_fix 的 stub 方式）：`--work-dir` 生效且事件文件含 work 首行 / 各阶段 start+done 成对 / done 末行；不传时不创建事件文件；全量 pytest 不回归（61 项 + 新增）。
+
+** D2 新 crate `src/crates/concat-dub`
+
+文件：`src/crates/concat-dub/Cargo.toml`、`src/crates/concat-dub/src/lib.rs`（可拆 `events.rs`/`preflight.rs` 若更清晰）。加入 `src/Cargo.toml`：`members` 列表加 `"crates/concat-dub"` 一行、`[workspace.dependencies]` 加 `concat-dub = { path = "crates/concat-dub" }`（1-2 行，LIMITED 注册点，只加行）。
+
+公开 API（供 `concat-api` 使用，名称可微调但需同步 L3 worker 与报告）：
+
+- `pub struct Dub { ... }`：`Dub::new() -> Arc<Self>`；内部 `Arc<SingleFlight>`（job 名 `"dubbing"`，同 `concat-host/src/jobs.rs`）+ `Mutex<Option<Running>>`（pid/pgid + cancel flag）。
+- `pub struct DubRequest { pub source: String, pub work_root: PathBuf, ... }` 或直接接受 `serde_json::Value`/字段结构由 `concat-api` 传；至少包含：source、work_root、lang、src_lang、asr_model、emo_alpha、bgm_gain、no_bgm、burn_sub、cookies_from_browser、cover_theme、cover_ratios: Vec<String>、no_materials、no_segment_fix、force_stage: Vec<String>、force、max_segments、max_height。
+- `pub struct DubStage { pub name: String, pub fraction: f32 }`、`pub enum DubOutcome { Done(DubSummary), Failed(ApiError-like message String), Cancelled }`；由于 `concat-dub` 不应依赖 `concat-api`（避免循环依赖：`concat-api` 依 `concat-dub`），`Dub` 的回调用泛型/闭包：`Dub::spawn<F>(self: &Arc<Self>, request: DubRequest, on_event: F, on_done: G)`，由 `concat-api` 把回调映射成 `Event::DubProgress/Done/Failed`。具体签名 L2/L3 worker 需对齐：L2 在 `lib.rs` 文档写清公共 API，L3 按它接。
+- 预检：`pub fn preflight(req: &DubRequest) -> Result<Preflight, String>`（或内部）：找工具目录（`CONCAT_DUB_PROJECT` 环境变量 → `<config>/dubbing/tool`（由调用方传 config 根或 `CONCAT_DUB_CONFIG`）→ `<current_exe 目录>/tools/videodub` → debug 下 `concat-dub` crate 的 `CARGO_MANIFEST_DIR/../../../tools/videodub`）；找 `uv`（`CONCAT_UV` 环境变量 → PATH 上的 `uv`；可运行时 `Command::new("uv").arg("--version")` 探测）；找 `dub.py`/`pyproject.toml`；失败返回具名句子（`"uv was not found on PATH; install uv or set CONCAT_UV"` / `"tools/videodub was not found; set CONCAT_DUB_PROJECT to its folder"`）。
+- argv 构造（`dub.py run`）：`["run", source, "--work-root", work_root, "--events", events_file]` + 逐选项映射（`--lang`, `--src-lang`, `--asr-model`, `--emo-alpha`, `--bgm-gain`, `--no-bgm`, `--burn-sub`, `--cookies-from-browser`, `--cover-theme`, `--cover-ratios "a,b"`, `--no-materials`, `--no-segment-fix`, `--force-stage "fix,tts"`, `--force`, `--max-segments`, `--max-height`）；不传 `--work-dir`（让 videodub 自己算）+ 从 `work` 事件读实际 workdir；事件文件放 `<work_root>/<job>.events.jsonl`（`<work_root>/events/<job>.jsonl`，确保父目录存在）。环境：继承 + `PYTHONUNBUFFERED=1`、`PYTHONIOENCODING=utf-8`。
+- 子进程监督：`std::process::Command::new(uv_exe)` `.args(["run","--directory",project,"python","dub.py",...])` `.current_dir(project)`；stdin null、stdout piped、stderr piped；Windows `creation_flags(0x0800_0000)`（`CREATE_NO_WINDOW`），Unix `process_group(0)`。起后台线程读 stdout 逐行解析 JSON 事件（`work`/`stage` start|done/`done`）并通过回调上报 `DubStage{name, fraction}`（阶段边界 start=0.0 / done=1.0；或按阶段序号折算可选）；stderr 逐行 `log` 并留尾部 20 行缓冲；监督循环 `try_wait` 每 150-250ms；退出后：若被取消 → 回调 `Cancelled`；退出码 0 → 读 `<workdir>/summary.json`（serde_json `Value` 或自定义结构；带 `output`/`subtitles`/`title`/`workdir`/`summary` 路径）→ `Done`；否则 `Failed`（消息取 stderr/stdout 尾部含 `ERROR:` 的行 + 尾部 20 行截断）。
+- 取消：`Dub::cancel(&self, job: &str?) -> bool` 或 `cancel_current()`（受 `SingleFlight` 保证同时仅一个 dub）：置 cancel 标志并对记录 pid 杀树：Windows `taskkill /T /F /PID <pid>`（`std::process::Command`，`CREATE_NO_WINDOW`），Unix `unsafe { libc::kill(-(pgid as i32), SIGTERM) }`（或 `Command::new("kill").args(["-TERM", &format!("-{}", pgid)])` 避免新依赖），2 秒后 SIGKILL/`taskkill /F`。取消后 `SingleFlight` 槽位在监督线程结束时释放。
+- `pub fn bundle(uv_exe: &Path, project: &Path, workdir: &Path) -> Result<PathBuf, String>`：同步跑 `uv run --directory <project> python dub.py export-bundle <workdir>`，退出码非零返回 stderr 句子，成功返回 `<workdir>/publish.json`。
+- 测试（crate 内 `#[cfg(test)]` 或 `tests/`）：用假 program/假脚本（可由 `CONCAT_DUB_TEST_*` env 注入，仿 `concat-worker` 的 stand-in 思路；或暴露内部解析函数 `parse_event(line)` / `build_args(req)` 做纯单测）：测试 argv 映射、事件行解析（work/stage start+done/done）、退出码 0 读 summary 成功/非零失败、取消调用杀进程函数（可注入 fake killer 闭包或记录命令）、预检缺 uv/缺目录返回具名错误、bundle 调 argv。避免依赖真实 GPU/python 跑端到端。
+- `src/Cargo.toml` 添加 workspace 成员与依赖；注意依赖 crate 只需 `serde_json`/`log`/`concat-host`（用 `concat_host::jobs::SingleFlight`；若该类型路径/可见性不同，参考 `concat-api` 依赖 `concat-host` 的写法）。
+
+** D3 concat-api 集成
+
+文件：`src/crates/concat-api/Cargo.toml`（加 `concat-dub = { workspace = true }`）、`src/crates/concat-api/src/message.rs`、`lib.rs`、`job.rs`、`contract.rs`。
+
+- `message.rs`：
+  * `Request` 枚举末尾（保持 serde tag `method` 与 `rename_all_fields="camelCase"`）加 `DubRun(DubRunRequest)` 或直接 `DubRun { ... }`（参考 `SpeechSpeak`/`CaptionsTranscribe` 的结构与字段文档注释），涉及字段见 spec：`source: String` 必填，其余 `Option<T>`：`work_root`、`lang`、`src_lang`、`asr_model`、`emo_alpha`、`bgm_gain`、`no_bgm`、`burn_sub`、`cookies_from_browser`、`cover_theme`、`cover_ratios: Option<Vec<String>>`、`no_materials`、`no_segment_fix`、`force_stage: Option<Vec<String>>`、`force`、`max_segments: Option<u32>`、`max_height: Option<u32>`；`DubCancel { job: String }`；`DubBundle { workdir: String }`。serde 方法名用 `#[serde(rename = "dub.run")]` 等（跟现有枚举命名约定走，若是 `rename_all`/逐变体 rename 确认 `lib.rs` 的 dispatch 与 `contract.rs` 一致）。
+  * `Event` 枚举末尾加 `DubProgress { job, path, workdir, stage, fraction: f32 }`、`DubDone { job, path, workdir, output, subtitles_zh, subtitles_bilingual, summary, title }`、`DubFailed { job, path, error: ApiError }`（字段 camelCase 由既有 `rename_all_fields` 负责；coerce 与现有事件一致如 `path: String`）。`Event::job()` 加 3 臂返回对应 `job`。
+- `job.rs::Book::record`：加 `DubProgress`（running 阶段记录，可存 stage/fraction 或保持 running，参考 `SpeechProgress`/`ExportProgress`）、`DubDone` → 完成态、`DubFailed` → 按 error.code == Cancelled 判 Cancelled 否则 Failed（参考现有 `*Failed` 臂）。
+- `lib.rs`：`Api` 结构体加 `dub: Arc<concat_dub::Dub>` 字段与构造（`Api::new` / 现有初始化处，参考 `speech` 字段）；`API::run` 的 match 加 3 臂：`dub.run` → `self.dub_run(request, started?)`（参照 `speak`/`transcribe`：先校验；`let root = req.work_root.clone().map(PathBuf::from).unwrap_or_else(|| dirs.data.join("dubbing"))` 需要拿 `AppDirs`/`self.dirs` 按现有 `lib.rs` 获取方式，参考 `download_model`/`speak` 里如何获取 `dirs`；`self.writable(&root)?`；校验 source 非空、本地存在或 http(s)://、`coverTheme` in 4 值、`coverRatios` in 4 比例、`forceStage` 合法集合，非法 `ApiError::invalid(...)` 列出合法值；`preflight` 失败 `ApiError::failed(msg)`；然后 `self.jobs.mint()` + `Started { job, path: String::new(), output: String::new() }`；调用 `self.dub.spawn(...)` 在后台线程/调度器跑，回调里构造 `Event::DubProgress/DubDone/DubFailed` 并通过现有事件发射通道（`self.events`/`Event` 回调，参考 `speak` 的 `background`/`self.emit` 写法）发出；`SingleFlight` busy 映射 `ErrorCode::Busy`）；`dub.cancel` → `jobs.reap`/`jobs.find(job)`（同 `cancel_reading` `lib.rs:1770-1782`：找不到返回 `NotFound("no job {job} is running")`）+ `self.dub.cancel()`；`dub.bundle` → 同步校验 `workdir` 存在、`preflight`、`concat_dub::bundle(...)` 失败 `ApiError::failed`，成功 `Done`/`Written { path }`（按 `contract.rs`/finish reply 约定；若没有 `Written` 变体，参考现有 `Response` 变体如 `Written` 或 `Done` 选可用者并登记 `reply_schema`）。
+  * `CAPABILITIES` 常量加 `"dub"`（如该列表用于 `version`/能力枚举，照现有格式）。
+  * 注意 `Api::dispatch` 需要的错误类型构造器：`ApiError::invalid/failed/busy/not_found/refused` 具体名字以 `message.rs` 现有实现为准。
+- `contract.rs::reply_schema`：加三条：`"dub.run" => <Started 的 reply schema>`、`"dub.cancel" => <Done 或相应>`、`"dub.bundle" => <Written/Done 相应>`（照 `speak`/`transcribe`/`models.download` 的写法；每方法必须有 reply，测试会强制）。
+- 测试：在 `concat-api` 现有测试风格下加最小测试（若已有 dispatch/contract 测试自动覆盖新方法 reply；加一个 `dub.run` 非法参数（`coverTheme: "neon"` 或空 source）返回 Invalid 的用例，避免触发真实子进程；`dub.cancel` 未知 job 返回 NotFound 的用例也可）。避免真实起 `uv`。
+
+** D4 concat-mcp 工具与文档
+
+- `src/crates/concat-mcp/src/tools.rs`：`catalogue()` 加 5 个 `Tool`：`dub_start`（`Action::Method { method: "dub.run", reply: Raw }`，非只读非幂等，description 说明参数默认值/返回 job 并指向 `dub_wait`/`dub_status`）、`dub_status`（`Method { method: "export.status", reply: Raw }`，只读幂等）、`dub_cancel`（`Method { method: "dub.cancel", reply: Raw }`，破坏性）、`dub_bundle`（`Method { method: "dub.bundle", reply: Raw }`，非只读）、`dub_wait`（新 `Action::DubWait`，仿 `ExportWait`：input schema 在 `export.status` schema 上加 `timeoutSeconds`（默认 60、上限 600），`run` 循环调 `export.status` 直到 `JobState` 完成/失败/取消或超时，进度按 dub 阶段表折算（参考 `stage_place`/`STAGES` 写法；可给 dub 一个并行阶段表）并调用 MCP progress；client 取消时返回 "stopped waiting; the dubbing goes on"）。具体 `Action` 变体/`input_schema`/`run`/`Toolbox` 测试按现有 `ExportWait` 代码照改，不要手写 arguments schema。
+- 测试：更新 `tools.rs` 的 catalogue/sample arguments 测试，加入 5 个工具样例使构建 `Request` 与 schema 校验通过；`Toolbox::new()` 不 panic。
+- `docs/MCP.md`：工具表加一行 `Dubbing | dub_start, dub_status, dub_wait, dub_cancel, dub_bundle`（照现有表格格式）；`src/README.md` 的 crate 表若存在，加 `concat-dub` 一行并简述职责。
+
+** D5 漂移与边界
+
+- `Request`/`Event` 变体只追加枚举末尾，不重排/不改既有变体名；MCP 工具只加不改名；`contract.rs` 只加 3 行（LIMITED 注册点 20 行余量注意）；`src/Cargo.toml` 只加 member 与 workspace dep 两行（LIMITED）；M1 不碰 `panes/mod.rs`、`concat-doc`、`concat-export`、`models/manifest.toml`。
+- 不改 `tools/videodub` 既有默认行为；所有新参数都有默认值。
+
+** D6 并行与独占文件
+
+四条叶子串行（编号顺序执行，第 2 条依赖第 1 条产物、第 3 条依赖第 2 条 crate API、第 4 条依赖第 3 条 API 方法），不加并行标注。独占写域：
+
+| 任务 | 独占 :FILES: |
+| --- | --- |
+| 1 videodub 事件补丁 | `tools/videodub/dub.py`,`tools/videodub/dubpipe/pipeline.py`,`tools/videodub/README.md`,`tools/videodub/tests/test_pipeline_events.py` |
+| 2 concat-dub crate | `src/crates/concat-dub/**`,`src/Cargo.toml` |
+| 3 concat-api 集成 | `src/crates/concat-api/Cargo.toml`,`src/crates/concat-api/src/message.rs`,`src/crates/concat-api/src/lib.rs`,`src/crates/concat-api/src/job.rs`,`src/crates/concat-api/src/contract.rs` |
+| 4 concat-mcp + 文档 | `src/crates/concat-mcp/src/tools.rs`,`docs/MCP.md`,`src/README.md` |
+
+** D7 验证与已知未覆盖
+
+- L1：`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q` 全绿。
+- L2/L3/L4：优先运行对应 crate 的 `cargo test/check`（Windows 编译环境见 `docs/windows-build.md`：FFMPEG_DIR/LLVM/Skia 等；若环境不可用或构建超时，必须在报告 `Uncovered` 里如实写明，不得伪报通过；至少用 `git diff --check`、代码审阅核对类型/依赖/注册点一致）。
+- 未验证/风险：真实 `uv` 子进程运行与 `taskkill /T /F` 杀 `uv → python → tts_worker` 进程树效果；打包版 Concat 缺少 Python/uv/IndexTTS/LLM 网关/GPU 时仅靠预检句提示；IndexTTS 非商用许可不得捆绑进安装包；`message.rs`/`lib.rs` 上游高频冲突（只追加）。
