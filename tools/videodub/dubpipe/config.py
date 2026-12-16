@@ -27,6 +27,12 @@ MAX_REF_SECONDS = 12.0     # IndexTTS cuts speaker prompt at 15s; stay under
 MAX_SEG_SECONDS = 11.0     # ASR segments longer than this get split before TTS
 MAX_SEG_CHARS = 110
 
+# Cover rendering defaults (kept in sync with covers.py)
+from .covers import COVER_THEMES as COVER_THEME_CHOICES  # noqa: E402
+
+DEFAULT_COVER_THEME = "tech-grid"
+DEFAULT_COVER_RATIOS = ("4:3", "3:4")
+
 
 def _pi_llm() -> dict:
     """Read the local OpenAI-compatible gateway used by the pi agent."""

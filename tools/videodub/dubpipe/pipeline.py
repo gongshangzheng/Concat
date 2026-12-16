@@ -9,13 +9,15 @@ import urllib.parse
 
 from . import assemble as A
 from . import asr as ASR
+from . import covers as CV
 from . import fetch as F
 from . import materials as M
 from . import subtitle as S
 from . import translate as T
 from . import tts as TTS
-from .config import DEFAULT_EMO_ALPHA, DEFAULT_LANG, WHISPER_MODEL, WORK
-from .utils import read_json
+from .config import (DEFAULT_COVER_RATIOS, DEFAULT_COVER_THEME, DEFAULT_EMO_ALPHA, DEFAULT_LANG,
+                     WHISPER_MODEL, WORK)
+from .utils import read_json, write_json
 
 
 def workdir_for(source: str, work_root: pathlib.Path) -> pathlib.Path:
@@ -34,6 +36,8 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         src_lang: str | None = None, asr_model: str = WHISPER_MODEL, emo_alpha: float = DEFAULT_EMO_ALPHA,
         bgm_gain: float = 0.45, use_bgm: bool = True, burn_sub: bool = False,
         cookies_from_browser: str | None = None, cover_time: float | None = None,
+        cover_theme: str = DEFAULT_COVER_THEME,
+        cover_ratios: tuple[str, ...] | list[str] = DEFAULT_COVER_RATIOS,
         no_materials: bool = False, force: bool = False, force_stage: dict | None = None,
         max_segments: int | None = None, max_height: int = 1080) -> dict:
     work_root = work_root or WORK
@@ -73,10 +77,45 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         final = step("burn", lambda: S.burn_subtitles(workdir, pathlib.Path(subs["zh"])))
 
     mats = {}
+    covers_info: list[dict] = []
+    cover_frames: dict = {}
+    cover_warning: str | None = None
     if not no_materials:
         mats = step("materials", lambda: M.generate_materials(workdir, cover_time=cover_time,
                                                               force=force or fs.get("materials", False)))
 
+        def _covers():
+            nonlocal mats, covers_info, cover_frames, cover_warning
+            mats_path = workdir / "06_materials.json"
+            mat_data = read_json(mats_path, {}) or (mats if isinstance(mats, dict) else {})
+            title = str(mat_data.get("title") or meta.get("title") or "").strip() or "视频"
+            if not meta.get("has_video"):
+                cover_warning = "source has no video track; skipping cover rendering"
+                print(f"[covers] warning: {cover_warning}", flush=True)
+                covers_info = []
+                cover_frames = {}
+                return []
+            media_path = workdir / meta["media"]
+            duration = float(meta.get("duration") or 0.0)
+            frame_path, frame_meta = CV.select_cover_frame(media_path, duration, workdir=workdir)
+            cover_frames = dict(frame_meta or {})
+            results = CV.render_covers(frame_path, workdir, title=title,
+                                       ratios=tuple(cover_ratios), theme=cover_theme)
+            covers_info = list(results or [])
+            return covers_info
+
+        step("covers", _covers)
+
+        mats_path = workdir / "06_materials.json"
+        mat_out = read_json(mats_path, {}) or (mats if isinstance(mats, dict) else {})
+        mat_out["covers"] = covers_info
+        mat_out["cover_frames"] = cover_frames
+        cover_43 = workdir / "cover_4x3.png"
+        mat_out["cover"] = str(cover_43) if cover_43.exists() else ""
+        write_json(mats_path, mat_out)
+        mats = mat_out
+
+    summary_covers = [dict(c) for c in covers_info]
     summary = {
         "workdir": str(workdir),
         "title": meta["title"],
@@ -84,11 +123,13 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         "mix": str(workdir / "05_mix.wav"),
         "subtitles": subs,
         "materials": mats,
+        "covers": summary_covers,
+        "cover_frames": cover_frames,
+        "cover_warning": cover_warning,
         "segments": len(index),
         "tts_failed": [i["id"] for i in index if not i.get("exists") or i.get("error")],
         "timings": timings,
     }
-    from .utils import write_json
     write_json(workdir / "summary.json", summary)
     print("\n=== DONE ===", flush=True)
     print(f"final     : {summary['final']}", flush=True)
@@ -96,5 +137,7 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
     if mats:
         print(f"cover     : {mats.get('cover','')}", flush=True)
         print(f"title     : {mats.get('title','')}", flush=True)
+    if cover_warning:
+        print(f"warning   : {cover_warning}", flush=True)
     print(f"timings   : {timings}", flush=True)
     return summary

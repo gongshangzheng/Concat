@@ -5,8 +5,8 @@ import json
 import pathlib
 import re
 
-from .config import FFMPEG, llm_config
-from .utils import ffprobe_duration, read_json, run, write_json
+from .config import llm_config
+from .utils import read_json, write_json
 
 PROMPTS_DIR = pathlib.Path(__file__).resolve().parent / "prompts"
 
@@ -183,9 +183,8 @@ def _normalize(data: dict, meta: dict, source_link: str) -> dict:
 def generate_materials(workdir: pathlib.Path, cover_time: float | None = None, force: bool = False) -> dict:
     out_path = workdir / "06_materials.json"
     cached = read_json(out_path)
-    if cached and not force:
-        if "douyin" in cached or pathlib.Path(str(cached.get("cover") or "")).exists():
-            return cached
+    if cached and not force and "douyin" in cached:
+        return cached
 
     meta = read_json(workdir / "00_meta.json", {}) or {}
     tr = read_json(workdir / "03_translate.json", {}) or {}
@@ -208,20 +207,11 @@ def generate_materials(workdir: pathlib.Path, cover_time: float | None = None, f
         print(f"[materials] LLM failed ({e}); using fallback text", flush=True)
         data = _fallback_data(meta, source_link)
 
-    # ---- cover (legacy cover.jpg; replaced in a later task) ----
-    cover = None
-    title_line = data["title"]
-    if meta.get("has_video"):
-        dur = float(meta.get("duration") or ffprobe_duration(workdir / meta["media"]))
-        t = cover_time if cover_time is not None else max(0.5, min(dur - 0.5, dur * 0.12))
-        frame = workdir / "cover_frame.png"
-        run([FFMPEG, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", workdir / meta["media"], "-frames:v", "1", frame])
-        cover = _render_cover(frame, title_line, workdir / "cover.jpg")
-
+    # Covers are rendered by the pipeline's covers stage (dubpipe/covers.py);
+    # the legacy cover.jpg template above is kept unused for reference only.
     out = {
         **data,
         "copy_sources": prompt_sources(),
-        "cover": str(cover) if cover else "",
         "cover_time": cover_time,
     }
     write_json(out_path, out)

@@ -6,8 +6,9 @@ import argparse
 import pathlib
 import sys
 
-from dubpipe import pipeline
-from dubpipe.config import DEFAULT_EMO_ALPHA, DEFAULT_LANG, WORK, WHISPER_MODEL
+from dubpipe import covers, pipeline
+from dubpipe.config import (COVER_THEME_CHOICES, DEFAULT_COVER_RATIOS, DEFAULT_COVER_THEME,
+                            DEFAULT_EMO_ALPHA, DEFAULT_LANG, WORK, WHISPER_MODEL)
 
 
 def main(argv=None):
@@ -26,12 +27,25 @@ def main(argv=None):
     r.add_argument("--burn-sub", action="store_true", help="burn Chinese subtitles into the video")
     r.add_argument("--cookies-from-browser", default=None, help="yt-dlp cookies, e.g. chrome / edge")
     r.add_argument("--cover-time", type=float, default=None, help="seconds of frame used for cover")
+    r.add_argument("--cover-theme", default=DEFAULT_COVER_THEME,
+                   help=f"cover theme: {', '.join(COVER_THEME_CHOICES)} (default: {DEFAULT_COVER_THEME})")
+    r.add_argument("--cover-ratios", default=",".join(DEFAULT_COVER_RATIOS),
+                   help=f"comma-separated cover ratios: {', '.join(covers.COVER_RATIOS)} (default: {','.join(DEFAULT_COVER_RATIOS)})")
     r.add_argument("--no-materials", action="store_true", help="skip title/description/cover generation")
     r.add_argument("--max-segments", type=int, default=None, help="only synthesize the first N segments")
     r.add_argument("--max-height", type=int, default=1080, help="max download height")
     r.add_argument("--force", action="store_true", help="ignore all caches")
     r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,translate,tts,assemble,mux,materials")
     a = ap.parse_args(argv)
+
+    if a.cover_theme not in COVER_THEME_CHOICES:
+        ap.error(f"invalid --cover-theme {a.cover_theme!r}; valid themes: {', '.join(COVER_THEME_CHOICES)}")
+    cover_ratios = tuple(s.strip() for s in a.cover_ratios.split(",") if s.strip())
+    if not cover_ratios:
+        ap.error(f"invalid --cover-ratios {a.cover_ratios!r}; valid ratios: {', '.join(covers.COVER_RATIOS)}")
+    for ratio in cover_ratios:
+        if ratio not in covers.COVER_RATIOS:
+            ap.error(f"invalid --cover-ratios value {ratio!r}; valid ratios: {', '.join(covers.COVER_RATIOS)}")
 
     fs = {s.strip(): True for s in a.force_stage.split(",") if s.strip()}
     try:
@@ -40,6 +54,7 @@ def main(argv=None):
             lang=a.lang, src_lang=a.src_lang, asr_model=a.asr_model, emo_alpha=a.emo_alpha,
             bgm_gain=a.bgm_gain, use_bgm=not a.no_bgm, burn_sub=a.burn_sub,
             cookies_from_browser=a.cookies_from_browser, cover_time=a.cover_time,
+            cover_theme=a.cover_theme, cover_ratios=cover_ratios,
             no_materials=a.no_materials, force=a.force, force_stage=fs,
             max_segments=a.max_segments, max_height=a.max_height,
         )
