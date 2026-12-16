@@ -1,0 +1,75 @@
+#+TITLE: Design — 分段修复阶段（segment_fix）落点与接口
+
+* 目标与约束
+
+在 `tools/videodub` 的 `asr` 与 `translate` 之间插入 `fix` 阶段：一次 LLM 文本调用审阅 ASR 分段，只允许 `merge`（合并相邻碎段）与 `split`（按原文子串拆分长段），由代码用词级时间戳重算时间并校验；任何失败不得中断管线。不改 `src/**`、不改其他阶段行为；纯离线单测（mock LLM）。
+
+* 现有代码事实（2026-12-16 主 checkout 核实）
+
+- `dubpipe/asr.py::_split_by_words` 产出 `{"start","end","text"}`，词级 `all_words`（`{s,e,w}`）在切段后即丢弃；`transcribe()` 写 `02_asr.json` 的 `segments` 只含 `id/start/end/text`。
+- `dubpipe/translate.py::translate(workdir)` 固定读 `02_asr.json` 的 `segments`，写 `03_translate.json`。
+- `dubpipe/pipeline.py::run` 的步骤顺序：`fetch → asr → translate → tts → assemble → subtitles → burn? → materials → covers?`，每步 `step(name, fn)` 计时并记 `timings`；`force_stage` 的键按阶段名透传。
+- 现有测试通过 monkeypatch 各阶段函数（如 `tests/test_pipeline_cover_wiring.py::_install_stubs`）跑离线管线；新增阶段后这些测试必须同步打桩，否则会真实调用 `fix_segments` 因缺 `02_asr.json` 失败。
+
+* 决策
+
+** D1 文件与接口
+
+- 改 `dubpipe/asr.py`：`_split_by_words` 返回的每段附 `"words": list(cur)`；`transcribe()` 的输出 segment 增加 `"words": [{"s": round(float(w["s"]),3), "e": round(float(w["e"]),3), "w": w["w"]}, ...]`（其它字段不变，`text` 仍为 `re.sub(r"\s+"," ",...)` 归一后的文本）。
+- 新增 `dubpipe/segment_fix.py`：
+  * `SYSTEM_PROMPT`（中文）：说明你是视频字幕/配音的分段校对器；输入 `[{"id","start","end","text"}]`；只在明确需要时给出操作：`merge` 合并相邻整数 id 的碎段/半句（合并后 ≤12 秒且 ≤110 字符），`split` 把过长或断在从句中间的段按原文拆成 2–3 段（parts 去掉空白拼接后必须等于原段去空白文本，只切分不改字）；不要为了改而改；只输出 JSON：`{"operations":[{"op":"merge","ids":[1,2]},{"op":"split","id":3,"parts":["...","..."]}]}`，没有问题时 `{"operations":[]}`。
+  * `_parse_json_reply(text)`：剥 ```json 围栏后截取首 `{` 到末 `}` 的 JSON，失败抛 `ValueError`。
+  * `_chat_ops(segments) -> list[dict]`：用 `from .config import llm_config` + `openai.OpenAI(base_url, api_key, timeout=120, max_retries=1)`，`model=cfg["model"]`，`temperature=0.1`，messages=[system, user(JSON 段列表 + 说明)]；返回 `data["operations"]`（list），否则抛 `ValueError`。模块级函数名 `_chat_ops` 便于测试 monkeypatch。
+  * `apply_operations(segments, operations) -> (list[dict], list[str])`（纯函数，离线可测）：
+    - 输入段按现有 `id`（假定 0..n-1 连续；否则按索引映射）。
+    - `merge`: `ids` 为整数列表、长度 ≥2、严格递增连续（如 `[1,2]` 或 `[1,2,3]`）、id 都存在、未与其它操作冲突；合并时长 `segments[last].end - segments[first].start` MUST ≤ 12.0，文本 `" ".join(texts)` 长度 ≤ 110；非法（不连续/超长/超时/与已接受操作重叠）→ 忽略并 `warnings.append("merge ... ignored: reason")`。合法合并段：`start=first.start, end=last.end, text=" ".join(texts)`。
+    - `split`: `id` 存在、未被合并占用、`parts` 为 ≥2 个非空字符串；`re.sub(r"\s+","", "".join(parts)) == re.sub(r"\s+","", seg["text"])` 否则忽略并 warning；边界按 `parts` 前 k 个的 squash 字符数计算；该段有非空 `words` 时，把 `words` 各自 `w` squash 后累加到词边界，要求每个边界恰好落在词边界上（否则忽略并 warning），子段边界时间 = 前一段最后词的 `e` / 后一段首词的 `s`（对应边界时间取该词边界 `e`）；无 `words` 时按 `start + (end-start)*k/total_len` 比例分配；首子段 `start=seg.start`，末子段 `end=seg.end`，中间边界保证 `>= seg.start + 0.05` 且单调；每个子段 `start<end`。
+    - 输出：按原 id 顺序遍历，合并组在首 id 处输出一段并跳过其余成员；被拆分的 id 输出其子段；其余原样输出。全部重新编号 `id=0..m-1`，仅保留 `id/start/end/text`（时间 round 3）。`warnings` 收集所有被忽略的操作原因。
+  * `fix_segments(workdir, *, force: bool = False, use_llm: bool = True) -> dict`：
+    - 缓存：`workdir/02_segments.json` 存在且 `not force` → 直接返回。
+    - 读 `workdir/02_asr.json`（缺失抛 `FileNotFoundError("02_asr.json not found")`）。
+    - `base = [{"id","start","end","text", "words"?} ...]` 取自 `02_asr.json`；`language/duration/model` 也拷贝。
+    - `use_llm=False`：`ops=[]`, `llm_error=None`；否则 `try: ops = _chat_ops(base) except Exception as e: ops=[]; llm_error=str(e)`。
+    - `new_segs, warnings = apply_operations(base, ops if isinstance(ops, list) else [])`；若 `llm_error` → `warnings.insert(0, f"LLM 调用失败，保留原分段: {llm_error}")`；`applied = 与原始不同的操作数`：`apply_operations` 返回 `applied_count`（第三元素或外层统计——实现时返回 `(segs, warnings, applied)`）。
+    - 写 `02_segments.json`：`{"language","duration","model","fixed": bool(applied>0 and llm_error is None), "operations_applied": applied, "warnings": warnings, "segments": new_segs}`；打印 `[segment_fix] fixed=... operations=... warnings=...`。
+- 改 `dubpipe/translate.py::translate`：读分段时先 `read_json(workdir / "02_segments.json")`，存在就用它的 `segments`，否则回退 `02_asr.json` 的 `segments`（保持返回结构不变，`source_language` 取 asr 的 `language`）。
+- 改 `dubpipe/pipeline.py::run`：新增参数 `segment_fix: bool = True`；在 `asr` 打印之后、`translate` 之前插入
+  `step("fix", lambda: SF.fix_segments(workdir, force=force or fs.get("fix", False), use_llm=segment_fix))`，打印 `[fix] segments=... fixed=... applied=... warnings=...`；`timings` 自然记录 `fix`；不改变 `summary.json` 既有字段（可加 `segment_fix` 摘要字段 `{"fixed":…, "operations_applied":…, "warnings":[…], "segments":…}`，`summary` 加不加皆可，但不得删既有键）。
+- 改 `dub.py`：`run` 子命令新增 `--no-segment-fix`（`action="store_true"`；`pipeline.run(..., segment_fix=not a.no_segment_fix)`）；`--force-stage` 帮助文本加 `fix`。
+- 改 `README.md`：阶段顺序/产物/选项表补 `fix`、`02_segments.json`、`--no-segment-fix`、`--force-stage fix`。
+
+** D2 失败与边界
+
+- `_chat_ops` 超时 120s、重试 1 次；失败只进 warning，不重试人工。
+- `apply_operations` 不做模糊纠错：不合规的 ops 直接忽略（记 warning），不猜。
+- `02_segments.json` 在 `--no-segment-fix`、LLM 失败、LLM 空 ops 时都会写出（`fixed=false` 或 applied=0），回退可诊断。
+- 不在本变更处理「跨说话人合并」「翻译文本重分段」；留待后续。
+
+** D3 测试
+
+- `tests/test_segment_fix.py`（离线，monkeypatch `segment_fix._chat_ops`，不联网不加载模型）：
+  1. merge 合法：2 段合并时间/文本/`fixed=true`/`operations_applied=1`/id 连续重编号；
+  2. merge 非法：不连续 ids 或 >12s 或 >110 字被忽略并出现在 `warnings`，其他合法 op 照常；
+  3. split with words：构造带 `words` 的 15s 段 + `parts`，断言边界时间来自词边界、`start<end` 单调、文本一致、无 `words` 保留在输出（输出只含 id/start/end/text）；
+  4. split without words：按字符比例分配时间；
+  5. split 非法（parts 拼接 != 原文，或边界落在词中间）被忽略并 warning；
+  6. `_chat_ops` 抛异常 → `02_segments.json` 写出原分段重编号、`fixed=false`、`operations_applied=0`、warnings 含失败原因，且不抛异常；
+  7. 缓存命中：第二次调用（不 force）不再调用 `_chat_ops`；`force=True` 会重调；
+  8. `use_llm=False` 不调 `_chat_ops` 且写出直拷贝（`fixed=false`）；缺 `02_asr.json` 抛 `FileNotFoundError`；
+  9. `_parse_json_reply` 处理 ```json 围栏与前后废话。
+- `tests/test_pipeline_segment_fix.py` + 调整 `tests/test_pipeline_cover_wiring.py`/`tests/test_contract.py` 的 `_install_stubs` 增加 `segment_fix_mod.fix_segments` 轻量 stub（返回 `{"segments":[...],"fixed":False,"operations_applied":0,"warnings":[],"language":"en","duration":2.0,"model":"stub"}`），断言：pipeline step 顺序 `asr → fix → translate`、`segment_fix=False` 透传 `use_llm=False`、`--force-stage fix` 透传 force、`downstream translate` 用 `02_segments.json` 的分段（monkeypatch LLM 返回值检查 prompt/结果条数）。
+- 验收命令：`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q`（当前 42 项，应全绿 + 新增）。
+
+** D4 落点与并行
+
+两条叶子串行（第 2 条依赖第 1 条的模块接口），不加并行标注。独占文件：
+
+| 任务 | 独占 :FILES: |
+| --- | --- |
+| 1 | `tools/videodub/dubpipe/asr.py`,`tools/videodub/dubpipe/segment_fix.py`,`tools/videodub/tests/test_segment_fix.py` |
+| 2 | `tools/videodub/dubpipe/pipeline.py`,`tools/videodub/dubpipe/translate.py`,`tools/videodub/dub.py`,`tools/videodub/README.md`,`tools/videodub/tests/test_pipeline_segment_fix.py`,`tools/videodub/tests/test_pipeline_cover_wiring.py`,`tools/videodub/tests/test_contract.py` |
+
+* Open Questions
+
+- 是否在 `06_materials`/字幕换行里利用修复后的分段信息做更细排版：本轮不做。
+- 分段修复目前整段列表一次喂给 LLM（数百段时 token 偏多）；如真实长视频发现超限，再拆块并处理跨块边界（后续 change）。

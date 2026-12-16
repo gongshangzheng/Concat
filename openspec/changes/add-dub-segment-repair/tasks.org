@@ -1,0 +1,45 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO 保留 ASR 词级时间并实现 segment_fix 分段修复模块
+:PROPERTIES:
+:ID: 7978330d-1596-49ff-b787-e8fa590aea03
+:FILES: tools/videodub/dubpipe/asr.py,tools/videodub/dubpipe/segment_fix.py,tools/videodub/tests/test_segment_fix.py
+:RESOURCES: worktree/videodub
+:END:
+
+先读 `openspec/changes/add-dub-segment-repair/design.org`（D1/D2/D3）与 `specs/concat-dub-toolchain/spec.org`（「LLM 分段修复」），在 `tools/videodub` 下完成模块层改动：
+
+1. `dubpipe/asr.py`：`_split_by_words` 为每段附 `"words": list(cur)`；`transcribe()` 输出 segment 增加 `"words": [{"s": round(s,3), "e": round(e,3), "w": w}, ...]`；其余切段逻辑/字段不动。
+2. 新建 `dubpipe/segment_fix.py`：按 design D1 实现 `SYSTEM_PROMPT`、`_parse_json_reply`、`_chat_ops(segments)`、`apply_operations(segments, operations) -> (segs, warnings, applied)`、`fix_segments(workdir, *, force=False, use_llm=True) -> dict`；实现 merge/split 的校验与时间重算（有 `words` 用词边界时间，无 `words` 按字符比例），失败回退写原分段并 `fixed=false`；写 `02_segments.json`（含 language/duration/model/fixed/operations_applied/warnings/segments，segments 仅 id/start/end/text 重新编号）。
+3. 新建 `tests/test_segment_fix.py`（离线，monkeypatch `segment_fix._chat_ops`）覆盖 design D3 的第 1–9 条。
+
+约束：只写 `:FILES:` 三个文件；不碰 `pipeline.py`/`translate.py`/`dub.py`/`README.md`/其它测试；不加依赖、不联网。不要运行 `openspec` 命令、不要 push。完成后在 worktree 根执行 `git add tools/videodub && git commit -s -m "tools/videodub: word timings and LLM segment repair module"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_segment_fix.py tests/test_imports.py` 全绿；`tests/test_segment_fix.py` 覆盖合法 merge、非法 merge、带 words 的 split、无 words 的 split、非法 split、LLM 异常回退、缓存与 force、`use_llm=False`、缺 `02_asr.json`、`_parse_json_reply`。
+
+* TODO 把分段修复接入 pipeline/translate/CLI 并补文档与测试
+:PROPERTIES:
+:ID: c0a52f32-7eb8-4a01-8495-dc172112b301
+:FILES: tools/videodub/dubpipe/pipeline.py,tools/videodub/dubpipe/translate.py,tools/videodub/dub.py,tools/videodub/README.md,tools/videodub/tests/test_pipeline_segment_fix.py,tools/videodub/tests/test_pipeline_cover_wiring.py,tools/videodub/tests/test_contract.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 7978330d-1596-49ff-b787-e8fa590aea03
+:END:
+
+先读 `openspec/changes/add-dub-segment-repair/design.org`（D1 接入点、D3 测试）与已合并的 `dubpipe/segment_fix.py`。
+
+1. `dubpipe/pipeline.py::run` 新增参数 `segment_fix: bool = True`，在 `asr` 之后、`translate` 之前插入 `step("fix", lambda: SF.fix_segments(workdir, force=force or fs.get("fix", False), use_llm=segment_fix))`（`from . import segment_fix as SF`），打印 `[fix] segments=... fixed=... operations_applied=... warnings=...`；保留既有 `summary.json` 键（可加 `segment_fix` 摘要）。
+2. `dubpipe/translate.py::translate`：优先读 `workdir/02_segments.json` 的 `segments`，不存在时回退 `02_asr.json`。
+3. `dub.py`：`run` 新增 `--no-segment-fix`（`action="store_true"`，透传 `segment_fix=not a.no_segment_fix`）；`--force-stage` 帮助文本加入 `fix`。
+4. `README.md`：阶段顺序补 `fix`（asr → fix → translate）、产物补 `02_segments.json`、选项表补 `--no-segment-fix` 与 `--force-stage fix`。
+5. 新增 `tests/test_pipeline_segment_fix.py`：按 design D3 断言 step 顺序 `asr → fix → translate`、`segment_fix=False` 透传 `use_llm=False`、`--force-stage fix` 触发 `force=True` 给 `fix_segments`、translate 使用 `02_segments.json` 分段（monkeypatch LLM）；并更新 `tests/test_pipeline_cover_wiring.py` 与 `tests/test_contract.py` 的既有管线 stub（增加 `segment_fix_mod.fix_segments` 轻量 stub 返回约定 dict），保证全量测试不回归。
+
+约束：只写 `:FILES:` 七个文件；不改 `asr.py`/`segment_fix.py`/`covers.py` 等；不加依赖、不联网。不要运行 `openspec` 命令、不要 push。完成后 `git add tools/videodub && git commit -s -m "tools/videodub: wire LLM segment repair into pipeline and CLI"`，保持 tracked 工作树干净；最后按 `Conclusion / Evidence / Uncovered` 三行汇报。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q` 全绿（既有 42 项全部不回归 + 新增 `tests/test_pipeline_segment_fix.py`）；`uv run --directory tools/videodub python dub.py run --help` 含 `--no-segment-fix`；README 含 `fix`、`02_segments.json`、`--no-segment-fix`。

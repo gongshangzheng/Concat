@@ -1,0 +1,31 @@
+#+TITLE: Proposal — 在切段之后、翻译之前加一道 LLM 分段修复
+
+* Why
+
+`tools/videodub/dubpipe/asr.py::_split_by_words` 现在只按字符数（`MAX_SEG_CHARS=110`）、时长（`MAX_SEG_SECONDS=11.0`）和句读符号做机械切分，不看语义：英文长句容易断在从句/介词短语中间，出现「前半句 + 残句」；也可能出现很短的碎片段单独成段。切出的段是后续翻译、配音、字幕共同的上游粒度，切得不好会一路传到译文、配音节奏和字幕换行。
+
+在这个位置加一道纯文本 LLM 审段的成本很低（一次 JSON 调用、无新模型、不动 GPU），却能把最明显的断句问题在进入翻译前修掉。
+
+* What Changes
+
+1. `asr.py` 在输出 `02_asr.json` 的每段里保留词级时间戳 `words: [{s, e, w}, …]`（现在算完就丢），供后续重算时间。
+2. 新增 `dubpipe/segment_fix.py` 与阶段 `fix`（在 `asr` 之后、`translate` 之前）：读 `02_asr.json`，把分段列表交给 LLM 审阅，LLM 只能返回 `merge`（合并相邻整数 id 的碎段，限制总时长 ≤12s、总长 ≤110 字符）和 `split`（把一个过长的段按原文子串拆开，子串拼接必须等于原文）两类操作；代码校验并应用操作，合并取首段 start / 末段 end，拆分用 `words` 词级时间按字符边界重算，没有 `words` 时按字符比例分配；结果写 `02_segments.json`（含 `fixed`、`operations_applied`、警告列表）。
+3. 失败回退：LLM 调用失败、返回非法 JSON 或操作不合法时，不中断管线——写回原分段并 `fixed: false`，打印 warning。
+4. `translate.py` 优先读 `02_segments.json`（不存在时仍读 `02_asr.json`）；`pipeline.run` 增加阶段 `fix`，`--force-stage fix` 可重跑；CLI 新增 `--no-segment-fix`（跳过 LLM，写直拷贝的 `02_segments.json` 且 `fixed: false`）。
+5. README 更新阶段清单 / 选项 / 产物。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：新增 Requirement「LLM 分段修复」。
+
+* Impact
+
+- 只改 `tools/videodub/**`（`asr.py`、新增 `segment_fix.py`、`translate.py`、`pipeline.py`、`dub.py`、`README.md`、新增/调整测试）；不碰 `src/**`、`models/manifest.toml`、`assets/**` 与其它 openspec 文件。
+- 新产物 `02_segments.json`；`translate`/`tts`/`subtitle`/`covers` 等下游沿用既有分段结构，不新增字段依赖。
+- 依赖既有 OpenAI 兼容网关（`llm_config()`）；LLM 不可用时管线照常跑（只是分段不修）。

@@ -1,0 +1,3 @@
+schema: spec-driven-org
+created: 2026-12-16
+goal: 在 videodub 管线中，ASR 切段之后、翻译之前增加 LLM 分段修复阶段：检查并合并/拆分切得不好的段，保留词级时间戳重算时间，失败回退原分段
