@@ -41,9 +41,11 @@ pub struct Preflight {
 pub struct DubRequest {
     /// Source media path or supported URL (e.g. YouTube, Bilibili).
     pub source: String,
-    /// Trusted working root; runs use fresh directories and do not reuse stage caches.
-    /// Concurrent modification of this root by another process is not protected against.
+    /// Trusted working root. Concurrent hostile modification is not protected against.
     pub work_root: PathBuf,
+    /// Existing run directory to resume, confined to work_root and free of links.
+    #[serde(default)]
+    pub resume_workdir: Option<PathBuf>,
     /// Target language code (e.g. "ZH", "EN", "JA").
     #[serde(default)]
     pub lang: Option<String>,
@@ -272,15 +274,37 @@ fn verify_project_dir(path: &Path) -> bool {
     path.join("dub.py").is_file() && path.join("pyproject.toml").is_file()
 }
 
+/// Converts a verified internal path to the ordinary Windows spelling expected by
+/// Python, PowerShell and ffmpeg. Boundary checks keep using the canonical path.
+fn argv_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let verbatim: Vec<u16> = "\\\\?\\".encode_utf16().collect();
+        if wide.starts_with(&verbatim) {
+            let unc: Vec<u16> = "\\\\?\\UNC\\".encode_utf16().collect();
+            if wide.starts_with(&unc) {
+                let mut normal: Vec<u16> = "\\\\".encode_utf16().collect();
+                normal.extend_from_slice(&wide[unc.len()..]);
+                return PathBuf::from(OsString::from_wide(&normal));
+            }
+            return PathBuf::from(OsString::from_wide(&wide[verbatim.len()..]));
+        }
+    }
+    path.to_owned()
+}
+
 /// Builds the argument list for `dub.py run` given a request and events file path.
 pub fn build_run_args(req: &DubRequest, events_file: &Path) -> Vec<String> {
     let mut args = vec![
         "run".to_string(),
         req.source.clone(),
         "--work-root".to_string(),
-        req.work_root.to_string_lossy().to_string(),
+        argv_path(&req.work_root).to_string_lossy().to_string(),
         "--events".to_string(),
-        events_file.to_string_lossy().to_string(),
+        argv_path(events_file).to_string_lossy().to_string(),
     ];
 
     if let Some(ref lang) = req.lang {
@@ -358,7 +382,7 @@ pub fn build_run_args(req: &DubRequest, events_file: &Path) -> Vec<String> {
 pub fn build_bundle_args(workdir: &Path) -> Vec<String> {
     vec![
         "export-bundle".to_string(),
-        workdir.to_string_lossy().to_string(),
+        argv_path(workdir).to_string_lossy().to_string(),
     ]
 }
 
@@ -433,11 +457,11 @@ fn read_summary(work_root: &Path, expected_workdir: &Path, events: &Events) -> R
 }
 
 fn dub_command(uv_exe: &Path, project: &Path) -> Command {
-    let mut cmd = quiet_command(uv_exe);
+    let mut cmd = quiet_command(argv_path(uv_exe));
     cmd.args(["run", "--directory"])
-        .arg(project)
+        .arg(argv_path(project))
         .args(["python", "dub.py"])
-        .current_dir(project)
+        .current_dir(argv_path(project))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -446,6 +470,63 @@ fn dub_command(uv_exe: &Path, project: &Path) -> Command {
     cmd
 }
 
+// Windows 8+ supports nested jobs, so assigning a suspended child works even
+// when Concat itself runs inside a job. If binding is refused, the child is
+// terminated instead of being left running outside our cancellation control.
+#[cfg(windows)]
+mod windows_job {
+    use super::*;
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    type Handle = *mut c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(a: Handle, name: *const u16) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, code: u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn QueryInformationJobObject(job: Handle, class: u32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" { fn NtResumeProcess(process: Handle) -> i32; }
+    pub struct Job(Handle);
+    unsafe impl Send for Job {}
+    impl Job {
+        pub fn bind(child: &mut Child) -> Result<Self, String> {
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if job.is_null() { let _ = child.kill(); let _ = child.wait(); return Err(format!("create Job Object: {}", io::Error::last_os_error())); }
+                let result = Self(job);
+                if AssignProcessToJobObject(job, child.as_raw_handle() as Handle) == 0 {
+                    let error = io::Error::last_os_error(); let _ = child.kill(); let _ = child.wait();
+                    return Err(format!("cannot bind process to Job Object (nested job refused?): {error}"));
+                }
+                if NtResumeProcess(child.as_raw_handle() as Handle) < 0 {
+                    let _ = TerminateJobObject(job, 1); let _ = child.wait();
+                    return Err("cannot resume Job Object process".into());
+                }
+                Ok(result)
+            }
+        }
+        pub fn terminate(&self) -> Result<(), String> {
+            if unsafe { TerminateJobObject(self.0, 1) } == 0 { return Err(format!("terminate Job Object: {}", io::Error::last_os_error())); }
+            self.wait_empty()
+        }
+        pub fn is_empty(&self) -> Result<bool, String> {
+            #[repr(C)] struct Accounting { total_user: i64, total_kernel: i64, period_user: i64, period_kernel: i64, faults: u32, total: u32, active: u32, terminated: u32 }
+            let mut info: Accounting = unsafe { std::mem::zeroed() };
+            if unsafe { QueryInformationJobObject(self.0, 1, &mut info as *mut _ as Handle, std::mem::size_of::<Accounting>() as u32, std::ptr::null_mut()) } == 0 { return Err(format!("query Job Object: {}", io::Error::last_os_error())); }
+            Ok(info.active == 0)
+        }
+        pub fn wait_empty(&self) -> Result<(), String> {
+            while !self.is_empty()? { thread::sleep(Duration::from_millis(50)); }
+            Ok(())
+        }
+    }
+    impl Drop for Job { fn drop(&mut self) { unsafe { TerminateJobObject(self.0, 1); CloseHandle(self.0); } } }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
 fn kill_process_tree(pid: u32) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -622,7 +703,51 @@ fn confined_directory(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-// Never reuse a directory: existing nested links and another run's summary are untrusted.
+fn resume_directory(root: &Path, requested: &Path) -> Result<(PathBuf, File), String> {
+    let path = absolute(requested).map_err(|e| e.to_string())?;
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir) || c.as_os_str() == "..") {
+        return Err("resume path contains parent component".into());
+    }
+    let work = fs::canonicalize(&path).map_err(|e| format!("invalid resume directory: {e}"))?;
+    if !work.is_dir() || !work.starts_with(root) || work == root {
+        return Err("resume directory is outside work root".into());
+    }
+    fn check(path: &Path) -> Result<(), String> {
+        let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let linked = { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x400 != 0 };
+        #[cfg(not(windows))]
+        let linked = meta.file_type().is_symlink();
+        if linked { return Err(format!("resume contains link: {}", path.display())); }
+        if meta.is_dir() {
+            for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+                check(&entry.map_err(|e| e.to_string())?.path())?;
+            }
+        }
+        Ok(())
+    }
+    let mut parent = path.as_path();
+    loop {
+        let meta = fs::symlink_metadata(parent).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let linked = { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x400 != 0 };
+        #[cfg(not(windows))]
+        let linked = meta.file_type().is_symlink();
+        if linked { return Err("resume path contains link".into()); }
+        if fs::canonicalize(parent).map_err(|e| e.to_string())? == root { break; }
+        parent = parent.parent().ok_or("resume path must be under work root")?;
+    }
+    // Lock outside the run: it must not be replaced by the pipeline.
+    let locks = confined_directory(root, "locks")?;
+    let key = work.to_string_lossy();
+    // Stable FNV-1a; collisions only cause a conservative Busy result.
+    let hash = key.bytes().fold(14695981039346656037u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
+    let lock = File::options().read(true).write(true).create(true).open(locks.join(format!("{hash:016x}.lock"))).map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|e| format!("Busy: resume directory is locked: {e}"))?;
+    check(&work)?;
+    Ok((work, lock))
+}
+
 fn prepare_workdir(root: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
@@ -815,25 +940,39 @@ impl Dub {
         let mut running = self.running.lock().unwrap();
         let job_claim = self.flight.begin("dubbing")?;
         if Path::new(&req.source).is_file() {
-            req.source = absolute(&req.source)
-                .map_err(|e| format!("invalid media path: {e}"))?
-                .to_string_lossy()
-                .into_owned();
+            req.source = argv_path(
+                &absolute(&req.source).map_err(|e| format!("invalid media path: {e}"))?,
+            )
+            .to_string_lossy()
+            .into_owned();
         }
         req.work_root = prepare_root(&req.work_root)?;
-        let workdir = prepare_workdir(&req.work_root)?;
+        let requested = match &req.resume_workdir {
+            Some(path) => path.clone(),
+            None => prepare_workdir(&req.work_root)?,
+        };
+        let (workdir, resume_lock) = resume_directory(&req.work_root, &requested)?;
         let events_file = new_events_file(&req.work_root, &job_id)?;
         let mut cmd = dub_command(&preflight.uv_exe, &preflight.project_dir);
-        cmd.args(build_run_args(&req, &events_file)).arg("--work-dir").arg(&workdir);
+        cmd.args(build_run_args(&req, &events_file))
+            .arg("--work-dir")
+            .arg(argv_path(&workdir));
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
 
-        let child = cmd
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000 | 0x0000_0004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn uv child process: {e}"))?;
+        #[cfg(windows)]
+        let job = windows_job::Job::bind(&mut child)?;
         *running = Some(Running {
             job_id,
             pid: child.id(),
@@ -843,13 +982,21 @@ impl Dub {
 
         let this = Arc::clone(self);
         thread::spawn(move || {
+            let _resume_lock = resume_lock;
             let outcome = this.supervise(
                 child,
                 &req.work_root,
                 &events_file,
                 &workdir,
                 on_progress,
+                #[cfg(windows)]
+                |_| job.terminate(),
+                #[cfg(not(windows))]
                 kill_process_tree,
+                #[cfg(windows)]
+                || job.is_empty(),
+                #[cfg(not(windows))]
+                || Ok(true),
             );
             if let DubOutcome::Failed(error) = &outcome {
                 log::warn!("[videodub] {error}");
@@ -869,6 +1016,7 @@ impl Dub {
         workdir: &Path,
         mut on_progress: impl FnMut(DubStage),
         kill_tree: impl FnOnce(u32) -> Result<(), String>,
+        tree_empty: impl Fn() -> Result<bool, String>,
     ) -> DubOutcome {
         let tail = Arc::new(Mutex::new(Tail::default()));
         let mut logs = Vec::new();
@@ -880,6 +1028,7 @@ impl Dub {
         }
         let mut events = Events::default();
         let mut events_error = None;
+        let mut exited = None;
         let result = loop {
             let mut state = self.running.lock().unwrap();
             let running = state.as_ref().expect("child registered before supervision");
@@ -893,11 +1042,20 @@ impl Dub {
                     Err(error) => DubOutcome::Failed(format!("failed to cancel dubbing: {error}")),
                 });
             }
-            match child.try_wait() {
+            match if let Some(status) = exited { Ok(Some(status)) } else { child.try_wait() } {
                 Ok(None) => drop(state),
                 Ok(Some(status)) => {
-                    *state = None;
-                    break Ok(status);
+                    exited = Some(status);
+                    match tree_empty() {
+                        Ok(true) => { *state = None; break Ok(status); }
+                        Ok(false) => drop(state),
+                        Err(error) => {
+                            let pid = state.take().unwrap().pid;
+                            drop(state);
+                            let stopped = stop_child(&mut child, pid, kill_tree);
+                            break Err(DubOutcome::Failed(format!("failed to query process tree: {error}; cleanup: {stopped:?}")));
+                        }
+                    }
                 }
                 Err(error) => {
                     let pid = state.take().unwrap().pid;
@@ -912,7 +1070,14 @@ impl Dub {
                 }
             }
             if events_error.is_none() {
-                events_error = events.drain(events_file, &mut on_progress).err();
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| events.drain(events_file, &mut on_progress))) {
+                    Ok(result) => events_error = result.err(),
+                    Err(_) => {
+                        let pid = self.running.lock().unwrap().take().unwrap().pid;
+                        let stopped = stop_child(&mut child, pid, kill_tree);
+                        return DubOutcome::Failed(format!("progress callback panicked; cleanup: {stopped:?}"));
+                    }
+                }
             }
             thread::sleep(Duration::from_millis(200));
         };
@@ -925,7 +1090,10 @@ impl Dub {
         for log in logs.into_iter().filter(JoinHandle::is_finished) {
             let _ = log.join();
         }
-        let final_error = events.drain(events_file, &mut on_progress).err();
+        let final_error = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| events.drain(events_file, &mut on_progress))) {
+            Ok(result) => result.err(),
+            Err(_) => return DubOutcome::Failed("progress callback panicked".into()),
+        };
         let status = match result {
             Ok(status) => status,
             Err(outcome) => return outcome,
@@ -991,6 +1159,7 @@ mod tests {
         let req = DubRequest {
             source: "https://example.com/video".to_string(),
             work_root: PathBuf::from("/data/dubbing"),
+            resume_workdir: None,
             lang: Some("ZH".to_string()),
             src_lang: Some("en".to_string()),
             asr_model: Some("large-v3".to_string()),
@@ -1064,6 +1233,53 @@ mod tests {
         let workdir = PathBuf::from("/tmp/work/demo");
         let args = build_bundle_args(&workdir);
         assert_eq!(args, vec!["export-bundle", "/tmp/work/demo"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_argv_paths_strip_verbatim_prefix() {
+        assert_eq!(
+            argv_path(Path::new(r"\\?\C:\data\dubbing")),
+            PathBuf::from(r"C:\data\dubbing")
+        );
+        assert_eq!(
+            argv_path(Path::new(r"\\?\UNC\server\share\dub")),
+            PathBuf::from(r"\\server\share\dub")
+        );
+        let req: DubRequest = serde_json::from_value(serde_json::json!({
+            "source": "https://example.com/video",
+            "workRoot": r"\\?\C:\data\dubbing"
+        }))
+        .unwrap();
+        let events = Path::new(r"\\?\C:\data\dubbing\events\j.jsonl");
+        let args = build_run_args(&req, events);
+        assert_eq!(args[3], r"C:\data\dubbing");
+        assert_eq!(args[5], r"C:\data\dubbing\events\j.jsonl");
+        assert!(args.iter().all(|arg| !arg.starts_with(r"\\?\")));
+        assert_eq!(
+            build_bundle_args(Path::new(r"\\?\C:\data\run")),
+            vec!["export-bundle", r"C:\data\run"]
+        );
+        let cmd = dub_command(
+            Path::new(r"\\?\C:\bin\uv.exe"),
+            Path::new(r"\\?\C:\project"),
+        );
+        assert_eq!(
+            cmd.get_program().to_string_lossy(),
+            r"C:\bin\uv.exe"
+        );
+        let command_args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            command_args,
+            ["run", "--directory", r"C:\project", "python", "dub.py"]
+        );
+        assert_eq!(
+            cmd.get_current_dir().map(Path::to_path_buf),
+            Some(PathBuf::from(r"C:\project"))
+        );
     }
 
     struct TestDir(PathBuf);
@@ -1253,6 +1469,7 @@ mod tests {
             &fs::canonicalize(&work).unwrap(),
             |stage| stages.push(stage),
             |_| panic!("unexpected process kill"),
+            || Ok(true),
         );
         let DubOutcome::Done(result) = outcome else {
             panic!("expected Done, got {outcome:?}")
@@ -1273,6 +1490,7 @@ mod tests {
             &fs::canonicalize(&work).unwrap(),
             |stage| stages.push(stage),
             |_| panic!("unexpected process kill"),
+            || Ok(true),
         );
         let DubOutcome::Failed(message) = outcome else {
             panic!("expected Failed, got {outcome:?}")
@@ -1329,28 +1547,37 @@ mod tests {
         let source = "https://example.com/..";
         let work = prepare_workdir(&root).unwrap();
         fs::write(work.join("summary.json"), "stale").unwrap();
-        let script = root.join("fake.ps1");
-        fs::write(&script, r#"
+        let normal = argv_path(&root);
+        let script = normal.join("fake.ps1");
+        fs::write(&script, format!(r#"
 $arglist = $args
 $work = $arglist[[array]::IndexOf($arglist, '--work-dir') + 1]
 $events = $arglist[[array]::IndexOf($arglist, '--events') + 1]
+foreach ($opt in @('--work-root','--work-dir','--events')) {{
+    $value = $arglist[[array]::IndexOf($arglist, $opt) + 1]
+    if ($value.StartsWith('\\?\')) {{
+        [IO.File]::WriteAllText('{}', $value)
+        exit 9
+    }}
+}}
 $lines = @(
-    (@{event='work';path=$work} | ConvertTo-Json -Compress)
-    (@{event='stage';name='tts';state='done'} | ConvertTo-Json -Compress)
+    (@{{event='work';path=$work}} | ConvertTo-Json -Compress)
+    (@{{event='stage';name='tts';state='done'}} | ConvertTo-Json -Compress)
 )
 [System.IO.File]::WriteAllText($events, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
 exit 7
-"#).unwrap();
-        let launcher = root.join("fake.cmd");
+"#, normal.join("verbatim-argv").display())).unwrap();
+        let launcher = normal.join("fake.cmd");
         fs::write(&launcher, format!("@pwsh -NoProfile -File \"{}\" %*\r\n", script.display())).unwrap();
         let req: DubRequest = serde_json::from_value(serde_json::json!({"source":source,"workRoot":root})).unwrap();
         let (tx, rx) = mpsc::channel();
         let (progress_tx, progress_rx) = mpsc::channel();
         let dub = Dub::new();
-        dub.spawn("j1".into(), Preflight { uv_exe: launcher, project_dir: root.clone() }, req,
+        dub.spawn("j1".into(), Preflight { uv_exe: launcher, project_dir: normal.clone() }, req,
             move |s| { progress_tx.send(s).unwrap(); }, move |o| { tx.send(o).unwrap(); }).unwrap();
         let outcome = rx.recv_timeout(Duration::from_secs(15)).unwrap();
         assert!(matches!(outcome, DubOutcome::Failed(_)));
+        assert!(!normal.join("verbatim-argv").exists());
         let stage = progress_rx.try_recv().unwrap_or_else(|e| panic!("missing progress: {e}; outcome: {outcome:?}"));
         assert_ne!(stage.workdir, work);
         assert_eq!(stage.name, "tts");
@@ -1424,6 +1651,243 @@ $lines = @((@{event='work';path=$work}|ConvertTo-Json -Compress),(@{event='done'
     }
 
     #[test]
+    fn resume_lock_helper() {
+        let Ok(path) = std::env::var("DUB_LOCK_TEST") else { return };
+        let root = fs::canonicalize(&path).unwrap();
+        assert!(resume_directory(&root, &root.join("run")).unwrap_err().contains("Busy"));
+    }
+
+    #[test]
+    fn resume_is_cross_process_locked_and_rejects_links() {
+        let dir = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let work = root.join("run");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("cache"), "keep").unwrap();
+        let (_, lock) = resume_directory(&root, &work).unwrap();
+        let status = quiet_command(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::resume_lock_helper"]).env("DUB_LOCK_TEST", &root).status().unwrap();
+        assert!(status.success());
+        drop(lock);
+        assert!(resume_directory(&root, &work).is_ok());
+        assert_eq!(fs::read_to_string(work.join("cache")).unwrap(), "keep");
+        #[cfg(windows)] {
+            let outside = TestDir::new();
+            let link = work.join("linked");
+            assert!(Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside.0).output().unwrap().status.success());
+            assert!(resume_directory(&root, &work).is_err());
+            fs::remove_dir(link).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_running(pid: u32) -> bool {
+        let Ok(output) = quiet_command("tasklist.exe")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+        else {
+            return false;
+        };
+        let needle = format!("\"{pid}\"");
+        String::from_utf8_lossy(&output.stdout)
+            .split(',')
+            .any(|field| field.trim() == needle)
+    }
+
+    #[cfg(windows)]
+    struct TestProcessCleanup {
+        dub: Arc<Dub>,
+        job_id: String,
+        child_pid_file: PathBuf,
+        armed: bool,
+    }
+
+    #[cfg(windows)]
+    impl TestProcessCleanup {
+        fn disarm(&mut self) {
+            self.armed = false;
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for TestProcessCleanup {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            let _ = self.dub.cancel(&self.job_id);
+            let mut pids = Vec::new();
+            if let Some(running) = self.dub.running.lock().unwrap().as_ref() {
+                pids.push(running.pid);
+            }
+            if let Ok(text) = fs::read_to_string(&self.child_pid_file) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    pids.push(pid);
+                }
+            }
+            for pid in pids {
+                let _ = quiet_command("taskkill.exe")
+                    .args(["/T", "/F", "/PID", &pid.to_string()])
+                    .output();
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_tree_cancel_and_callback_panic() {
+        use std::sync::mpsc;
+        for panic_callback in [false, true] {
+            let dir = TestDir::new();
+            let root = fs::canonicalize(&dir.0).unwrap();
+            let normal = argv_path(&root);
+            let script = normal.join("parent.ps1");
+            let descendant = normal.join("child.ps1");
+            let ready = normal.join("ready");
+            let marker = normal.join("survived");
+            let child_pid = normal.join("child.pid");
+            let child_stderr = normal.join("child.stderr");
+            fs::write(&descendant, format!(
+                "[IO.File]::WriteAllText('{}','ready'); Start-Sleep -Milliseconds 1200; [IO.File]::WriteAllText('{}','bad')",
+                ready.display(),
+                marker.display()
+            )).unwrap();
+            fs::write(&script, format!(r#"
+$events = $args[[array]::IndexOf($args, '--events') + 1]
+$work = $args[[array]::IndexOf($args, '--work-dir') + 1]
+foreach ($opt in @('--work-root','--work-dir','--events')) {{
+    $value = $args[[array]::IndexOf($args, $opt) + 1]
+    if ($value.StartsWith('\\?\')) {{ exit 10 }}
+}}
+try {{
+    $child = Start-Process pwsh -ArgumentList '-NoProfile','-File','"{}"' -PassThru -RedirectStandardError '{}' -ErrorAction Stop
+}} catch {{
+    [Console]::Error.WriteLine("start-process failed: $_")
+    exit 11
+}}
+[IO.File]::WriteAllText('{}', [string]$child.Id)
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (!([IO.File]::Exists('{}'))) {{
+    if ($child.HasExited) {{ [Console]::Error.WriteLine("child exited: $($child.ExitCode)"); exit 8 }}
+    if ([DateTime]::UtcNow -gt $deadline) {{ [Console]::Error.WriteLine('timeout waiting for descendant'); exit 9 }}
+    Start-Sleep -Milliseconds 20
+}}
+$lines = @((@{{event='work';path=$work}} | ConvertTo-Json -Compress),(@{{event='stage';name='tts';state='start'}} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($events, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+exit 0
+"#, descendant.display(), child_stderr.display(), child_pid.display(), ready.display())).unwrap();
+            let launcher = normal.join("fake.cmd");
+            fs::write(&launcher, format!("@pwsh -NoProfile -File \"{}\" %*\r\n", script.display())).unwrap();
+            let req: DubRequest = serde_json::from_value(serde_json::json!({"source":"https://example.com","workRoot":root})).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let (progress_tx, progress_rx) = mpsc::channel();
+            let dub = Dub::new();
+            let mut cleanup = TestProcessCleanup {
+                dub: Arc::clone(&dub),
+                job_id: "tree".into(),
+                child_pid_file: child_pid.clone(),
+                armed: true,
+            };
+            dub.spawn("tree".into(), Preflight { uv_exe: launcher, project_dir: normal.clone() }, req,
+                move |_| { progress_tx.send(()).unwrap(); if panic_callback { panic!("intentional"); } },
+                move |outcome| { tx.send(outcome).unwrap(); }).unwrap();
+            progress_rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|e| {
+                let pid = dub.running.lock().unwrap().as_ref().map(|r| r.pid);
+                let stderr = fs::read_to_string(&child_stderr);
+                panic!("progress {e}; outcome {:?}; root pid {pid:?}; ready {}; child stderr {stderr:?}", rx.try_recv(), ready.exists());
+            });
+            assert!(ready.exists(), "descendant never became ready");
+            if panic_callback {
+                let outcome = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                cleanup.disarm();
+                assert!(matches!(outcome, DubOutcome::Failed(_)), "{outcome:?}");
+            } else {
+                let root_pid = dub.running.lock().unwrap().as_ref().unwrap().pid;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while process_running(root_pid) && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                assert!(!process_running(root_pid), "root process did not exit first");
+                assert!(dub.cancel("tree"));
+                let outcome = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                cleanup.disarm();
+                assert!(matches!(outcome, DubOutcome::Cancelled), "{outcome:?}");
+            }
+            assert!(!dub.cancel("tree"));
+            thread::sleep(Duration::from_millis(1600));
+            assert!(!marker.exists(), "descendant survived cleanup");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_tree_waits_for_descendant_before_normal_done() {
+        use std::sync::mpsc;
+        let dir = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let normal = argv_path(&root);
+        let script = normal.join("normal-parent.ps1");
+        let descendant = normal.join("normal-child.ps1");
+        let ready = normal.join("normal-ready");
+        let marker = normal.join("normal-survived");
+        let child_pid = normal.join("normal-child.pid");
+        let child_stderr = normal.join("normal-child.stderr");
+        fs::write(&descendant, format!(
+            "[IO.File]::WriteAllText('{}','ready'); Start-Sleep -Milliseconds 1200; [IO.File]::WriteAllText('{}','done')",
+            ready.display(),
+            marker.display()
+        )).unwrap();
+        fs::write(&script, format!(r#"
+$events = $args[[array]::IndexOf($args, '--events') + 1]
+$work = $args[[array]::IndexOf($args, '--work-dir') + 1]
+try {{
+    $child = Start-Process pwsh -ArgumentList '-NoProfile','-File','"{}"' -PassThru -RedirectStandardError '{}' -ErrorAction Stop
+}} catch {{
+    [Console]::Error.WriteLine("start-process failed: $_")
+    exit 11
+}}
+[IO.File]::WriteAllText('{}', [string]$child.Id)
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (!([IO.File]::Exists('{}'))) {{
+    if ($child.HasExited) {{ exit 8 }}
+    if ([DateTime]::UtcNow -gt $deadline) {{ [Console]::Error.WriteLine('timeout waiting for descendant'); exit 9 }}
+    Start-Sleep -Milliseconds 20
+}}
+New-Item -ItemType Directory (Join-Path $work 'subs') -Force | Out-Null
+foreach ($f in @('final.mp4','subs/zh.srt','subs/bilingual.srt')) {{ [IO.File]::WriteAllText((Join-Path $work $f),'x') }}
+$final = Join-Path $work 'final.mp4'
+$summary = @{{workdir=$work;final=$final;title='Tree';subtitles=@{{zh=(Join-Path $work 'subs/zh.srt');bilingual=(Join-Path $work 'subs/bilingual.srt')}};tts_failed=@()}}
+[IO.File]::WriteAllText((Join-Path $work 'summary.json'), ($summary | ConvertTo-Json -Compress))
+$lines = @((@{{event='work';path=$work}} | ConvertTo-Json -Compress),(@{{event='stage';name='tts';state='start'}} | ConvertTo-Json -Compress),(@{{event='done';path=$final}} | ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($events, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+exit 0
+"#, descendant.display(), child_stderr.display(), child_pid.display(), ready.display())).unwrap();
+        let launcher = normal.join("fake.cmd");
+        fs::write(&launcher, format!("@pwsh -NoProfile -File \"{}\" %*\r\n", script.display())).unwrap();
+        let req: DubRequest = serde_json::from_value(serde_json::json!({"source":"https://example.com","workRoot":root})).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let dub = Dub::new();
+        let mut cleanup = TestProcessCleanup {
+            dub: Arc::clone(&dub),
+            job_id: "normal".into(),
+            child_pid_file: child_pid.clone(),
+            armed: true,
+        };
+        dub.spawn("normal".into(), Preflight { uv_exe: launcher, project_dir: normal.clone() }, req,
+            move |_| { let _ = progress_tx.send(()); },
+            move |outcome| { tx.send(outcome).unwrap(); }).unwrap();
+        progress_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let started = Instant::now();
+        let outcome = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        cleanup.disarm();
+        assert!(matches!(outcome, DubOutcome::Done(_)), "{outcome:?}");
+        assert!(marker.exists(), "normal exit released before descendant finished");
+        assert!(started.elapsed() >= Duration::from_millis(500), "returned before descendant finished");
+        assert!(!dub.cancel("normal"));
+    }
+
+    #[test]
     fn test_single_flight_cancellation_dispatches_kill_for_the_current_child() {
         let dub = Dub::new();
         let dir = TestDir::new();
@@ -1447,6 +1911,7 @@ $lines = @((@{event='work';path=$work}|ConvertTo-Json -Compress),(@{event='done'
                 killed.push(pid);
                 Ok(())
             },
+            || Ok(true),
         );
         assert_eq!(killed, [pid]);
         assert_eq!(stages.len(), 1);
