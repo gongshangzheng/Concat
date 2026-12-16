@@ -30,7 +30,7 @@
 :END:
 worker t18b 提交 a2a0ab3d，合并入 vedit-zh。父会话复核：diff 223ad5d4..HEAD 为 tools/videodub/dubpipe/asr.py、dubpipe/segment_fix.py、tests/test_segment_fix.py；uv run --directory tools/videodub pytest -q tests/test_segment_fix.py tests/test_imports.py -> 13 passed。Uncovered：真实 LLM 调用与下游 pipeline 集成留给 U2。
 
-* TODO 把分段修复接入 pipeline/translate/CLI 并补文档与测试
+* DONE 把分段修复接入 pipeline/translate/CLI 并补文档与测试
 :PROPERTIES:
 :ID: c0a52f32-7eb8-4a01-8495-dc172112b301
 :FILES: tools/videodub/dubpipe/pipeline.py,tools/videodub/dubpipe/translate.py,tools/videodub/dub.py,tools/videodub/README.md,tools/videodub/tests/test_pipeline_segment_fix.py,tools/videodub/tests/test_pipeline_cover_wiring.py,tools/videodub/tests/test_contract.py
@@ -51,3 +51,11 @@ worker t18b 提交 a2a0ab3d，合并入 vedit-zh。父会话复核：diff 223ad5
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q` 全绿（既有 42 项全部不回归 + 新增 `tests/test_pipeline_segment_fix.py`）；`uv run --directory tools/videodub python dub.py run --help` 含 `--no-segment-fix`；README 含 `fix`、`02_segments.json`、`--no-segment-fix`。
+** Evidence
+*** [PASS] 2026-12-16T08:50:47.281Z fix 阶段接入 pipeline/translate/CLI/README，全量 61 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c4e0f9da39de519a6e8e09ca73886105e6801ae8382952cc2c3047336f0fd171
+:RECORDED_AT: 2026-12-16T08:50:47.281Z
+:END:
+worker t18d 提交 178248c0，合并入 vedit-zh。父会话复核：diff da5a7c98..HEAD 为 pipeline.py、translate.py、dub.py、README.md、tests/test_pipeline_segment_fix.py 与两份既有测试 stub；uv run --directory tools/videodub pytest -q -> 61 passed；dub.py run --help 含 --no-segment-fix 与 force-stage fix 说明。Uncovered：真实 LLM/ASR 端到端未跑。

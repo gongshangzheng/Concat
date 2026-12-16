@@ -87,3 +87,38 @@ Concat fork 的翻译配音外部工具链：把一段外文视频或音频变�
 *** Scenario: 变更只新增 tools 目录
 - *WHEN* 检查本 change 的提交文件列表
 - *THEN* 改动路径全部位于 `tools/videodub/`、`openspec/changes/add-dub-toolchain/`，或归档后的 `openspec/specs/concat-dub-toolchain/`
+
+** Requirement: LLM 分段修复
+
+工具 SHALL 在 ASR 之后、翻译之前运行分段修复阶段（`fix`），读取 `02_asr.json`，写出 `02_segments.json`：其中 `segments` 与 `02_asr.json` 的段同构（`id`/`start`/`end`/`text`，重新从 0 连续编号），并带 `fixed`（布尔）与 `operations_applied`（整数）。`asr.py` 输出的 `02_asr.json` 每段 SHALL 保留词级时间 `words: [{"s", "e", "w"}, ...]`（ASR 无法给出词级时间时按字符均分补齐）。
+
+修复只通过两类操作表达：`merge` 合并相邻整数 `id` 的多个段（合并后时长 MUST ≤ 12 秒且文本长度 ≤ 110 字符），`split` 把一个段按原文子串拆成多个子串（各子串去空白拼接 MUST 等于原段去空白文本）。操作集合 MUST 合法：id 存在、merge 的 id 连续递增、操作之间不重复覆盖同一段。实现 MUST 校验每个操作，非法操作 MUST 被忽略并记入 `warnings`，不得破坏原文或产生重叠时间轴。
+
+时间计算：合并段的 `start` 取首段 `start`、`end` 取末段 `end`；拆分段的每个子段边界 MUST 用该段的 `words` 词级时间按字符偏移映射得到，缺少 `words` 时按字符数比例在 `start..end` 内分配；子段 MUST 满足 `start < end` 且按顺序单调不重叠。
+
+LLM 调用失败、返回非 JSON 或全部操作非法时，阶段 MUST NOT 中断管线：写回未修改的原始分段（重新编号）并令 `fixed=false`、`operations_applied=0`，同时记录并打印 warning。缓存命中（`02_segments.json` 已存在且未强制）时 SHALL 直接复用；`--no-segment-fix` 时 MUST 跳过 LLM 调用并写出 `fixed=false` 的直拷贝结果。下游翻译阶段 MUST 优先读取 `02_segments.json` 的分段（不存在时回退 `02_asr.json`）。
+
+*** Scenario: 碎段合并
+- *GIVEN* `02_asr.json` 有相邻两段 `id=1`（2s，半句话）与 `id=2`（1.5s，后半句），LLM 返回 `{"operations":[{"op":"merge","ids":[1,2]}]}`
+- *WHEN* 运行分段修复
+- *THEN* `02_segments.json` 中这两段合为一段，`start` 为 id=1 的 `start`、`end` 为 id=2 的 `end`，`text` 为两段原文拼接，`fixed=true`、`operations_applied=1`
+
+*** Scenario: 长段按词时间拆分
+- *GIVEN* 某段 15 秒且带 `words` 词级时间，LLM 返回 `{"operations":[{"op":"split","id":3,"parts":["前半句。","后半句。"]}]}`
+- *WHEN* 运行分段修复
+- *THEN* 该段被拆成两段，第一段 `end` 等于 `words` 中「前半句。」末尾词的 `e`，第二段 `start` 等于同一时间，两段文本与 `parts` 一致且时间单调
+
+*** Scenario: 非法拆分被忽略
+- *GIVEN* LLM 返回的 `split` 的 `parts` 拼接后不等于原段文本
+- *WHEN* 运行分段修复
+- *THEN* 该操作被忽略并写入 `warnings`，原段保持不变，其余合法操作照常应用
+
+*** Scenario: LLM 失败回退
+- *GIVEN* LLM 请求抛异常或返回非 JSON
+- *WHEN* 运行分段修复
+- *THEN* 阶段不抛异常退出，`02_segments.json` 的 `segments` 与 `02_asr.json` 一致（重新编号），`fixed=false`、`operations_applied=0`，并打印 warning
+
+*** Scenario: 跳过分段修复
+- *GIVEN* 用户传入 `--no-segment-fix`
+- *WHEN* 运行管线
+- *THEN* 不调用 LLM，`02_segments.json` 为原分段的直拷贝且 `fixed=false`，翻译阶段使用该分段
