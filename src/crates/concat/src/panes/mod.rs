@@ -17,6 +17,7 @@
 pub mod account;
 pub mod analysis;
 pub mod captions;
+pub mod dub;
 pub mod export;
 pub mod media_bin;
 pub mod monitor;
@@ -61,6 +62,8 @@ pub enum Msg {
     Sounds(sounds::SoundsMsg),
     /// To the read-aloud analysis panel.
     Analysis(analysis::AnalysisMsg),
+    /// To the Dubbing panel.
+    Dub(dub::DubMsg),
     /// To the review notes panel.
     Review(review::ReviewMsg),
     /// To the account: who is signed in to the Hub.
@@ -100,6 +103,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))
         | Msg::Analysis(analysis::AnalysisMsg::Step(..))
+        | Msg::Dub(dub::DubMsg::Progress { .. })
         | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. }) => {
             return None;
         }

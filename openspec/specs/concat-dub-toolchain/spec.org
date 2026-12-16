@@ -169,3 +169,50 @@ LLM 调用失败、返回非 JSON 或全部操作非法时，阶段 MUST NOT 中
 - *GIVEN* 运行 `concat-mcp` 的 catalogue/Toolbox 测试
 - *WHEN* 检查工具列表与 sample arguments
 - *THEN* `dub_start`/`dub_status`/`dub_wait`/`dub_cancel`/`dub_bundle` 都在，且每个 sample 能构建为合法 `Request` 并通过 schema 校验
+
+** Requirement: Dubbing 面板与预检
+
+窗口 SHALL 在 File 菜单提供 `dub` 入口打开 Dubbing 面板。面板用现有 `Modal` 作为浮动卡片（窄窗整页）：关闭面板 MUST NOT 取消运行中的任务；Escape SHALL 关闭面板；重新打开 MUST 继续显示当前阶段与进度；项目关闭 MUST 取消运行并清空面板。面板 MUST 在起 job 前校验源非空且为存在本地文件或 `http://`/`https://` URL，否则显示具名错误且 MUST NOT 调桥 crate。面板 SHALL 显示 `concat_dub::preflight` 的 `uv`/`tools/videodub` 结果，失败时运行按钮 MUST 不可用；选项 SHALL 覆盖封面主题、烧录字幕、保留背景音乐与忽略缓存重跑。
+
+*** Scenario: 预检失败在起 job 前显示
+- *GIVEN* `uv` 不可用或 `tools/videodub` 找不到
+- *WHEN* 打开 Dubbing 面板或按 Run
+- *THEN* 面板显示具名预检错误（如 `uv was not found on PATH`），不创建 job，运行按钮不可用
+
+*** Scenario: 关闭面板不取消任务
+- *GIVEN* 一次 dub 正在进行
+- *WHEN* 用户关闭面板再打开
+- *THEN* 任务继续运行，面板仍显示当前阶段与进度，未重新创建 job
+
+*** Scenario: 非法源提前拒绝
+- *GIVEN* 源为空或既非存在文件也非 http(s) URL
+- *WHEN* 在面板点 Run
+- *THEN* 面板显示源错误，不调用 `Dub::spawn`
+
+** Requirement: Dubbing 运行、取消与终态
+
+运行 MUST 直接调 `concat_dub::Dub::spawn`（不经 API socket），默认工作根 `<AppDirs::data>/dubbing`，使用唯一 job id；阶段进度 SHALL 按 `fetch,asr,fix,translate,tts,assemble,subtitles,burn,materials,covers` 折算为 0..1。取消 MUST 调 `Dub::cancel(job)` 并以桥返回终态更新（`Cancelled` 保留工作目录，不得谎报已取消）。完成 MUST 保存 `DubSummary`；失败 MUST 显示含 `ERROR:` 或 `tts_failed` 的错误；不属于当前 job id 的迟到 Progress/Finished MUST 被忽略。
+
+*** Scenario: 进度推进到完成
+- *GIVEN* 已配置 `uv`、`tools/videodub` 与本地存在的源媒体
+- *WHEN* 在面板点 Run
+- *THEN* 面板依次显示阶段文字与递增进度，完成后显示标题、成片路径与工作目录，并启用导入成片/导入字幕/导出投稿包
+
+*** Scenario: 取消保留工作目录
+- *GIVEN* 一次 dub 正在进行
+- *WHEN* 用户按 Cancel
+- *THEN* 调用 `Dub::cancel(job)`，任务以 Cancelled 终态结束并保留工作目录，面板显示已取消且未声称成功
+
+** Requirement: Dubbing 结果导入与投稿包
+
+成功后，面板 SHALL 提供导入成片、导入字幕、打开工作目录、导出投稿包四个动作且 MUST NOT 自动发布到外部平台。导入成片 MUST 经 `concat_host::media::probe` 加入素材库（同路径已存在则复用）并以一步 `AddClipAtFirstFree` 落在播放头；导入字幕 MUST 把 `subs/bilingual.srt` 作为一步字幕导入；打开工作目录 MUST 用 `platform::reveal`；导出投稿包 MUST 在后台调用 `concat_dub::bundle` 写出 `publish.json` 并显示其路径。任一动作所需文件缺失时 MUST 报错且不写坏文件。
+
+*** Scenario: 成片与字幕导回工程
+- *GIVEN* 一次成功的 dub 结果（`final.mp4` 与 `subs/bilingual.srt` 存在）且工程已打开
+- *WHEN* 用户点导入成片与导入字幕
+- *THEN* 成片进入素材库并在播放头处落到时间线，双语字幕作为一步字幕导入；重复点导入成片不重复添加同一路径素材
+
+*** Scenario: 导出投稿包
+- *GIVEN* 一次成功的 dub 结果
+- *WHEN* 用户点导出投稿包
+- *THEN* 后台写出 `<workdir>/publish.json` 并在面板显示其路径

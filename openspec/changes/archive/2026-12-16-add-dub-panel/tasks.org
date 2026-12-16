@@ -1,0 +1,31 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE 实现 Dubbing 面板与成片/字幕导入（M2）
+:PROPERTIES:
+:ID: 98055329-2144-4749-a18d-6f3d80982735
+:FILES: openspec/changes/add-dub-panel/**,src/crates/concat/src/panes/dub.rs,src/crates/concat/ui/dialogs/dub.slint,src/crates/concat/src/panes/mod.rs,src/crates/concat/src/studio.rs,src/crates/concat/src/studio/keyframes.rs,src/crates/concat/src/studio/project_files.rs,src/crates/concat/src/lib.rs,src/crates/concat/src/host.rs,src/crates/concat/ui/app.slint,src/crates/concat/locales/en.json,src/crates/concat/locales/zh-Hans.json,src/crates/concat-api/src/lib.rs,openspec/specs/concat-dub-toolchain/spec.org
+:END:
+
+按 `openspec/changes/add-dub-panel/design.org` 实现 M2 Dubbing 面板：
+
+1. `concat-api/src/lib.rs` 加 `pub use concat_dub;`（供窗口直接使用同一桥 crate，不改 Cargo.toml/lock）。
+2. 新增 `src/crates/concat/ui/dialogs/dub.slint`（`DubData`/`Dub`/`DubDialog inherits Modal`）：源输入+Browse、封面主题 Select、烧字幕/保留背景音乐/忽略缓存开关、预检行、错误条+CopyChip、运行进度+取消、完成结果卡片与导入成片/导入字幕/打开工作目录/导出投稿包/揭示 publish.json。
+3. 新增 `src/crates/concat/src/panes/dub.rs`（`DubPane`/`DubMsg`）：预检、源校验、通过 `concat_dub::Dub::spawn` 运行、job id 过滤、阶段折算、取消、`Done/Failed/Cancelled` 处理、导入成片（probe→AddMedia→AddClipAtFirstFree）、导入字幕（`CaptionsMsg::ImportSrtFrom`）、bundle 后台调用、reveal；补纯函数/状态机单测。
+4. 接线：`Host.dub`、`Studio.dub`、`panes/mod.rs`（`pub mod dub;` + `Msg::Dub`）、`studio/project_files.rs`（handle + release 取消重置）、`studio/keyframes.rs`（publish `Dub.data` + File 菜单行）、`lib.rs`（回调 + 菜单动作）、`app.slint`（import/export + `DubDialog` + Escape/`sheet-open`）。
+5. 文案：`locales/en.json` 与 `zh-Hans.json` 加 `dub.*` 键；`python scripts/locales.py --check`。
+6. 验证：`cargo check --locked --profile quick -p concat`（以及可行的 `concat-api` / `panes::dub` 测试）；`git diff --check`；OpenSpec validate + 归档。
+7. 不触碰主工作树既有未提交文件（`docs/windows-build.md`、`src/Cargo.lock`、`concat-media/**`、`concat-text/**`、`.orch/skills.json`、`WINDOWS-*.md`）。
+
+** Acceptance Criteria
+
+面板能从 File 菜单打开并显示预检；源无效/预检失败在 spawn 前报错；运行、阶段进度、取消、完成/失败状态正确且关闭面板不取消；完成后四个动作可用且缺文件有明确错误；`cargo check --locked --profile quick -p concat` 通过（或如实报告 Uncovered）；新增 `dub.*` 键全部被 `locales.py` 的 `code_keys()` 识别且列入 `en.json`/`zh-Hans.json`（既有六个 stale 键非本次引入）；OpenSpec 归档并规格校验通过。
+
+** Evidence
+*** [PASS] 2026-12-16T15:53:29Z Dubbing 面板与成片/字幕导入完成：cargo check 与 4 项 panes::dub 测试通过
+:PROPERTIES:
+:RESULT: pass
+:END:
+cargo check --locked --profile quick -p concat-api -> exit 0；cargo check --locked --profile quick -p concat -> exit 0（Slint 编译通过，无本次代码 warning）；cargo test --locked --profile quick -p concat --lib panes::dub -> 4 passed（阶段折算、job id 过滤、job id 唯一安全、源校验）；git diff --check 干净；OpenSpec validate add-dub-panel -> valid。locales：新增 53 个 `dub.*` 键被 code_keys 识别并写入 en/zh-Hans；`scripts/locales.py --check` 仅报告既有六个 stale 键（export.exported、speech.downloadVoiceModelFirst、tray.panTool、tray.turnOffPreviewAxis、tray.turnOnPreviewAxis、voices.noModel），非本次引入，未删除其既有翻译。已保留主工作树用户既有未提交修改（docs/windows-build.md、src/Cargo.lock、concat-media/**、concat-text/**）。Uncovered：未实际启动 GPU/IndexTTS 全链路 run，也未在真实窗口中手动点击验收（需交互式桌面）；面板执行路径复用 M1 concat-dub 17 项测试与既有媒体/字幕/文件管理器 API。

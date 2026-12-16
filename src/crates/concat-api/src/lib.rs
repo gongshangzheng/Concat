@@ -66,6 +66,10 @@ use concat_host::templates::{self, SlotFill};
 use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
+/// The videodub bridge, re-exported so the window's Dubbing panel can call
+/// the same supervisor directly rather than through this API's socket.
+pub use concat_dub;
+
 pub use message::{
     API_VERSION, AnalysisIdentity, ApiError, CandidateInfo, CandidateKind, CandidatesReport,
     CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo, CaptionSegment,

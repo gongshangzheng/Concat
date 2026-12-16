@@ -1,0 +1,30 @@
+#+TITLE: Proposal — 加入 Dubbing 面板并把成片/字幕导回工程
+
+* Why
+
+M1（`integrate-dub-service`）已经把 `tools/videodub` 作为薄桥 crate `concat-dub` 接进 `concat-api` 的 job/事件模型和 `concat-mcp` 的 5 个工具，但窗口里没有任何入口：用户只能在 CLI/agent 里触发配音，不能在编辑器里选择源、看阶段进度、取消任务、把 `final.mp4` 放上时间线、把双语字幕导入字幕轨，也不能一键写出投稿包 `publish.json`。调研报告 `D:\worktrees\_prompts\concat-service-integration-research.md` §2.7 的 M2 即补这一块。
+
+* What Changes
+
+1. **面板 UI**：新增 `src/crates/concat/ui/dialogs/dub.slint`（`DubData`、全局 `Dub`、`DubDialog`），用现有 `Modal` 做浮动卡片 / 窄窗整页：源（本地文件选择或 http(s) URL 文本框）、封面主题下拉、烧录字幕 / 保留背景音乐 / 忽略缓存开关、预检信息与错误框、阶段文字+进度条、取消按钮；完成后显示标题、成片路径、工作目录，并提供「导入成片」「导入字幕」「打开工作目录」「导出投稿包」及 `publish.json` 路径。文件菜单加入 `dub` 入口（`Dubbing…`）。Escape 关闭面板但不取消运行中的任务。
+2. **面板控制**：新增 `src/crates/concat/src/panes/dub.rs`（`DubMsg`、`DubPane`），窗口直接调用同一个薄桥 crate `concat_dub::Dub`（不经 API socket）：打开时用 `concat_dub::preflight(Some(&dirs.config))` 显示预检结果；源为空或既非存在本地文件也非 http(s) URL、预检失败时在起 job 前拒绝；`Dub::spawn(job_id, preflight, request, progress, done)` 的回调通过 `host::on_ui` 回到事件循环；阶段进度用与 MCP 相同的固定阶段表折算为 0..1；取消调 `Dub::cancel(job)`；完成保存 `DubSummary`，失败显示 `DubOutcome::Failed` 的具名错误（含 stderr 尾部），迟到回调按 job id 丢弃。
+3. **完成后动作**：导入成片走 `concat_host::media::probe` → `Command::AddMedia`（已存在同路径媒体则复用）→ `Command::AddClipAtFirstFree` 落在播放头；导入字幕复用现有 `Msg::Captions(CaptionsMsg::ImportSrtFrom(bilingual.srt))`；打开工作目录用 `platform::reveal`；导出投稿包在后台跑 `concat_dub::bundle` 并显示/揭示 `publish.json`。缺文件时给出明确错误，不向外部平台自动发布。
+4. **宿主与注册**：`Host` 持 `Arc<concat_dub::Dub>`；`concat-api` 重导出 `concat_dub` 供窗口直接同名调用（不新增 Cargo 依赖、不动 `Cargo.lock`）；`Studio` 持 `DubPane`，`panes/mod.rs` 只加 `pub mod dub;` 与 `Msg::Dub`；`studio/keyframes.rs` 发布 `Dub.data` 并在 File 菜单加行；`studio/project_files.rs` 路由消息并在释放项目时取消运行、重置面板；`lib.rs` 接线 `Dub` 回调与菜单动作；`app.slint` 挂 `DubDialog`；`locales/{en,zh-Hans}.json` 补新键。新 change 归档时把「Dubbing 面板与成片导入」并入 `openspec/specs/concat-dub-toolchain/spec.org`。
+5. 不在本变更：托盘常驻按钮、常驻 sidecar、把管线搬进 Rust、自动发布到抖音/B 站；真实 GPU/IndexTTS 全链路运行仍依赖本机已配置的 `uv`、模型与网关。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：ADDED「Dubbing 面板与预检」「Dubbing 运行、取消与终态」「Dubbing 结果导入与投稿包」三条 Requirement。
+
+* Impact
+
+- 新增：`src/crates/concat/src/panes/dub.rs`、`src/crates/concat/ui/dialogs/dub.slint`、本 change 四个文档。
+- 修改：`src/crates/concat/src/panes/mod.rs`（LIMITED 注册点：`pub mod dub;` + `Msg::Dub` 一行）、`src/crates/concat/src/studio.rs`、`src/crates/concat/src/studio/keyframes.rs`、`src/crates/concat/src/studio/project_files.rs`、`src/crates/concat/src/lib.rs`、`src/crates/concat/src/host.rs`、`src/crates/concat/ui/app.slint`、`src/crates/concat/locales/{en,zh-Hans}.json`、`src/crates/concat-api/src/lib.rs`（仅 `pub use concat_dub;`）。
+- 不改：`src/Cargo.toml`、`src/Cargo.lock`（用户既有未提交修改保持原样）、`src/crates/concat-dub/**`、`src/crates/concat-api/src/{message,job,contract}.rs`、`src/crates/concat-mcp/**`、`models/manifest.toml`。
+- 风险：面板直连桥 crate 的状态要与 job 回调解耦（job id 防迟到消息）；Import final 使用现有 `AddMedia`/`AddClipAtFirstFree`，重复点击需避免重复素材；导出投稿包仍只写本地 `publish.json`，不触碰任何平台账号。

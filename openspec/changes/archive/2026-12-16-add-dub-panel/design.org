@@ -1,0 +1,72 @@
+#+TITLE: Design — add-dub-panel（M2 Dubbing 面板 + 成片/字幕导入）
+
+* 目标与约束
+
+在 `concat` 窗口补 M2 Dubbing 面板：用现有 Slint `Modal` / `DialogSection` / `DialogRow` / `Field` / `Select` / `Switch` / `Button` / `Progress` 组件和既有 pane 状态机（`panes/mod.rs` → `Studio::handle` → `Studio::publish`），直接复用 M1 的 `concat_dub::Dub` 与 `concat_dub::bundle` / `preflight`。面板不是新 dock pane，不改 `dock.rs`、不改托盘 tier 编号、不改 `Cargo.toml`/`Cargo.lock`；入口放在 File 菜单，像 `review` 一样由 `Msg::Dub` 驱动。
+
+现状核对（只读检查结果）：
+
+- `src/crates/concat-dub/src/lib.rs`：`Dub::new() -> Arc<Dub>`；`preflight(Option<&Path>) -> Result<Preflight{uv_exe, project_dir}, String>`；`Dub::spawn(job_id: String, Preflight, DubRequest, on_progress: FnMut(DubStage), on_done: FnOnce(DubOutcome)) -> Result<(), String>`；`Dub::cancel(&self, job_id: &str) -> bool`；`bundle(&Path uv, &Path project, &Path workdir) -> Result<PathBuf, String>`；`DubStage { name, fraction, workdir }`；`DubOutcome::{Done(DubSummary), Failed(String), Cancelled}`；`DubRequest` 字段与 serde camelCase 名、默认值见其中定义（`work_root`、`burn_sub`、`no_bgm`、`cover_theme`、`force` 等）。
+- 现有面板模式：`panes/review.rs` 与 `panes/analysis.rs` 都是窗口直接调 crate，不经过 API socket；`panes/speech.rs` 完成后用 `Command::AddMedia` + `Command::AddClipAtFirstFree` 把生成物放进 bin 与时间线；`panes/captions.rs` 的 `CaptionsMsg::ImportSrtFrom(PathBuf)` 复用 `srt::parse` + `place_captions` 作为一步 undo。
+- 外部进程已由 `concat-dub` 托管（Windows Job Object、Unix 进程组、事件 JSONL、跨进程恢复锁、`summary.json` 校验）；面板不重复实现任何进程/管道逻辑。
+- `concat-api` 已直接依赖 `concat-dub`；为避免改 `src/Cargo.lock`（主工作树有用户未提交的 fontdb 修改），在 `concat-api/src/lib.rs` 增加 `pub use concat_dub;`，窗口经 `concat_api::concat_dub` 使用同一 crate 与类型。
+
+* 决策
+
+** D1 面板 UI 与开关（`ui/dialogs/dub.slint`、`ui/app.slint`、`studio/keyframes.rs`、`lib.rs`）
+
+- `DubData` 字段：`open`、`source`、`cover-theme`（当前索引）、`cover-themes`（显示名数组）、`burn-sub`、`keep-bgm`、`force`、`running`、`cancelling`、`progress`、`stage`、`preflight`（成功时 `uv: … · tools/videodub: …`）、`message`、`note`、`ready`、`has-result`、`title`、`output`、`workdir`、`subtitles`（双语字幕存在）、`importing`、`imported`、`bundling`、`bundle`、`can-bundle`。
+- 全局 `Dub` 回调：`closed`、`source-edited(text)`、`browse`、`cover-theme-changed(index)`、`burn-sub-changed(on)`、`keep-bgm-changed(on)`、`force-changed(on)`、`run`、`cancel`、`import-final`、`import-subtitles`、`bundle`、`reveal-workdir`、`reveal-bundle`。
+- `DubDialog inherits Modal`：`open: Dub.data.open`、`title: I18n.t("dub.title")`、`glyph: Glyph.waveform`、`surface-width: 500px`、`closed => Dub.closed()`；由 `app.slint` 放入现有浮动工具卡所在层（与 `CaptionsDialog`/`SpeechDialog` 同组）：`fill: root.sheets-fill; floating: !root.sheets-fill; home-right: 44px; home-top: 76px; z: root.front-tool == "dub" ? 1 : 0; raised => root.front-tool = "dub"`。窄窗整页时运行中 `dismissable=false`；浮动卡片始终可关闭，关闭只是 `open=false`，不取消 job。
+- Escape：在 `app.slint` 的 Escape 链中，`Dub.data.open` 时关闭面板（窄窗运行中不关）并消耗按键；`sheet-open` 计入 `Dub.data.open` 让焦点回窗口。
+- 菜单：`studio/keyframes.rs` 的 File 菜单（`open_menu == 0`）在 `speech`/`review` 附近加 `row("dub", t("dub.title"), Glyph::waveform, "", true)`；`lib.rs` 菜单匹配 `"dub" => state.handle(Msg::Dub(DubMsg::Toggle))`。
+- 面板布局：顶部错误条（`message`）与预检行（`preflight`）；`!running` 时显示源/选项组（`DialogSection`）：Source（`Field` + Browse `Button`）、封面主题（`Select` 四选一）、三个 `Switch` 行（烧字幕、保留背景音乐、忽略缓存重跑）；运行中显示阶段名、百分比和 `Progress`；运行中显示 Cancel；非运行状态显示 Run/Retry 按钮；`has-result` 时显示结果卡片（标题、成片路径、工作目录）与动作行：导入成片 / 导入字幕 / 打开工作目录 / 导出投稿包，以及 `bundle` 路径与揭示按钮。`message` 带 `CopyChip`。
+- 国际化：所有可见文字用 `I18n.t(...)` / `t(...)` 字面量键；新增 `dub.*` 键到 `en.json` 与 `zh-Hans.json`。
+
+** D2 面板状态与运行（`panes/dub.rs`、`panes/mod.rs`、`studio.rs`、`studio/project_files.rs`、`host.rs`）
+
+- `Host` 增加 `pub dub: Arc<concat_api::concat_dub::Dub>`，在 `Host::start` 初始化 `concat_api::concat_dub::Dub::new()`。
+- `panes/mod.rs`：`pub mod dub;`（1 行）、`Msg::Dub(dub::DubMsg)`（1 处）；`activity()` 对 `DubMsg::Progress(..)` 返回 `None`，其余走通用 Debug 行；不新增 `PaneKind`。
+- `DubPane` 字段：`open`、`source`、`cover_theme: usize`、`burn_sub`、`keep_bgm: bool`（默认 true）、`force`、`preflight: Option<Result<Preflight, String>>`、`running: Option<Running{job}>`、`cancelling`、`stage`、`fraction`、`message`、`note`、`summary: Option<DubSummary>`、`importing`、`imported`、`bundling`、`bundle`。
+- `DubMsg`：`Toggle`、`Close`、`SourceEdited(String)`、`Browse`、`SourcePicked(PathBuf)`、`CoverThemeChanged(i32)`、`BurnSubChanged(bool)`、`KeepBgmChanged(bool)`、`ForceChanged(bool)`、`Run`、`Cancel`、`Progress{job, stage, fraction}`、`Finished{job, outcome}`、`ImportFinal`、`ImportFinished(Result<MediaSummary, String>)`、`ImportSubtitles`、`Bundle`、`BundleFinished(Result<PathBuf, String>)`、`RevealWorkdir`、`RevealBundle`。
+- 唯一 job id：`next_job_id()` 用进程内 `AtomicU64` 生成 `dub-{pid}-{n}`（满足 `concat-dub` 的 ASCII 字母/数字/`_`/`-` 约束且跨面板重置不重复）；`follows(job)` 只接受当前 `running.job` 的 Progress/Finished，仪表重置、取消后、旧项目迟到的回调全部丢弃。
+- 打开：`Toggle` 从关到开时 `refresh_preflight(studio)`（调用 `concat_dub::preflight(Some(&studio.host.dirs.config))`，失败写入 `message`）；若已有运行中 job 仅显示，不重启。`Close` 只 `open=false`。
+- 运行 `Run`：
+  1. 若 `running.is_some()` 直接返回；清 `message`/`note`/`summary`/`imported`/`bundle`/`importing`/`bundling`。
+  2. `validate_source`：trim 后非空，且为存在本地文件或 `http://`/`https://` URL；否则 `message` 设具名错误并返回，不调 bridge。
+  3. 重新 `refresh_preflight`；失败返回。
+  4. 构造 `DubRequest { source, work_root: studio.host.dirs.data.join("dubbing"), resume_workdir: None, lang: None, src_lang: None, asr_model: None, emo_alpha: None, bgm_gain: None, no_bgm: Some(!keep_bgm) only if true? 用 `(!keep_bgm).then_some(true)`, burn_sub: burn_sub.then_some(true), cookies_from_browser: None, cover_time: None, cover_theme: Some(COVER_THEMES[cover_theme].into()), cover_ratios: None, no_materials: None, no_segment_fix: None, force_stage: None, force: force.then_some(true), max_segments: None, max_height: None }`。
+  5. 生 `job = next_job_id()`；回调闭包捕获 `job` 副本：progress 调 `host::on_ui` 发 `Msg::Dub(DubMsg::Progress{job, stage: name, fraction})`，done 发 `Finished{job, outcome}`。
+  6. `studio.host.dub.spawn(job.clone(), preflight, request, progress, done)`：成功设 `running=Some(Running{job})`、`stage=t("dub.stage.starting")`、`fraction=0.0` 并 `log::info!`；失败把 `Err(String)` 写入 `message`。
+- 进度：`STAGES = ["fetch","asr","fix","translate","tts","assemble","subtitles","burn","materials","covers"]`（与 `concat-mcp` 的 `DUB_STAGES` 一致）；`overall_fraction(stage, fraction) = ((place + clamp(fraction)) / STAGES.len()).clamp(0,1)`；`stage_label` 按 `dub.stage.<name>` 翻译键（未知阶段原样显示）。
+- 取消 `Cancel`：若有 running，`studio.host.dub.cancel(&job)`；`true` 时 `cancelling=true`、`stage=t("dub.cancelling")`（job 等 bridge 回调终态）；`false` 时不谎报成功，保留原状态。终态 `Cancelled` → `running=None`、`cancelling=false`、`fraction=0`、`note=t("dub.cancelled")`（工作目录由 bridge 保留）；`Done` → 保存 `summary`、`fraction=1`、`stage=""`、`note` 带标题、`log::info!`；`Failed(error)` → `message=error`、`log::error!`，并保留已存的失败信息与工作目录。
+- 释放项目（`Studio::release_project`）：`self.handle(Msg::Dub(DubMsg::Cancel))` 后 `self.dub = DubPane::default()`；取消运行中的桥 job，迟到回调因旧 job id 被丢弃。`Studio::handle` 加 `Msg::Dub(msg)` 分支；`Studio` 初始化 `dub: DubPane::default()`；`Studio::publish`（`studio/keyframes.rs`）调用 `app.global::<crate::ui::Dub>().set_data(self.dub.data())`。
+
+** D3 完成后的动作
+
+- 导入成片 `ImportFinal`：需 `summary` 存在且 `summary.output` 是文件；置 `importing`；`spawn_in_project` 里 `media::probe(&output)` → 回调 `ImportFinished`。成功时用 `doc_view::media_at_path` 查是否已有同路径媒体，否则 `Command::AddMedia { media: summary.to_new_media() }` 取 `MediaId`；再 `Command::AddClipAtFirstFree { media, start: doc_view::tick(playhead) }`；置 `imported=true`、`notify(t("dub.importedFinal"), false)`。失败写 `message`。重复点击在 `importing || imported` 时直接返回。
+- 导入字幕 `ImportSubtitles`：需 `summary.subtitles_bilingual` 是文件；直接 `studio.handle(Msg::Captions(CaptionsMsg::ImportSrtFrom(PathBuf::from(...))))`；缺文件写 `message`。
+- 打开工作目录 `RevealWorkdir` / `RevealBundle`：对 `summary.workdir` 或 `bundle` 调 `platform::reveal`；错误写 `message`。
+- 导出投稿包 `Bundle`：需 `summary` 且 `!bundling`；重新用 `refresh_preflight` 取 `Preflight`；`spawn_long_in_project` 里 `concat_dub::bundle(&uv_exe, &project_dir, &workdir)` → `BundleFinished`；成功保存 `publish.json` 路径到 `bundle`、`note=t("dub.bundleDone")`、`notify`；失败写 `message`。`can-bundle` 在 `has_result && !bundling` 为真。
+
+** D4 注册、薄文件与漂移
+
+- `concat-api/src/lib.rs` 只加 `pub use concat_dub;`（带文档注释），不改 API 方法/事件/contract；`concat` 不新增 Cargo.toml 依赖，`Cargo.lock` 零改动。
+- `panes/mod.rs` 仅新增 `pub mod dub;` 与 `Msg::Dub`（LIMITED 文件，+2 行）；`src/Cargo.toml` 不再改。
+- `app.slint` 只加 import/export、`DubDialog` 实例与 Escape/`sheet-open` 两处小改。
+- 不碰主工作树已有未提交修改：`docs/windows-build.md`、`src/Cargo.lock`、`src/crates/concat-media/**`、`src/crates/concat-text/**`、`.orch/skills.json`、两个 WINDOWS-*-BRIEF.md。
+
+* 验证
+
+1. `python scripts/locales.py --check` —— 无 stale、en.json 与源码键一致（其他语言缺新键允许）。
+2. `cargo check --locked --profile quick -p concat`（在 `src/`，Windows 环境见 `docs/windows-build.md`）—— Slint 编译与 Rust 类型检查通过。
+3. `cargo check --locked --profile quick -p concat-api` —— `pub use concat_dub;` 无回归。
+4. 如果构建时间允许，`cargo test --locked --profile quick -p concat --lib panes::dub` 跑新增纯函数/状态机测试；若完整 `concat` 测试链接过重，在 tasks Evidence 里如实写 Uncovered，仅报 `cargo check` 与 `git diff --check`。
+5. `openspec validate add-dub-panel` / 归档后 `openspec validate --specs` 与 `openspec list`。
+6. 不做真实 GPU/IndexTTS 端到端运行（依赖外部环境；M1 已留作已知未覆盖）。
+
+* 已知风险
+
+- 面板 UI 的 Slint 编译错误只能在 `cargo check -p concat` 里发现（`concat` crate 编译 Slint 树）。
+- 预检只覆盖 `uv` 与 `tools/videodub`（M1 契约）；`INDEXTTS_DIR`/`VDUB_WHISPER_DIR`/`VDUB_LLM_*` 缺失仍由子进程在运行中以具名错误失败并在面板 `message` 显示。
+- 导入成片会按当前播放头放到首个空位；如果用户想要纯 bin 素材，仍可从 bin 选择；重复点击已由 `imported` 防抖。

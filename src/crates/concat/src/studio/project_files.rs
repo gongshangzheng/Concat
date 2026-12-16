@@ -487,6 +487,13 @@ impl Studio {
             crate::panes::analysis::AnalysisMsg::Cancel,
         ));
         self.analysis = crate::panes::analysis::AnalysisPane::default();
+        // The Dubbing panel is the window's, not the project's, but its run
+        // is stopped when the project it was opened on goes; a late bridge
+        // report is dropped by the job id in a fresh pane.
+        self.handle(crate::panes::Msg::Dub(
+            crate::panes::dub::DubMsg::Cancel,
+        ));
+        self.dub = crate::panes::dub::DubPane::default();
         // No dialog about files the project that just closed could not
         // find stays up over the launch screen.
         self.relink = Default::default();
@@ -591,6 +598,11 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.analysis);
                 pane.update(msg, self);
                 self.analysis = pane;
+            }
+            crate::panes::Msg::Dub(msg) => {
+                let mut pane = std::mem::take(&mut self.dub);
+                pane.update(msg, self);
+                self.dub = pane;
             }
             crate::panes::Msg::Review(msg) => {
                 let mut pane = std::mem::take(&mut self.review);
@@ -827,6 +839,7 @@ mod tests {
             exporter: concat_host::export::Exporter::new(),
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
+            dub: concat_api::concat_dub::Dub::new(),
             dirs,
             server: None,
             open_projects: concat_api::OpenProjects::default(),

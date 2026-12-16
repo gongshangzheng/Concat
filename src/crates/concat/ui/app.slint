@@ -56,6 +56,7 @@ import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
 import { Analysis, AnalysisData, AnalysisPanel, AnalysisRowData } from "dialogs/analysis.slint";
+import { Dub, DubData, DubDialog } from "dialogs/dub.slint";
 import { Review, ReviewData, ReviewPanel, ReviewRowData } from "dialogs/review.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { Editor } from "editor.slint";
@@ -193,6 +194,8 @@ export {
     Analysis,
     AnalysisData,
     AnalysisRowData,
+    Dub,
+    DubData,
     Review,
     ReviewData,
     ReviewRowData,
@@ -247,6 +250,7 @@ export component App inherits Window {
     }
     property <bool> sheet-open: root.export.open || root.settings.open
         || root.project-sheet.open || root.captions.open || Speech.data.open
+        || Dub.data.open
         || root.start.composing || root.new-voice.open || root.account.open;
     changed sheet-open => {
         if (!root.sheet-open) {
@@ -334,8 +338,8 @@ export component App inherits Window {
     property <bool> sheet-up: root.start.composing || root.export.open || root.settings.open
         || root.project-sheet.open || root.new-voice.open || root.relink.open
         || root.confirm.open || root.account.open;
-    /// Which floating tool card is in front: "captions" or "speech". The
-    /// one opened or grabbed last; Escape closes it first.
+    /// Which floating tool card is in front: "captions", "speech" or
+    /// "dub". The one opened or grabbed last; Escape closes it first.
     property <string> front-tool: "captions";
 
     /// The File / Edit / View menus. Built in Rust like every other menu here,
@@ -679,6 +683,12 @@ export component App inherits Window {
                 // A floating card closes with its job running, which goes
                 // on and is there again when it is opened; a sheet that fills
                 // the window keeps itself while busy, as its × is gone.
+                // The Dubbing panel, closing like the other tool cards: a
+                // run under way goes on and is shown again when reopened.
+                if (Dub.data.open) {
+                    if (!root.sheets-fill || !Dub.data.running) { Dub.closed(); }
+                    return accept;
+                }
                 if (Speech.data.open && (root.front-tool == "speech" || !root.captions.open)) {
                     if (!root.sheets-fill || !Speech.data.running) { Speech.closed(); }
                     return accept;
@@ -973,6 +983,23 @@ export component App inherits Window {
             home-top: 76px;
             z: root.front-tool == "speech" ? 1 : 0;
             raised => { root.front-tool = "speech"; }
+            inset-top: root.safe-area-insets.top;
+            inset-bottom: root.safe-area-insets.bottom;
+            inset-left: root.safe-area-insets.left;
+            inset-right: root.safe-area-insets.right;
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        DubDialog {
+            fill: root.sheets-fill;
+            floating: !root.sheets-fill;
+            home-right: 44px;
+            home-top: 76px;
+            z: root.front-tool == "dub" ? 1 : 0;
+            raised => { root.front-tool = "dub"; }
             inset-top: root.safe-area-insets.top;
             inset-bottom: root.safe-area-insets.bottom;
             inset-left: root.safe-area-insets.left;

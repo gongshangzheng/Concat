@@ -1360,6 +1360,8 @@ pub struct Studio {
     pub voiceover: crate::panes::voiceover::VoiceoverPane,
     /// The read-aloud analysis panel: its clip, its run and its candidates.
     pub analysis: crate::panes::analysis::AnalysisPane,
+    /// The Dubbing panel: videodub runs, their progress and their outputs.
+    pub dub: crate::panes::dub::DubPane,
     /// The review notes: what a person watching the cut says is wrong with
     /// it, read from the project's sidecar and written back to it.
     pub review: crate::panes::review::ReviewPane,
@@ -3132,6 +3134,7 @@ impl Studio {
             meters: crate::meters::MeterFeed::default(),
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             analysis: crate::panes::analysis::AnalysisPane::default(),
+            dub: crate::panes::dub::DubPane::default(),
             review: crate::panes::review::ReviewPane::default(),
             account: crate::panes::account::AccountPane::default(),
             text_presets,

@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+//! The Dubbing panel: videodub runs from the window, with its stage
+//! progress, cancellation and finished outputs one step from the timeline.
+//!
+//! Nothing here goes through the API's socket. The panel calls the same
+//! thin bridge crate the API and MCP call (`concat_dub::Dub`), as the review
+//! notes call their sidecar crate directly: the bridge is the one
+//! definition of how videodub is supervised, and a second transport would
+//! only be a way for the two to disagree.
+//!
+//! The panel's state is independent of the project's document: closing the
+//! panel leaves a run going (the bridge keeps reporting), and the project
+//! closing cancels the run and forgets the panel. A finished run keeps its
+//! `summary.json` values here so the final media and bilingual subtitles
+//! can be imported, or `publish.json` written, without running the pipeline
+//! again.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use concat_api::concat_dub::{
+    self, DubOutcome, DubRequest, DubStage, DubSummary, Preflight,
+};
+use concat_doc::commands::Command;
+use concat_doc::model::MediaId;
+use concat_host::media::{self, MediaSummary};
+
+use crate::doc_view;
+use crate::host::{on_ui, spawn_in_project, spawn_long_in_project};
+use crate::i18n::{t, tf};
+use crate::panes::Msg;
+use crate::panes::captions::CaptionsMsg;
+use crate::platform;
+use crate::studio::Studio;
+use crate::ui::DubData;
+
+/// The cover themes `dub.py run --cover-theme` accepts, in the Select's order.
+const COVER_THEMES: [&str; 4] = ["editorial-dark", "clean-light", "tech-grid", "warm-card"];
+
+/// The stages a run reports, in the order `concat-mcp` uses for its progress
+/// table. `burn`, `materials` and `covers` are conditional, so a run may skip
+/// them; the fraction is still measured against this whole ladder.
+const STAGES: [&str; 10] = [
+    "fetch",
+    "asr",
+    "fix",
+    "translate",
+    "tts",
+    "assemble",
+    "subtitles",
+    "burn",
+    "materials",
+    "covers",
+];
+
+/// Everything the panel can be told.
+#[derive(Debug)]
+pub enum DubMsg {
+    /// File › Dubbing: open the panel, or put it away when it is already up.
+    Toggle,
+    /// The card's close button, or Escape while it is in front.
+    Close,
+    /// The source field's words, as typed.
+    SourceEdited(String),
+    /// Ask for a local source file through the system picker.
+    Browse,
+    /// A file picked for the source.
+    SourcePicked(PathBuf),
+    /// Row in [`COVER_THEMES`].
+    CoverThemeChanged(i32),
+    /// Burn the Chinese subtitles into the final video.
+    BurnSubChanged(bool),
+    /// Keep the separated background music in the mix.
+    KeepBgmChanged(bool),
+    /// Ignore all cached stage outputs.
+    ForceChanged(bool),
+    /// Start a run on the form as it stands.
+    Run,
+    /// Ask the bridge to stop the run under way.
+    Cancel,
+    /// A stage report from the bridge for `job`.
+    Progress {
+        job: String,
+        stage: String,
+        fraction: f32,
+    },
+    /// The bridge's terminal outcome for `job`.
+    Finished { job: String, outcome: DubOutcome },
+    /// Import the finished media into the project.
+    ImportFinal,
+    /// The media probe for [`DubMsg::ImportFinal`] came back.
+    ImportFinished(Result<MediaSummary, String>),
+    /// Place the bilingual subtitle file on the timeline.
+    ImportSubtitles,
+    /// Write `publish.json` for the finished run.
+    Bundle,
+    /// The bundle worker came back.
+    BundleFinished(Result<PathBuf, String>),
+    /// Show the finished run's working directory in the file manager.
+    RevealWorkdir,
+    /// Show `publish.json` in the file manager.
+    RevealBundle,
+}
+
+/// The bridge job the panel is waiting for, by its id.
+struct Running {
+    job: String,
+}
+
+/// The panel's state.
+pub struct DubPane {
+    open: bool,
+    source: String,
+    /// Row in [`COVER_THEMES`].
+    cover_theme: usize,
+    burn_sub: bool,
+    /// Inverse of the request's `no_bgm`.
+    keep_bgm: bool,
+    force: bool,
+    /// The latest preflight result, repaired on opening and before starting.
+    preflight: Option<Result<Preflight, String>>,
+    running: Option<Running>,
+    /// A cancellation has been asked for and the terminal message has not
+    /// arrived yet.
+    cancelling: bool,
+    /// Stage name as the bridge reports it; the label is translated when
+    /// the data is published.
+    stage: String,
+    /// Overall progress 0..1, folded from the stage table.
+    fraction: f32,
+    /// Why the last action failed, in the bridge's or the form's words.
+    message: String,
+    /// What the last run did when it is not an error.
+    note: String,
+    /// The finished run's validated summary.
+    summary: Option<DubSummary>,
+    importing: bool,
+    imported: bool,
+    bundling: bool,
+    /// Path to `publish.json` once the bundle has been written.
+    bundle: String,
+}
+
+impl Default for DubPane {
+    fn default() -> Self {
+        Self {
+            open: false,
+            source: String::new(),
+            // `tech-grid` is videodub's own default theme.
+            cover_theme: 2,
+            burn_sub: false,
+            keep_bgm: true,
+            force: false,
+            preflight: None,
+            running: None,
+            cancelling: false,
+            stage: String::new(),
+            fraction: 0.0,
+            message: String::new(),
+            note: String::new(),
+            summary: None,
+            importing: false,
+            imported: false,
+            bundling: false,
+            bundle: String::new(),
+        }
+    }
+}
+
+impl DubPane {
+    /// Applies one message. The studio's copy of the pane is a blank it
+    /// must not read while this runs.
+    pub fn update(&mut self, msg: DubMsg, studio: &mut Studio) {
+        match msg {
+            DubMsg::Toggle => {
+                if self.open {
+                    self.open = false;
+                } else if studio.session.is_some() {
+                    self.open = true;
+                    if self.running.is_none() {
+                        self.refresh_preflight(studio);
+                    }
+                    log::info!("dub: the panel is up");
+                }
+            }
+            DubMsg::Close => self.open = false,
+            DubMsg::SourceEdited(text) => self.source = text,
+            DubMsg::Browse => crate::host::pick_files_then(
+                t("dub.browseTitle"),
+                None,
+                |studio, _, _, paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        studio.handle(Msg::Dub(DubMsg::SourcePicked(path)));
+                    }
+                },
+            ),
+            DubMsg::SourcePicked(path) => {
+                self.source = path.to_string_lossy().into_owned();
+            }
+            DubMsg::CoverThemeChanged(index) => {
+                self.cover_theme = usize::try_from(index)
+                    .ok()
+                    .filter(|index| *index < COVER_THEMES.len())
+                    .unwrap_or(0);
+            }
+            DubMsg::BurnSubChanged(on) => self.burn_sub = on,
+            DubMsg::KeepBgmChanged(on) => self.keep_bgm = on,
+            DubMsg::ForceChanged(on) => self.force = on,
+            DubMsg::Run => self.run(studio),
+            DubMsg::Cancel => self.cancel(studio),
+            DubMsg::Progress {
+                job,
+                stage,
+                fraction,
+            } => {
+                if !self.follows(&job) {
+                    return;
+                }
+                self.stage = stage;
+                self.fraction = overall_fraction(&self.stage, fraction);
+            }
+            DubMsg::Finished { job, outcome } => {
+                if !self.follows(&job) {
+                    log::debug!("dub: dropped the outcome of {job}; the panel has moved on");
+                    return;
+                }
+                self.running = None;
+                self.cancelling = false;
+                match outcome {
+                    DubOutcome::Done(summary) => {
+                        log::info!(
+                            "dub: finished · {} · {}",
+                            summary.title,
+                            summary.output
+                        );
+                        self.stage.clear();
+                        self.fraction = 1.0;
+                        self.note = tf("dub.finished", &[&summary.title]);
+                        self.message.clear();
+                        self.summary = Some(summary);
+                    }
+                    DubOutcome::Cancelled => {
+                        log::info!("dub: cancelled; the work directory was kept");
+                        self.stage.clear();
+                        self.fraction = 0.0;
+                        self.note = t("dub.cancelled");
+                        self.message.clear();
+                    }
+                    DubOutcome::Failed(error) => {
+                        log::error!("dub: failed: {error}");
+                        self.stage.clear();
+                        self.fraction = 0.0;
+                        self.message = error;
+                        self.note.clear();
+                    }
+                }
+            }
+            DubMsg::ImportFinal => self.import_final(studio),
+            DubMsg::ImportFinished(result) => self.finish_import(studio, result),
+            DubMsg::ImportSubtitles => self.import_subtitles(studio),
+            DubMsg::Bundle => self.bundle(studio),
+            DubMsg::BundleFinished(result) => self.finish_bundle(studio, result),
+            DubMsg::RevealWorkdir => {
+                let Some(workdir) = self.summary.as_ref().map(|s| s.workdir.clone()) else {
+                    return;
+                };
+                if let Err(error) = reveal(&workdir, "workdir") {
+                    self.message = error;
+                }
+            }
+            DubMsg::RevealBundle => {
+                let bundle = self.bundle.clone();
+                if bundle.is_empty() {
+                    return;
+                }
+                if let Err(error) = reveal(&bundle, "bundle") {
+                    self.message = error;
+                }
+            }
+        }
+    }
+
+    /// What the panel shows.
+    pub fn data(&self) -> DubData {
+        let preflight_note = match &self.preflight {
+            Some(Ok(preflight)) => format!(
+                "uv: {}  ·  tools/videodub: {}",
+                preflight.uv_exe.display(),
+                preflight.project_dir.display()
+            ),
+            _ => String::new(),
+        };
+        let preflight_ok = matches!(self.preflight, Some(Ok(_)));
+        let running = self.running.is_some();
+        let stage = if self.cancelling {
+            t("dub.cancelling")
+        } else if running {
+            if self.stage.is_empty() {
+                t("dub.stageStarting")
+            } else {
+                stage_label(&self.stage)
+            }
+        } else {
+            String::new()
+        };
+        let summary = self.summary.as_ref();
+        let has_result = summary.is_some();
+        let theme_labels: Vec<slint::SharedString> = (0..COVER_THEMES.len())
+            .map(|index| cover_theme_label(index).into())
+            .collect();
+        DubData {
+            open: self.open,
+            source: self.source.as_str().into(),
+            cover_theme: self.cover_theme.min(COVER_THEMES.len() - 1) as i32,
+            cover_themes: Rc::new(slint::VecModel::from(theme_labels)).into(),
+            burn_sub: self.burn_sub,
+            keep_bgm: self.keep_bgm,
+            force: self.force,
+            running,
+            cancelling: self.cancelling,
+            progress: self.fraction.clamp(0.0, 1.0),
+            stage: stage.into(),
+            preflight: preflight_note.into(),
+            message: self.message.as_str().into(),
+            note: self.note.as_str().into(),
+            ready: preflight_ok && !running,
+            has_result,
+            title: summary
+                .map(|summary| summary.title.as_str())
+                .unwrap_or_default()
+                .into(),
+            output: summary
+                .map(|summary| summary.output.as_str())
+                .unwrap_or_default()
+                .into(),
+            workdir: summary
+                .map(|summary| summary.workdir.as_str())
+                .unwrap_or_default()
+                .into(),
+            subtitles: summary
+                .is_some_and(|summary| Path::new(&summary.subtitles_bilingual).is_file()),
+            importing: self.importing,
+            imported: self.imported,
+            bundling: self.bundling,
+            bundle: self.bundle.as_str().into(),
+            can_bundle: has_result && !self.bundling,
+        }
+    }
+
+    /// Whether `job` is the run the panel is showing. A report from a run
+    /// that was cancelled, reset by a project change, or finished is dropped.
+    fn follows(&self, job: &str) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.job == job)
+    }
+
+    /// Finds `uv` and `tools/videodub`, recording the result for the panel.
+    /// On failure the message is set and `None` returned so no job starts.
+    fn refresh_preflight(&mut self, studio: &Studio) -> Option<Preflight> {
+        let previous = match &self.preflight {
+            Some(Err(error)) => Some(error.clone()),
+            _ => None,
+        };
+        match concat_dub::preflight(Some(&studio.host.dirs.config)) {
+            Ok(preflight) => {
+                if previous.as_deref() == Some(self.message.as_str()) {
+                    self.message.clear();
+                }
+                self.preflight = Some(Ok(preflight.clone()));
+                Some(preflight)
+            }
+            Err(error) => {
+                log::warn!("dub: preflight failed: {error}");
+                self.preflight = Some(Err(error.clone()));
+                self.message = error;
+                None
+            }
+        }
+    }
+
+    /// Starts a run on the form as it stands.
+    fn run(&mut self, studio: &mut Studio) {
+        if self.running.is_some() {
+            return;
+        }
+        self.message.clear();
+        self.note.clear();
+        self.summary = None;
+        self.importing = false;
+        self.imported = false;
+        self.bundling = false;
+        self.bundle.clear();
+        self.cancelling = false;
+        self.fraction = 0.0;
+        self.stage.clear();
+
+        let source = self.source.trim().to_owned();
+        if let Err(error) = validate_source(&source) {
+            self.message = error;
+            return;
+        }
+        let Some(preflight) = self.refresh_preflight(studio) else {
+            return;
+        };
+        let job = next_job_id();
+        let theme = COVER_THEMES
+            .get(self.cover_theme.min(COVER_THEMES.len() - 1))
+            .copied()
+            .unwrap_or(COVER_THEMES[2]);
+        let request = DubRequest {
+            source: source.clone(),
+            work_root: studio.host.dirs.data.join("dubbing"),
+            resume_workdir: None,
+            lang: None,
+            src_lang: None,
+            asr_model: None,
+            emo_alpha: None,
+            bgm_gain: None,
+            no_bgm: (!self.keep_bgm).then_some(true),
+            burn_sub: self.burn_sub.then_some(true),
+            cookies_from_browser: None,
+            cover_time: None,
+            cover_theme: Some(theme.to_owned()),
+            cover_ratios: None,
+            no_materials: None,
+            no_segment_fix: None,
+            force_stage: None,
+            force: self.force.then_some(true),
+            max_segments: None,
+            max_height: None,
+        };
+
+        let progress = {
+            let job = job.clone();
+            move |stage: DubStage| {
+                let job = job.clone();
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Dub(DubMsg::Progress {
+                        job,
+                        stage: stage.name,
+                        fraction: stage.fraction,
+                    }));
+                });
+            }
+        };
+        let done = {
+            let job = job.clone();
+            move |outcome: DubOutcome| {
+                let job = job.clone();
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Dub(DubMsg::Finished { job, outcome }));
+                });
+            }
+        };
+        match studio
+            .host
+            .dub
+            .spawn(job.clone(), preflight, request, progress, done)
+        {
+            Ok(()) => {
+                self.running = Some(Running { job: job.clone() });
+                self.stage.clear();
+                self.fraction = 0.0;
+                log::info!("dub: started · {job} · {source}");
+            }
+            Err(error) => {
+                log::warn!("dub: could not start {job}: {error}");
+                self.message = error;
+            }
+        }
+    }
+
+    /// Asks the bridge to stop the run under way.
+    fn cancel(&mut self, studio: &Studio) {
+        let Some(job) = self.running.as_ref().map(|running| running.job.clone()) else {
+            return;
+        };
+        if self.cancelling {
+            return;
+        }
+        if studio.host.dub.cancel(&job) {
+            self.cancelling = true;
+            log::info!("dub: asked to cancel {job}");
+        } else {
+            log::warn!("dub: no running bridge job named {job}");
+        }
+    }
+
+    /// Probes the finished file off the event loop; the result comes back
+    /// as [`DubMsg::ImportFinished`].
+    fn import_final(&mut self, _studio: &mut Studio) {
+        if self.importing || self.imported {
+            return;
+        }
+        let Some(output) = self.summary.as_ref().map(|s| s.output.clone()) else {
+            return;
+        };
+        if !Path::new(&output).is_file() {
+            self.message = tf("dub.outputMissing", &[&output]);
+            return;
+        }
+        self.importing = true;
+        self.message.clear();
+        let path = PathBuf::from(output);
+        spawn_in_project(
+            move || media::probe(&path.to_string_lossy()),
+            |studio, _, _, result| studio.handle(Msg::Dub(DubMsg::ImportFinished(result))),
+        );
+    }
+
+    /// Adds the probed media to the bin (reusing an existing entry for the
+    /// same path) and places a clip at the playhead.
+    fn finish_import(&mut self, studio: &mut Studio, result: Result<MediaSummary, String>) {
+        self.importing = false;
+        match result {
+            Ok(summary) => {
+                let path = summary.path.clone();
+                let existing = doc_view::media_at_path(studio.committed(), &path)
+                    .map(|(id, _)| id);
+                let media = match existing {
+                    Some(id) => Some(id),
+                    None => studio
+                        .apply(Command::AddMedia {
+                            media: summary.to_new_media(),
+                        })
+                        .and_then(|id| id.typed::<MediaId>()),
+                };
+                let Some(media) = media else {
+                    self.message = t("dub.importFailed");
+                    return;
+                };
+                let start = doc_view::tick(f64::from(studio.playhead.max(0.0)));
+                studio.apply(Command::AddClipAtFirstFree { media, start });
+                self.imported = true;
+                studio.notify(&t("dub.importedFinal"), false);
+                log::info!("dub: imported final {path} at {:.3} s", studio.playhead.max(0.0));
+            }
+            Err(error) => {
+                log::warn!("dub: probing the final media failed: {error}");
+                self.message = error;
+            }
+        }
+    }
+
+    /// Places the bilingual subtitle file on the timeline through the
+    /// captions sheet's own import path: one batch, one undo step.
+    fn import_subtitles(&mut self, studio: &mut Studio) {
+        let Some(path) = self
+            .summary
+            .as_ref()
+            .map(|s| s.subtitles_bilingual.clone())
+        else {
+            return;
+        };
+        if !Path::new(&path).is_file() {
+            self.message = tf("dub.subtitlesMissing", &[&path]);
+            return;
+        }
+        self.message.clear();
+        log::info!("dub: importing bilingual subtitles from {path}");
+        studio.handle(Msg::Captions(CaptionsMsg::ImportSrtFrom(PathBuf::from(
+            path,
+        ))));
+    }
+
+    /// Writes `publish.json` on the long lane so the window stays live.
+    fn bundle(&mut self, studio: &mut Studio) {
+        if self.bundling {
+            return;
+        }
+        let Some(workdir) = self.summary.as_ref().map(|s| s.workdir.clone()) else {
+            return;
+        };
+        let Some(preflight) = self.refresh_preflight(studio) else {
+            return;
+        };
+        self.bundling = true;
+        self.message.clear();
+        let workdir = PathBuf::from(workdir);
+        spawn_long_in_project(
+            move || {
+                concat_dub::bundle(
+                    &preflight.uv_exe,
+                    &preflight.project_dir,
+                    &workdir,
+                )
+            },
+            |studio, _, _, result| studio.handle(Msg::Dub(DubMsg::BundleFinished(result))),
+        );
+    }
+
+    /// A bundle worker finished.
+    fn finish_bundle(&mut self, studio: &mut Studio, result: Result<PathBuf, String>) {
+        self.bundling = false;
+        match result {
+            Ok(path) => {
+                let shown = path.to_string_lossy().into_owned();
+                log::info!("dub: publish bundle written to {shown}");
+                self.bundle = shown;
+                self.note = t("dub.bundleDone");
+                self.message.clear();
+                studio.notify(&t("dub.bundleDone"), false);
+            }
+            Err(error) => {
+                log::warn!("dub: bundle export failed: {error}");
+                self.message = error;
+            }
+        }
+    }
+}
+
+/// The job id form the bridge accepts: ASCII letters, digits, `_` and `-`,
+/// unique for the process even after a project change resets the panel.
+fn next_job_id() -> String {
+    static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
+    format!("dub-{}-{n}", std::process::id())
+}
+
+/// `source`, trimmed, must name an existing local file or an http(s) URL.
+fn validate_source(source: &str) -> Result<(), String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err(t("dub.sourceEmpty"));
+    }
+    let lower = source.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(());
+    }
+    if Path::new(source).is_file() {
+        return Ok(());
+    }
+    Err(tf("dub.sourceMissing", &[&source]))
+}
+
+/// Another stage report folded onto the whole pipeline's 0..1 bar.
+fn overall_fraction(stage: &str, fraction: f32) -> f32 {
+    let place = STAGES
+        .iter()
+        .position(|name| *name == stage)
+        .unwrap_or(0);
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ((place as f32 + fraction) / STAGES.len() as f32).clamp(0.0, 1.0)
+}
+
+/// What a stage is called in the interface.
+fn stage_label(stage: &str) -> String {
+    match stage {
+        "fetch" => t("dub.stage.fetch"),
+        "asr" => t("dub.stage.asr"),
+        "fix" => t("dub.stage.fix"),
+        "translate" => t("dub.stage.translate"),
+        "tts" => t("dub.stage.tts"),
+        "assemble" => t("dub.stage.assemble"),
+        "subtitles" => t("dub.stage.subtitles"),
+        "burn" => t("dub.stage.burn"),
+        "materials" => t("dub.stage.materials"),
+        "covers" => t("dub.stage.covers"),
+        other => other.to_owned(),
+    }
+}
+
+/// What a [`COVER_THEMES`] row is called in the interface.
+fn cover_theme_label(index: usize) -> String {
+    match index {
+        0 => t("dub.themeEditorialDark"),
+        1 => t("dub.themeCleanLight"),
+        2 => t("dub.themeTechGrid"),
+        _ => t("dub.themeWarmCard"),
+    }
+}
+
+/// Reveals a workdir or bundle path, with a panel-worded refusal.
+fn reveal(path: &str, what: &str) -> Result<(), String> {
+    let missing = match what {
+        "bundle" => tf("dub.bundleMissing", &[&path]),
+        _ => tf("dub.workdirMissing", &[&path]),
+    };
+    if !Path::new(path).exists() {
+        return Err(missing);
+    }
+    platform::reveal(path).map_err(|error| tf("dub.revealFailed", &[&error]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stages_fold_monotonically_from_zero_to_one() {
+        assert_eq!(overall_fraction("fetch", 0.0), 0.0);
+        assert_eq!(overall_fraction("covers", 1.0), 1.0);
+        let mut previous = -1.0_f32;
+        for (index, stage) in STAGES.iter().enumerate() {
+            let start = overall_fraction(stage, 0.0);
+            let done = overall_fraction(stage, 1.0);
+            assert!(start >= previous, "{stage} start {start} < {previous}");
+            assert!(done > start);
+            assert!((done - (index + 1) as f32 / STAGES.len() as f32).abs() < 1e-6);
+            previous = done;
+        }
+        assert_eq!(overall_fraction("unknown", f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn reports_of_another_job_are_ignored() {
+        let mut pane = DubPane::default();
+        assert!(!pane.follows("dub-1"));
+        pane.running = Some(Running {
+            job: "dub-1".to_owned(),
+        });
+        assert!(pane.follows("dub-1"));
+        assert!(!pane.follows("dub-2"));
+        pane.running = None;
+        assert!(!pane.follows("dub-1"));
+    }
+
+    #[test]
+    fn job_ids_are_unique_and_bridge_safe() {
+        let a = next_job_id();
+        let b = next_job_id();
+        assert_ne!(a, b);
+        for id in [a, b] {
+            assert!(!id.is_empty());
+            assert!(id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)));
+        }
+    }
+
+    #[test]
+    fn source_must_be_a_file_or_an_http_url() {
+        let _language = crate::i18n::language_lock();
+        assert!(validate_source("   ").is_err());
+        assert!(validate_source("https://example.com/v").is_ok());
+        assert!(validate_source("http://example.com/v").is_ok());
+        assert!(validate_source("C:\\does\\not\\exist.mp4").is_err());
+        assert!(validate_source(env!("CARGO_MANIFEST_DIR")).is_err());
+        // `CARGO_MANIFEST_DIR` is a directory, not a media file.
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        );
+        assert!(validate_source(file).is_ok());
+    }
+}

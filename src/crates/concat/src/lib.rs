@@ -93,6 +93,7 @@ use panes::Msg;
 use panes::account::AccountMsg;
 use panes::analysis::AnalysisMsg;
 use panes::captions::CaptionsMsg;
+use panes::dub::DubMsg;
 use panes::export::ExportMsg;
 use panes::media_bin::MediaMsg;
 use panes::monitor::MonitorMsg;
@@ -2629,6 +2630,52 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     analysis.on_cut(on_window!(|state| {
         state.handle(Msg::Analysis(AnalysisMsg::Cut));
     }));
+    // The Dubbing panel: its form, progress reports and finished outputs.
+    // Its data is published by `Studio::publish`; a run carries on while
+    // the panel is closed and is cancelled only when the project closes.
+    let dub = app.global::<Dub>();
+    dub.on_closed(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::Close));
+    }));
+    dub.on_source_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::SourceEdited(text.to_string())));
+    }));
+    dub.on_browse(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::Browse));
+    }));
+    dub.on_cover_theme_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Dub(DubMsg::CoverThemeChanged(index)));
+    }));
+    dub.on_burn_sub_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::BurnSubChanged(on)));
+    }));
+    dub.on_keep_bgm_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::KeepBgmChanged(on)));
+    }));
+    dub.on_force_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::ForceChanged(on)));
+    }));
+    dub.on_run(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::Run));
+    }));
+    dub.on_cancel(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::Cancel));
+    }));
+    dub.on_import_final(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::ImportFinal));
+    }));
+    dub.on_import_subtitles(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::ImportSubtitles));
+    }));
+    dub.on_bundle(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::Bundle));
+    }));
+    dub.on_reveal_workdir(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::RevealWorkdir));
+    }));
+    dub.on_reveal_bundle(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::RevealBundle));
+    }));
     // The review notes: the cards' answers, and the field's words. Its data
     // and its rows are published by `Studio::publish`, as the analysis
     // panel's are.
@@ -2853,6 +2900,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
                         "template" => state.save_template(),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
+                        "dub" => state.handle(Msg::Dub(DubMsg::Toggle)),
                         "review" => state.handle(Msg::Review(ReviewMsg::Toggle)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),

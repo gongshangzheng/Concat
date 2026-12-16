@@ -2103,6 +2103,9 @@ impl Studio {
         sync(&models.analysis_rows, self.analysis.rows());
         app.global::<crate::ui::Analysis>()
             .set_data(self.analysis.data(self));
+        // The Dubbing panel: its form, progress and finished outputs.
+        app.global::<crate::ui::Dub>()
+            .set_data(self.dub.data());
         // The review notes: the file's notes, in time order, and the field
         // beside them. Both are read here rather than remembered anywhere
         // else, so what is on screen is what `review.json` says.
@@ -2615,6 +2618,7 @@ impl Studio {
                     true,
                 ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
+                row("dub", t("dub.title"), Glyph::Waveform, "", true),
                 // The review notes: the sidecar's own card, opened from here
                 // as the speech sheet is, since it is not a tool on the
                 // timeline but something read beside it.

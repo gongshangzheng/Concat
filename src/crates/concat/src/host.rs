@@ -44,6 +44,8 @@ pub struct Host {
     pub transcriber: Arc<Transcriber>,
     /// Text to speech, and its model downloads.
     pub speech: Arc<Speech>,
+    /// The videodub bridge: one Python subprocess chain supervised per run.
+    pub dub: Arc<concat_api::concat_dub::Dub>,
     /// Titles painted to pictures, and the cache of them.
     pub titles: Arc<concat_host::Titles>,
     /// The cutout models, and the masks they find for the project's media.
@@ -94,6 +96,7 @@ impl Host {
             exporter: Exporter::new(),
             transcriber: Arc::new(Transcriber::new()),
             speech: Arc::new(Speech::new()),
+            dub: concat_api::concat_dub::Dub::new(),
             server: None,
             open_projects: concat_api::OpenProjects::default(),
         };
