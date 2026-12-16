@@ -116,6 +116,7 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         mats = mat_out
 
     summary_covers = [dict(c) for c in covers_info]
+    failed = [i["id"] for i in index if not i.get("exists") or i.get("error")]
     summary = {
         "workdir": str(workdir),
         "title": meta["title"],
@@ -127,10 +128,14 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         "cover_frames": cover_frames,
         "cover_warning": cover_warning,
         "segments": len(index),
-        "tts_failed": [i["id"] for i in index if not i.get("exists") or i.get("error")],
+        "tts_failed": failed,
         "timings": timings,
     }
     write_json(workdir / "summary.json", summary)
+    if failed:
+        msg = "TTS failed for segments: " + ",".join(map(str, failed))
+        print(f"[tts] ERROR: {msg}", flush=True)
+        raise RuntimeError(msg)
     print("\n=== DONE ===", flush=True)
     print(f"final     : {summary['final']}", flush=True)
     print(f"subtitles : {subs['zh']} | {subs['bilingual']}", flush=True)
