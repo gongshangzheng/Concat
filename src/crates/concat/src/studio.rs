@@ -64,13 +64,13 @@ fn colour_of_showing(doc: &Doc) -> model::ColorSpace {
 
 mod backdrop;
 mod beats;
-mod consolidate;
-use consolidate::MergeJob;
+mod crop;
 mod masking;
 mod masks;
 use masking::{MaskFrame, MaskGrip};
 mod bin;
 mod chains;
+mod consolidate;
 #[cfg(test)]
 mod copy_tests;
 mod edit;
@@ -82,6 +82,7 @@ mod menus;
 #[cfg(test)]
 mod merge_words_tests;
 mod monitor;
+mod paste_settings;
 mod placing;
 mod project_files;
 mod publish;
@@ -509,6 +510,10 @@ pub enum Gesture {
         lanes: Vec<f32>,
         /// The pointer has left the dead zone around the press.
         started: bool,
+        /// The clip was last shown lifted to a lane above by a neighbour in
+        /// its way, rather than resting against it: it takes a longer pull
+        /// back to come down again, so the two never flicker between.
+        lifted: bool,
     },
     Trim {
         clip: String,
@@ -517,6 +522,9 @@ pub enum Gesture {
         duration: f32,
         /// The pointer has left the dead zone around the press.
         started: bool,
+        /// The rest of the selection, trimmed at the same end by as much
+        /// as the pressed clip, each stopped at its own limits (#965).
+        with: Vec<String>,
     },
     /// Dragging a transition's duration handle on the timeline.
     TransitionResize {
@@ -545,6 +553,25 @@ pub enum Gesture {
         /// Half the picture's bounds at the press, in frame fractions, so
         /// an edge's position at any later scale is one multiplication.
         half: (f64, f64),
+    },
+    /// A grip dragged as a crop: the grabbed edges trim the picture where
+    /// it stands, or, with `slide`, the picture moves under its frame.
+    /// Every step is worked from the picture as the press found it.
+    StageCrop {
+        clip: String,
+        /// The picture at the press.
+        picture: Box<model::Picture>,
+        /// Its numbers at the playhead then.
+        stance: crop::Stance,
+        /// The source's size in its own pixels.
+        source: (f64, f64),
+        /// Which edges are grabbed, as seen: -1 left or top, 1 right or
+        /// bottom, 0 neither.
+        edges: (i8, i8),
+        /// The picture is slid under the frame; no edge moves.
+        slide: bool,
+        /// The press, in frame pixels.
+        from: (f64, f64),
     },
     /// An edge grip pulls one axis: the picture's stretch across or down,
     /// about its centre, measured along the box's own axis so a turned
@@ -1046,6 +1073,16 @@ pub fn set_changed<T>(held: T, next: T, same: fn(&T, &T) -> bool, set: impl FnOn
 /// clip it was made for, so a small trim after does not run off the copy.
 const ENHANCE_MARGIN: f64 = 1.0;
 
+/// What a project's card on the launch screen says that takes reading the
+/// project to know.
+#[derive(Clone, Copy, Debug)]
+struct ProjectFacts {
+    /// How long its timeline runs; None when it cannot be read.
+    seconds: Option<f64>,
+    /// What its folder holds; None when the folder cannot be read.
+    bytes: Option<u64>,
+}
+
 /// The window's state. See the module docs for what is whose.
 pub struct Studio {
     pub host: Host,
@@ -1119,6 +1156,10 @@ pub struct Studio {
     hover_hush: slint::Timer,
     /// One clip, held for Paste.
     pub clipboard: Vec<Held>,
+    /// The clip whose settings Copy Settings took, as it was then: what
+    /// Paste Settings gives other clips. Apart from the clipboard, so
+    /// copying settings never drops the clips copied.
+    pub settings_held: Option<Item>,
     /// The monitor: its frame, and the requests for the next.
     pub monitor: crate::panes::monitor::MonitorPane,
 
@@ -1166,10 +1207,10 @@ pub struct Studio {
     pub recents: Vec<projects::Recent>,
     pub posters: HashMap<String, slint::Image>,
     posters_pending: HashSet<String>,
-    /// How long each recent project's timeline runs, in seconds, read on
-    /// the poster's worker. A path here has been tried, poster and all,
-    /// and is not asked for again until its project is next closed.
-    lengths: HashMap<String, Option<f64>>,
+    /// What each recent project's card says of it, read on the poster's
+    /// worker. A path here has been tried, poster and all, and is not asked
+    /// for again until its project is next closed.
+    cards: HashMap<String, ProjectFacts>,
     pub project_name: String,
 
     // ── the workspace ──
@@ -1194,6 +1235,15 @@ pub struct Studio {
     /// Bumped when a title is double-clicked on the stage: the inspector
     /// opens its words for typing. See `Editor.words-edit-token`.
     pub words_edit: i32,
+    /// The picture being cropped on the monitor, while one is: its grips
+    /// trim, a drag inside slides it under its frame, and the whole of
+    /// its source is outlined around it. It holds only while that clip is
+    /// the one thing selected; see [`Studio::cropping`].
+    pub crop_mode: Option<String>,
+    /// The shape the crop frame is held to while a picture is cropped, as
+    /// the monitor lists them; see [`CROP_SHAPES`](stage::CROP_SHAPES).
+    /// Free again each time crop mode is entered.
+    pub crop_shape: usize,
     /// Bumped when the library should show its Media page: a file the
     /// editor just made and put in the bin. See `Editor.media-jump-token`.
     pub media_jump: i32,
@@ -1284,6 +1334,10 @@ pub struct Studio {
     /// step of its own; a commit that changes the same thing as the last
     /// one, within a moment of it, replaces it in the history instead.
     last_commit: Option<(String, std::time::Instant)>,
+    /// A control is being dragged with the pointer down (see
+    /// [`Studio::pointer_held`]): its commits are one step however long
+    /// they pause.
+    held: bool,
     /// Each title's painted block in frame pixels, by clip id, as of the
     /// last time the monitor asked for a frame. What the stage box for a
     /// text clip is drawn from; see `footprint`.
@@ -1309,6 +1363,8 @@ pub struct Studio {
     /// The review notes: what a person watching the cut says is wrong with
     /// it, read from the project's sidecar and written back to it.
     pub review: crate::panes::review::ReviewPane,
+    /// Who is signed in to the Hub, and the sheet that signs someone in.
+    pub account: crate::panes::account::AccountPane,
     /// Every speaker the voice engine offers, in its own order.
     /// The looks the Text page offers; see `presets`.
     pub text_presets: Vec<TextPreset>,
@@ -1400,8 +1456,8 @@ pub struct Studio {
     enhance_ticked: HashSet<String>,
     /// Reverse writing a clip's backwards copy, by clip: how far along.
     reverse_jobs: HashMap<String, f32>,
-    /// A selection being rendered into one clip, with its own cancel flag.
-    merge_job: Option<MergeJob>,
+    /// The merge of the selection being rendered, if one is.
+    merging: Option<consolidate::Merging>,
     /// The smart stroke being read, by the same name, while one is.
     region_job: Option<String>,
     /// The last smart stroke as the stage drew it, kept on screen from the
@@ -2018,6 +2074,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::ConsolidateClips { .. } => "Merge into one clip",
         Command::RemoveClips { ripple: true, .. } => "Ripple delete",
         Command::RemoveClips { .. } => "Delete",
+        Command::CutOut { .. } => "Cut out",
         Command::UpdateClip { .. } => "Change clip",
         Command::StyleTextRange { .. } => "Style text",
         Command::ClearTextStyles { .. } => "Clear text styles",
@@ -2216,6 +2273,13 @@ fn command_words(command: &Command) -> String {
         | Command::RemoveClips { items, .. }
         | Command::DuplicateClips { items } => {
             format!("{kind} {}", clips_of(items.len()))
+        }
+        Command::CutOut { items, spans } => {
+            format!(
+                "{kind} {} stretches of {}",
+                spans.len(),
+                clips_of(items.len())
+            )
         }
         Command::UpdateClip { patch, .. } => format!("{kind}: {}", patch_words(patch)),
         Command::SetClipSpeed { speed, .. } => format!("{kind} {:.2}x", speed.display()),
@@ -2998,6 +3062,7 @@ impl Studio {
             hover: None,
             hover_hush: slint::Timer::default(),
             clipboard: Vec::new(),
+            settings_held: None,
             monitor: crate::panes::monitor::MonitorPane::default(),
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),
@@ -3020,7 +3085,7 @@ impl Studio {
             recents,
             posters: HashMap::new(),
             posters_pending: HashSet::new(),
-            lengths: HashMap::new(),
+            cards: HashMap::new(),
             project_name: t("common.untitledProject"),
             dock,
             dock_aside,
@@ -3032,6 +3097,8 @@ impl Studio {
             stage_guides: Vec::new(),
             inspector_jump: (0, "", ""),
             words_edit: 0,
+            crop_mode: None,
+            crop_shape: 0,
             media_jump: 0,
             captions_jump: 0,
             audition: None,
@@ -3054,6 +3121,7 @@ impl Studio {
             packages_seen: 0,
             packages_pending: None,
             last_commit: None,
+            held: false,
             title_blocks: HashMap::new(),
             drop: None,
             project_sheet: crate::panes::project::ProjectPane::default(),
@@ -3065,6 +3133,7 @@ impl Studio {
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             analysis: crate::panes::analysis::AnalysisPane::default(),
             review: crate::panes::review::ReviewPane::default(),
+            account: crate::panes::account::AccountPane::default(),
             text_presets,
             installed_fonts: presets::installed_fonts(&host.dirs),
             system_fonts: Vec::new(),
@@ -3093,7 +3162,7 @@ impl Studio {
             enhance_previewing: None,
             enhance_ticked: HashSet::new(),
             reverse_jobs: HashMap::new(),
-            merge_job: None,
+            merging: None,
             region_job: None,
             pending_stroke: None,
             tripped_strokes: HashSet::new(),

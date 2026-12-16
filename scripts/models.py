@@ -47,6 +47,7 @@ TABLES = {
     "parakeet": CRATES / "concat-speech" / "src" / "parakeet.rs",
     "kokoro": CRATES / "concat-speech" / "src" / "kokoro" / "mod.rs",
     "vedit": HOST_MODELS,
+    "pocket": CRATES / "concat-speech" / "src" / "pocket.rs",
 }
 
 # The bundles a release publishes, as build-app.yml and mobile.yml name

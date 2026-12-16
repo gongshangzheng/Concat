@@ -401,6 +401,11 @@ pub struct Preferences {
     /// playback only; the `false` saved under that name was that default,
     /// not anyone's choice, so it is left behind with the old name.
     pub scrub_copies: Option<bool>,
+    /// Whether the library's packs are brought level at start: the
+    /// effects, filters and transitions beyond the built-ins, fetched from
+    /// the Hub; see concat_host::packs. `None` is on. Off, no request is
+    /// made and the shelves keep the packs they already have.
+    pub library_sync: Option<bool>,
     /// Drawing in software: the window and the compositor on the
     /// platform's software rasteriser (WARP, lavapipe) instead of the GPU,
     /// as the person chose in Settings > General or with `concat
@@ -419,6 +424,14 @@ pub struct Preferences {
     /// the stray dxcompiler.dll of #418 - or a driver that a later one did
     /// would otherwise leave Concat on the CPU for good.
     pub software_after_crash: Option<String>,
+    /// Who was signed in to the Hub when Concat last heard: their name,
+    /// their name on the Hub and their page there. Only what the account
+    /// button and its menu show, so they are right before the Hub answers
+    /// and with no network; the sign-in itself is in the system's store
+    /// for secrets, never here.
+    pub hub_name: Option<String>,
+    pub hub_username: Option<String>,
+    pub hub_profile: Option<String>,
     /// The magnetic timeline: a delete and a trim close the gap they would
     /// leave, on the lane they happen on. Off by default on a desk, because
     /// a gap is sometimes the point; ⇧⌫ ripples either way.
@@ -583,6 +596,11 @@ impl Preferences {
         self.scrub_copies.unwrap_or(true)
     }
 
+    /// Whether the library's packs are fetched; see `library_sync`.
+    pub fn syncs_library(&self) -> bool {
+        self.library_sync.unwrap_or(true)
+    }
+
     /// Which of `names` — the theme's accents, in its order — the remembered
     /// accent is. The first when nothing is remembered, and the first when
     /// the name is one the list no longer has: it is the default, and a
@@ -689,6 +707,39 @@ impl Preferences {
     /// Sets the magnetic timeline by the person's choice.
     pub fn set_magnetic(&mut self, on: bool) {
         self.magnetic = on;
+    }
+
+    /// Who was signed in to the Hub when Concat last heard, as far as the
+    /// account button needs.
+    pub fn hub_person(&self) -> Option<concat_host::account::Person> {
+        let name = self.hub_name.clone()?;
+        Some(concat_host::account::Person {
+            name,
+            username: self.hub_username.clone().unwrap_or_default(),
+            picture: None,
+            profile: self.hub_profile.clone().unwrap_or_default(),
+            publishes: false,
+        })
+    }
+
+    /// Remembers who is signed in, or that nobody is; whether that changed
+    /// anything and wants saving.
+    pub fn set_hub_person(&mut self, person: Option<&concat_host::account::Person>) -> bool {
+        let kept = (
+            person.map(|person| person.name.clone()),
+            person.map(|person| person.username.clone()),
+            person.map(|person| person.profile.clone()),
+        );
+        let had = (
+            self.hub_name.clone(),
+            self.hub_username.clone(),
+            self.hub_profile.clone(),
+        );
+        if kept == had {
+            return false;
+        }
+        (self.hub_name, self.hub_username, self.hub_profile) = kept;
+        true
     }
 
     /// Whether this launch draws in software, by choice or after a crash.

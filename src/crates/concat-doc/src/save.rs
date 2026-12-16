@@ -24,7 +24,8 @@
 //!    all new. A rename refused because another program holds the file -
 //!    an antivirus, a sync client - is tried again for about two seconds;
 //!    then the checked file is left as `<name>.new`, the save says so, and
-//!    [`pending`] finds it at the next open.
+//!    [`pending`] finds it at the next open. A later save that does land
+//!    removes it: the one waiting is the older by then.
 //! 6. **The folder flushed**, where the system allows it, so the rename
 //!    itself survives a power cut.
 //!
@@ -369,12 +370,8 @@ fn swap_in(disk: &mut dyn Disk, ready: &Path, path: &Path) -> Result<Saved, Save
             Err(error) => return Err(hold(disk, ready, path, SaveStep::Replace, error)),
         }
     }
-    // A save that was held earlier ([`SaveError::Held`]) left its bytes
-    // beside the project as `.new`; they are older than the save just put in
-    // place, and the next [`open`] would adopt them over it, rolling the
-    // project back. They go, before the folder is flushed, so the removal
-    // lasts as the rename does.
-    disk.remove(&companion(path, ".new"));
+    // Before the folder's flush, which then makes both lasting.
+    retire_waiting(disk, path);
     // A file named with no folder at all - "film.concat" - has the empty
     // path for its parent, which no disk opens as a folder; the folder it
     // is in is the one the process is in.
@@ -393,6 +390,29 @@ fn swap_in(disk: &mut dyn Disk, ready: &Path, path: &Path) -> Result<Saved, Save
         kept_previous,
         refusals,
     })
+}
+
+/// Removes a save an earlier refusal left waiting, now that a newer one is
+/// the project's file: the next open would take it for the newer and put
+/// it back. One that does not open is left, since no open puts it in place.
+/// The removal is tried for [`PATIENCE`], as the replace is: what held the
+/// project's file may be holding this one.
+fn retire_waiting(disk: &mut dyn Disk, path: &Path) {
+    let waiting = companion(path, ".new");
+    if !disk.exists(&waiting) {
+        return;
+    }
+    if let Ok(bytes) = disk.read(&waiting)
+        && file::read(&bytes).is_err()
+    {
+        return;
+    }
+    let began = Instant::now();
+    disk.remove(&waiting);
+    while disk.exists(&waiting) && began.elapsed() < PATIENCE {
+        disk.wait(RETRY_EVERY);
+        disk.remove(&waiting);
+    }
 }
 
 /// A save that could not be put in place: kept as `.new`, checked and

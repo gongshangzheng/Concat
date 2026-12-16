@@ -90,6 +90,7 @@ mod wayland_drop {
 use dock::{Dock, SEAT_MIN_GRAB, SEAT_MIN_H, SEAT_MIN_W};
 use host::{Host, Shell};
 use panes::Msg;
+use panes::account::AccountMsg;
 use panes::analysis::AnalysisMsg;
 use panes::captions::CaptionsMsg;
 use panes::export::ExportMsg;
@@ -224,28 +225,23 @@ enum Smoke {
     Export(std::path::PathBuf),
 }
 
-/// Runs one way out of the open project, in the order that keeps the work
-/// safe: `close` writes the project and lets its session go, and `leave` -
-/// hiding the window, quitting the loop, starting a replacement build - runs
-/// only when that write landed.
-///
-/// Every path out goes through this: the title bar's X, the system's close
-/// request, File › Close Window and a version switch. Before it existed, a
-/// save that failed still hid the window and quit, taking whatever the
-/// project held with it; a failure here leaves the session, its running jobs
-/// and the window exactly as they were, and returns the reason.
+/// The gate every way out of the window goes through: `close` lets the
+/// project go, saving it first, and `leave` - hide the window, end the
+/// loop, start another Concat - runs once, after it, only when it
+/// succeeded. A close that failed leaves nothing; its reason comes back as
+/// it was, for the way out to offer quitting without saving.
 pub(crate) fn close_window(
     close: impl FnOnce() -> Result<(), String>,
     leave: impl FnOnce(),
 ) -> Result<(), String> {
-    let result = close();
-    if result.is_ok() {
+    let closed = close();
+    if closed.is_ok() {
         leave();
     } else {
         // Not closing after all: the next way out says itself.
         CLOSING.store(false, std::sync::atomic::Ordering::Relaxed);
     }
-    result
+    closed
 }
 
 /// [`run_with_project`], or [`smoke`] when `smoke` is set.
@@ -447,6 +443,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     let app = App::new()?;
     app.set_macos(platform::MACOS);
     app.set_capcut(concat_host::capcut::drafts_folder().is_some());
+    // The launch screen's version line.
+    app.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     // The user's own packages - imported looks, and any effect folder they
     // or the community wrote - sit beside the built-ins from the first
@@ -462,6 +460,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     studio.reload_packages(false);
     studio.watch_packages();
+    if !safe {
+        studio.sync_library();
+    }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
     motion_tiles::install(&app);
@@ -584,6 +585,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         },
         |_, _, _, ()| {},
     );
+
+    // Who is signed in to the Hub, asked on a worker; the account button
+    // shows the name kept from the last launch meanwhile. Nothing is sent
+    // when nobody is signed in, and a smoke run asks nothing of a network.
+    if smoke == Smoke::No {
+        shell
+            .studio
+            .borrow_mut()
+            .handle(Msg::Account(AccountMsg::Recall));
+    }
 
     // Handed over once, here, and never replaced: a fresh model is a reset,
     // and a reset rebuilds every row that hangs off it.
@@ -802,7 +813,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         closing("by the window's close button");
         Shell::with(|shell, app| {
             shell.studio.borrow_mut().save_layout(app.window());
-            let outcome = close_window(
+            let closed = close_window(
                 || shell.studio.borrow_mut().close_project(),
                 || {
                     log::debug!("close: project closed, hiding window");
@@ -811,10 +822,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     log::debug!("close: quit_event_loop called");
                 },
             );
-            if let Err(error) = outcome {
-                // The save failed and `close_project` left the session
-                // open, so the window stays up. Its notice is published
-                // here or nobody would see it.
+            if let Err(error) = closed {
                 log::debug!("close: not closing, project could not be saved: {error}");
                 shell.studio.borrow_mut().offer_quit_without_saving(error);
                 shell.studio.borrow_mut().refresh_art();
@@ -822,32 +830,28 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }
         });
     });
-    // System-driven close (Alt+F4, taskbar close): the same road out, and
-    // refused the same way when the project cannot be saved.
+    // Alt+F4, the taskbar, the red button. The window stays up until the
+    // project is saved; with no shell yet there is nothing to save.
     app.window().on_close_requested(|| {
         closing("by the system");
-        let saved = std::cell::Cell::new(true);
+        let mut answer = slint::CloseRequestResponse::HideWindow;
         Shell::with(|shell, app| {
             shell.studio.borrow_mut().save_layout(app.window());
-            let outcome = close_window(
+            let closed = close_window(
                 || shell.studio.borrow_mut().close_project(),
                 || {
                     slint::quit_event_loop().ok();
                 },
             );
-            if let Err(error) = outcome {
-                saved.set(false);
+            if let Err(error) = closed {
                 log::debug!("close: not closing, project could not be saved: {error}");
                 shell.studio.borrow_mut().offer_quit_without_saving(error);
                 shell.studio.borrow_mut().refresh_art();
                 shell.studio.borrow().publish(&app, &shell.models);
+                answer = slint::CloseRequestResponse::KeepWindowShown;
             }
         });
-        if saved.get() {
-            slint::CloseRequestResponse::HideWindow
-        } else {
-            slint::CloseRequestResponse::KeepWindowShown
-        }
+        answer
     });
     // Maximised or not is read back on every resize rather than tracked:
     // the platform can maximise the window without us - a drag to the top
@@ -1647,6 +1651,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_chain_remove(on_window!(|state, audio: bool, index: i32| {
         state.chain_remove(audio, index);
     }));
+    editor.on_treatment_batch(on_window!(|state, id: SharedString, on: bool| {
+        state.treatment_batch(&id, on);
+    }));
     editor.on_chain_set_param(on_lanes!(
         |state, audio: bool, index: i32, key: SharedString, value: f32| {
             state.chain_set_param(audio, index, key.as_str(), value);
@@ -1703,6 +1710,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_ratio_changed(on_window!(|state, index: i32| {
         state.set_output((index.max(0) as usize).min(OUTPUTS.len() - 1));
+    }));
+    editor.on_crop_shape_changed(on_window!(|state, index: i32| {
+        state.crop_shape_chosen(index);
+    }));
+    editor.on_crop_reset(on_window!(|state| {
+        state.crop_reset();
     }));
     editor.on_quality_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Monitor(MonitorMsg::QualityChanged(index)));
@@ -2032,6 +2045,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // A field that is done being typed into - Enter, Escape - releases the
     // focus the same way, rather than clearing it: a cleared focus is a
     // window where no key reaches anything. See Focus in util.slint.
+    // Published, since a release can land the drag's last move.
+    app.global::<crate::ui::Gesture>()
+        .on_held(on_window!(|state, on: bool| {
+            state.pointer_held(on);
+        }));
     app.global::<Focus>()
         .on_release(|| Shell::with(|_, app| app.invoke_blur()));
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
@@ -2053,6 +2071,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // dispatching while a row holds the next key. True means the key
     // was used and the scope keeps it; false lets it go on up, to a
     // popup's Escape or to nothing at all.
+    editor.on_stage_hit(|x, y| {
+        let mut hit = false;
+        Shell::with(|shell, _| {
+            // Asked from inside a press the studio may be handling: no
+            // answer then is "no", and the press pans the view.
+            if let Ok(state) = shell.studio.try_borrow() {
+                hit = state.stage_hit_at(x, y);
+            }
+        });
+        hit
+    });
     editor.on_key_chord(move |text, shift, alt, control, meta, on_start| {
         let chord = keymap::chord(text.as_str(), shift, alt, control, meta);
         let mut handled = false;
@@ -2243,6 +2272,20 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_confirm_dismissed(on_window!(|state| {
         state.confirm = None;
+    }));
+
+    // ── the account ──
+    app.on_account_sign_in(on_window!(|state| {
+        state.handle(Msg::Account(AccountMsg::SignIn));
+    }));
+    app.on_account_dismissed(on_window!(|state| {
+        state.handle(Msg::Account(AccountMsg::Dismiss));
+    }));
+    app.on_account_open_browser(on_window!(|state| {
+        state.handle(Msg::Account(AccountMsg::OpenBrowser));
+    }));
+    app.on_account_retry(on_window!(|state| {
+        state.handle(Msg::Account(AccountMsg::SignIn));
     }));
 
     app.on_relink_all(on_window!(|state| {
@@ -2466,6 +2509,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_proxies_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ProxiesChanged(on)));
+    }));
+    app.on_settings_library_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Settings(SettingsMsg::LibraryChanged(on)));
     }));
     app.on_settings_remember_layout_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::RememberLayoutChanged(on)));
@@ -2810,12 +2856,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "review" => state.handle(Msg::Review(ReviewMsg::Toggle)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),
-                        "close-project" => {
-                            // Back to the launch screen, not out of the
-                            // app: a failed save keeps the project open and
-                            // the notice below lands it on screen.
-                            let _ = state.close_project();
-                        }
+                        "account-profile" => state.handle(Msg::Account(AccountMsg::OpenProfile)),
+                        "account-sign-out" => state.handle(Msg::Account(AccountMsg::SignOut)),
                         "undo" => state.undo(),
                         "redo" => state.redo(),
                         "snap" => state.handle(Msg::Timeline(TimelineMsg::SnapToggled)),
@@ -2871,22 +2913,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             state.split_at(at, true);
                         }
                         "save" => state.save(true),
+                        // Back to the launch screen once saved. A save that
+                        // fails says so in its own notice and keeps the
+                        // project open; there is no window to quit.
+                        "close-project" => {
+                            let _ = state.close_project();
+                        }
                         _ => {}
                     }
                 }
                 if action == "close-window" {
                     closing("by Close Window");
                     shell.studio.borrow_mut().save_layout(app.window());
-                    let outcome = close_window(
+                    let closed = close_window(
                         || shell.studio.borrow_mut().close_project(),
                         || {
                             app.window().hide().ok();
                             slint::quit_event_loop().ok();
                         },
                     );
-                    if let Err(error) = outcome {
-                        // Unsaved work is worth more than the window: the
-                        // project stays open and the reason is shown.
+                    if let Err(error) = closed {
                         log::debug!("close: not closing, project could not be saved: {error}");
                         shell.studio.borrow_mut().offer_quit_without_saving(error);
                         shell.studio.borrow_mut().refresh_art();
@@ -3517,10 +3563,10 @@ fn leave(code: i32) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::{IMPORT_MEDIA_EXTENSIONS, close_window};
     use std::cell::{Cell, RefCell};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
+    use super::{CLOSING, IMPORT_MEDIA_EXTENSIONS, close_window};
     use concat_doc::commands::Command;
     use concat_host::session::PendingSave;
     use concat_host::{Session, projects};
@@ -3533,55 +3579,51 @@ mod tests {
         assert!(IMPORT_MEDIA_EXTENSIONS.contains(&"m2ts"));
     }
 
-    /// A scratch folder that removes itself when the test ends, pass, fail or
-    /// panic. Its name carries the process id and the thread's so two tests
-    /// running at once never share one, and it sits under `temp_dir`, which
-    /// the isolated run points into the approved directory.
-    struct Scratch(std::path::PathBuf);
+    /// A folder of one test's own under the temporary folder, removed when
+    /// the test ends however it ends.
+    struct Place(PathBuf);
 
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "concat-close-{tag}-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
+    impl Place {
+        fn new(tag: &str) -> Place {
+            let path =
+                std::env::temp_dir().join(format!("concat-window-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).expect("a scratch folder");
-            Self(path)
+            Place(path)
         }
 
-        fn location(&self) -> String {
-            self.0.to_string_lossy().into_owned()
+        /// A new project in it called `name`, open as a session.
+        fn project(&self, name: &str) -> (projects::ProjectInfo, Session) {
+            let info = projects::create(
+                &self.0.to_string_lossy(),
+                name,
+                1920,
+                1080,
+                30,
+                1,
+                [0, 0, 0, 255],
+            )
+            .expect("creates");
+            let session = Session::open_info(&info).expect("opens");
+            (info, session)
         }
     }
 
-    impl Drop for Scratch {
+    impl Drop for Place {
         fn drop(&mut self) {
-            // Best effort: a leftover scratch must not fail a run that its
-            // test already decided.
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    /// Saves the session the slot holds and, only when the write lands, lets
-    /// it go - the contract `Studio::close_project` keeps for every way out.
-    /// The write is `concat_host`'s own, so nothing here fabricates a
-    /// failure or a success.
-    fn save_then_release(slot: &RefCell<Option<Session>>) -> Result<(), String> {
-        let mut slot = slot.borrow_mut();
-        let result = match slot.as_mut() {
-            Some(session) => session.save(None),
-            None => Ok(()),
-        };
-        if result.is_ok() {
-            *slot = None;
-        }
-        result
+    /// How many lanes the timeline showing has.
+    fn lanes(session: &Session) -> usize {
+        crate::doc_view::lanes(&session.document()).len()
     }
 
-    fn tracks(session: &Session) -> usize {
-        crate::doc_view::lanes(&session.document()).len()
+    fn add_lane(session: &mut Session) {
+        session
+            .apply(&Command::AddTrack { bottom: false })
+            .expect("adds a lane");
     }
 
     /// Writes a captured save as the session's own save does, and says
@@ -3597,156 +3639,119 @@ mod tests {
         )
     }
 
-    /// The regression this gate exists for, over a real project on disk: a
-    /// close used to hide the window and quit whatever the save did. The
-    /// write here is `concat_host`'s own - a real [`Session`] saving its
-    /// document and its manifest - and it is made to fail by a file standing
-    /// where the project folder must be, a block at the destination itself,
-    /// so the failure holds whatever the save calls its temporary files. A
-    /// failed write must leave the session open, keep the edit it holds and
-    /// never leave; the retry, unblocked, must land the edit and then leave.
-    ///
-    /// The gate is what is under test, not a Slint handler: there is no
-    /// window, no event loop and no `Studio` here, only the real session and
-    /// the real filesystem.
+    /// Saves the session in `slot` and lets it go only once that landed,
+    /// as closing a project does.
+    fn save_then_let_go(slot: &RefCell<Option<Session>>) -> Result<(), String> {
+        let mut held = slot.borrow_mut();
+        if let Some(session) = held.as_mut() {
+            session.save(None)?;
+        }
+        *held = None;
+        Ok(())
+    }
+
+    /// The manifest cannot be replaced - a folder stands where it goes - so
+    /// the close's save fails: nothing leaves, and the session is kept with
+    /// its edit and the history behind it. Once the way is clear, the next
+    /// close lands the edit and leaves.
     #[test]
-    fn a_failed_save_keeps_the_real_session_and_its_edit() {
-        let scratch = Scratch::new("session");
-        let info = projects::create(
-            &scratch.location(),
-            "Closing",
-            1920,
-            1080,
-            30,
-            1,
-            [0, 0, 0, 255],
-        )
-        .expect("creates the project");
-        let root = Path::new(&info.path).to_path_buf();
+    fn a_close_whose_save_fails_keeps_the_session_and_its_edit() {
+        let place = Place::new("kept");
+        let (info, mut session) = place.project("Kept");
+        session.save(None).expect("a first save");
+        add_lane(&mut session);
+        let edited = lanes(&session);
 
-        // A real session, saved once; then an edit that lives in memory
-        // only, so the disk holds the project without it.
-        let mut session = Session::open_info(&info).expect("opens the session");
-        let unedited = tracks(&session);
-        session.save(None).expect("the baseline write lands");
-        session
-            .apply(&Command::AddTrack { bottom: false })
-            .expect("adds a track");
-        let edited = tracks(&session);
-        assert_eq!(edited, unedited + 1, "the edit really changed the project");
-
-        // Block the destination: the project folder is moved aside and a
-        // file stands where it was. The save can neither make the folder nor
-        // write the document or the manifest inside it, so it fails for real
-        // and leaves nothing half-written.
-        let aside = scratch.0.join("Closing aside");
-        std::fs::rename(&root, &aside).expect("moves the folder aside");
-        std::fs::write(&root, b"in the way").expect("blocks the project folder");
+        let manifest = Path::new(&info.path).join("concat.json");
+        std::fs::remove_file(&manifest).expect("the manifest goes");
+        std::fs::create_dir(&manifest).expect("a folder in its place");
+        std::fs::write(manifest.join("keep"), b"mine").expect("something in it");
 
         let slot = RefCell::new(Some(session));
         let left = Cell::new(false);
-        let outcome = close_window(|| save_then_release(&slot), || left.set(true));
-
-        let failed_at = root.display().to_string();
-        assert!(outcome.is_err(), "a blocked write is a failure");
-        assert!(
-            outcome.as_ref().unwrap_err().contains(failed_at.as_str()),
-            "the failure is the real one from the blocked destination: {outcome:?}"
-        );
-        assert_eq!(
-            std::fs::read(&root).expect("reads the block"),
-            b"in the way",
-            "the block is untouched, nothing landed"
-        );
+        let error = close_window(|| save_then_let_go(&slot), || left.set(true))
+            .expect_err("the save could not land");
+        assert!(error.contains("concat.json"), "{error}");
+        assert!(!left.get(), "nothing left");
         {
             let held = slot.borrow();
-            let session = held.as_ref().expect("the session is kept");
-            assert_eq!(
-                tracks(session),
-                edited,
-                "the kept session still holds the edit"
-            );
+            let session = held.as_ref().expect("the session is still held");
+            assert_eq!(lanes(session), edited, "with its edit");
+            assert!(session.can_undo(), "and the history behind it");
         }
-        assert!(!left.get(), "nothing leaves on a failed save");
+        assert_eq!(std::fs::read(manifest.join("keep")).expect("kept"), b"mine");
 
-        // The folder comes back as the baseline save left it.
-        std::fs::remove_file(&root).expect("clears the block");
-        std::fs::rename(&aside, &root).expect("restores the folder");
-        let reopened = Session::open_info(&info).expect("reopens the old document");
+        std::fs::remove_dir_all(&manifest).expect("the way is clear");
         assert_eq!(
-            tracks(&reopened),
-            unedited,
-            "the failed write saved nothing over the old one"
+            close_window(|| save_then_let_go(&slot), || left.set(true)),
+            Ok(())
         );
-        drop(reopened);
-
-        // The retry, unblocked: the same gate, now landing. Only a landed
-        // save lets the session go and leaves, and the edit is on disk for
-        // the next open.
-        let outcome = close_window(|| save_then_release(&slot), || left.set(true));
-        assert!(outcome.is_ok(), "the retry lands: {outcome:?}");
-        assert!(slot.borrow().is_none(), "a landed save lets the session go");
-        assert!(left.get(), "and only then leaves");
-        let reopened = Session::open_info(&info).expect("reopens the saved project");
-        assert_eq!(
-            tracks(&reopened),
-            edited,
-            "the edit is on disk after the retry"
-        );
-    }
-
-    /// Exercise the capture-before-dispatch contract with real session
-    /// snapshots: a queued autosave must not replace the newer close save,
-    /// even if its worker only starts writing after close has succeeded.
-    #[test]
-    fn a_delayed_autosave_cannot_replace_the_close_snapshot() {
-        let scratch = Scratch::new("ordered-close");
-        let info = projects::create(
-            &scratch.location(),
-            "Ordered",
-            1920,
-            1080,
-            30,
-            1,
-            [0, 0, 0, 255],
-        )
-        .expect("creates the project");
-        let mut session = Session::open_info(&info).expect("opens the session");
-        let old = session.prepare_save(None);
-        session
-            .apply(&Command::AddTrack { bottom: false })
-            .expect("adds the unsaved track");
-        let edited = tracks(&session);
-        let new = session.prepare_save(None);
-
-        let (release, delayed) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            delayed.recv().expect("releases the delayed autosave");
-            write(&old)
-        });
-        let left = Cell::new(false);
-        let outcome = close_window(|| write(&new).map(|_| ()), || left.set(true));
-        // Always release and join the worker before asserting, including
-        // when the close write unexpectedly fails.
-        release.send(()).expect("releases the worker");
-        let late = worker.join().expect("the worker completes");
-        assert!(outcome.is_ok(), "the close save succeeds: {outcome:?}");
         assert!(left.get());
-        assert_eq!(late, Ok(projects::Saved::Superseded));
-        let reopened = Session::open_info(&info).expect("reopens the latest snapshot");
-        assert_eq!(tracks(&reopened), edited, "the last edit survives close");
+        assert!(slot.borrow().is_none(), "let go once saved");
+        assert!(manifest.is_file(), "the manifest is back");
+        let reopened = Session::open_info(&info).expect("reopens");
+        assert_eq!(lanes(&reopened), edited);
     }
 
-    /// The version switch schedules its relaunch inside the leave, so a
-    /// failed save starts no replacement build over the running one.
+    /// An autosave captured before the close, still waiting when the close
+    /// has written, is passed over: what the close saved stays.
     #[test]
-    fn a_failed_save_does_not_schedule_the_relaunch() {
-        let relaunched = Cell::new(false);
-        let outcome = close_window(
-            || Err("could not write the project".to_owned()),
-            || relaunched.set(true),
+    fn an_autosave_captured_before_the_close_never_lands_after_it() {
+        let place = Place::new("ordered");
+        let (info, mut session) = place.project("Ordered");
+        let autosave = session.prepare_save(None);
+        add_lane(&mut session);
+        let edited = lanes(&session);
+        let closing = session.prepare_save(None);
+
+        let left = Cell::new(false);
+        assert_eq!(
+            close_window(|| write(&closing).map(|_| ()), || left.set(true)),
+            Ok(())
         );
-        assert!(outcome.is_err());
-        assert!(!relaunched.get(), "nothing is relaunched on a failed save");
+        assert!(left.get());
+        assert_eq!(write(&autosave), Ok(projects::Saved::Superseded));
+        drop(session);
+        let reopened = Session::open_info(&info).expect("reopens");
+        assert_eq!(lanes(&reopened), edited, "the close's edit is on the disk");
+    }
+
+    /// A version switch or a restart starts the next Concat in the way out:
+    /// with the project folder gone from under it the save fails, the next
+    /// run never starts, and the next way out says itself again. With the
+    /// folder back, the same close saves and starts it.
+    #[test]
+    fn a_relaunch_handed_to_a_close_that_cannot_save_never_starts() {
+        let place = Place::new("relaunch");
+        let (info, mut session) = place.project("Relaunch");
+        add_lane(&mut session);
+        let edited = lanes(&session);
+
+        let root = PathBuf::from(&info.path);
+        let aside = place.0.join("Relaunch aside");
+        std::fs::rename(&root, &aside).expect("moves the folder aside");
+        std::fs::write(&root, b"in the way").expect("a file where the folder was");
+
+        let started = Cell::new(0);
+        super::closing("for a test's relaunch");
+        let outcome = close_window(|| session.save(None), || started.set(started.get() + 1));
+        assert!(outcome.is_err(), "the save could not land");
+        assert_eq!(started.get(), 0, "no second run over this one");
+        assert!(
+            !CLOSING.load(std::sync::atomic::Ordering::Relaxed),
+            "the closing word is taken back"
+        );
+        assert_eq!(std::fs::read(&root).expect("untouched"), b"in the way");
+
+        std::fs::remove_file(&root).expect("the file goes");
+        std::fs::rename(&aside, &root).expect("the folder is back");
+        assert_eq!(
+            close_window(|| session.save(None), || started.set(started.get() + 1)),
+            Ok(())
+        );
+        assert_eq!(started.get(), 1, "started once, after the save");
+        drop(session);
+        let reopened = Session::open_info(&info).expect("reopens");
+        assert_eq!(lanes(&reopened), edited);
     }
 }

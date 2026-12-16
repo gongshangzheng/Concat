@@ -450,10 +450,12 @@ impl Studio {
                     doc_view::share_of(clip, at) as f32
                 }),
         );
-        self.publish_speed_ramp(app, models);
         let rows = self.key_rows();
         keys.set_available(!rows.is_empty());
         sync(&models.key_rows, rows);
+        // The Speed tab's curve: its line follows every edit, and its
+        // playhead line every scrub.
+        self.publish_speed_ramp(app, models);
         let fonts = Some(self.fonts_fingerprint());
         let searched = Some({
             use std::hash::{Hash, Hasher};
@@ -506,6 +508,9 @@ impl Studio {
         editor.set_meters_shown(self.prefs.meters_shown());
         editor.set_click_moves_playhead(self.prefs.click_moves_playhead());
         editor.set_preview_full(self.preview_full());
+        editor.set_stage_cropping(self.cropping().is_some());
+        editor.set_stage_croppable(self.croppable());
+        editor.set_stage_crop_shape(self.crop_shape as i32);
         editor.set_preview_axis(self.prefs.preview_axis);
         editor.set_preview_axis_audio(self.prefs.preview_axis_audio);
         editor.set_pan_mode(self.lanes.pan_mode);
@@ -525,11 +530,11 @@ impl Studio {
         editor.set_picture_selected(picture_selected);
         editor.set_freezable(freezable);
         editor.set_reversible(reversible);
-        editor.set_merge_label(self.merge_label().into());
         editor.set_merge_blocked_because(match self.merge_blocked() {
             Some(reason) => reason.into(),
             None => SharedString::new(),
         });
+        editor.set_merge_label(self.merge_label().into());
 
         // The selected clip's chains, as the inspector's two stacks.
         let sole = self.sole_selection();

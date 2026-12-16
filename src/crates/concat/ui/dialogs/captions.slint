@@ -519,6 +519,9 @@ export component CaptionsForm inherits VerticalLayout {
         if !root.data.running && !root.from-voice: DialogSection {
             first: true;
             title: I18n.t("common.script");
+            // The switch's heading sits right under the box, as close to
+            // it as this title is above it.
+            foot: 4px;
 
             // Scrolls past its bottom and is drawn taller by its corner.
             script-box := ResizeBox {
@@ -526,16 +529,16 @@ export component CaptionsForm inherits VerticalLayout {
                 focused: script.has-focus;
 
                 script := TextInput {
-                    x: script-box.pad-x;
+                    x: 0;
                     y: script-box.pad-y;
-                    width: parent.width - self.x - 2 * script-box.pad-x;
+                    width: script-box.view-width;
                     height: Math.max(self.preferred-height, script-box.view-height);
                     cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
                     text <=> root.draft;
                     color: Theme.fg;
                     font-size: Theme.fs-lg;
                     single-line: false;
-                    wrap: char-wrap;
+                    wrap: word-wrap;
                     selection-background-color: Theme.accent;
                     selection-foreground-color: Theme.on-accent;
                     changed has-focus => { root.typing = self.has-focus; }
@@ -568,8 +571,9 @@ export component CaptionsForm inherits VerticalLayout {
         // Or the words from a voice: on, the clip and the transcriber are
         // under its switch, with no rule between it and the script above.
         if !root.data.running: DialogSection {
-            first: root.from-voice;
-            ruled: false;
+            // No rule and no gap of its own: the script's short foot is
+            // all the room between the two.
+            first: true;
             title: I18n.t("captions.transcribeClipVoice");
             switchable: true;
             on: root.from-voice;

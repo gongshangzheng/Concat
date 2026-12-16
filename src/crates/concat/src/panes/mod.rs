@@ -14,6 +14,7 @@
 //! The panes move here one at a time from the window's controller; the
 //! export sheet is the first, and the shape the rest follow.
 
+pub mod account;
 pub mod analysis;
 pub mod captions;
 pub mod export;
@@ -62,6 +63,8 @@ pub enum Msg {
     Analysis(analysis::AnalysisMsg),
     /// To the review notes panel.
     Review(review::ReviewMsg),
+    /// To the account: who is signed in to the Hub.
+    Account(account::AccountMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -90,6 +93,9 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
             | TimelineMsg::Scrolled(_)
             | TimelineMsg::Resized(_),
         )
+        // Who signed in is nothing the log needs; the host says that it
+        // happened.
+        | Msg::Account(account::AccountMsg::Progress(..) | account::AccountMsg::Recalled(_))
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))

@@ -68,6 +68,9 @@ pub enum SettingsMsg {
     /// The scrub copies switch: whether every video gets a small copy that
     /// a scrub reads; see `Preferences::scrub_copies`.
     ProxiesChanged(bool),
+    /// The library switch: whether new effects, filters and transitions
+    /// are fetched at start; see `Preferences::library_sync`.
+    LibraryChanged(bool),
     /// The remember-layout switch: whether a launch opens on the last
     /// session's panels and window size.
     RememberLayoutChanged(bool),
@@ -480,6 +483,13 @@ impl SettingsPane {
                 // straight away (refresh_art's stamp holds the switch);
                 // off, playback reads the files from the next frame.
             }
+            SettingsMsg::LibraryChanged(on) => {
+                log::info!("settings: New effects from the library {}", on_off(on));
+                studio.prefs.library_sync = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+                // On, what the library holds now arrives without a restart.
+                studio.sync_library();
+            }
             SettingsMsg::RememberLayoutChanged(on) => {
                 log::info!("settings: Remember layout {}", on_off(on));
                 studio.prefs.remember_layout = Some(on);
@@ -717,9 +727,6 @@ impl SettingsPane {
                         quit_for_switch("for an update", || {});
                     }
                     Ok(Installed::Replaced) => {
-                        // The bundle on disk is already the new build; what
-                        // is left is to start it, and that waits on the
-                        // project being saved.
                         log::info!("update: {version} is in place · Concat starts it");
                         studio.notify(&tf("settings.versionInstalled", &[&version]), false);
                         quit_for_switch("for an update", move || {
@@ -1140,10 +1147,26 @@ impl SettingsPane {
                 .map(|model| {
                     let (fetched, unpacking) =
                         downloading.get(&model.id).copied().unwrap_or((None, false));
+                    // Named in the reader's language; the phone's voice,
+                    // which only a phone offers, by the engine's table.
+                    let (name, note) = match model.family {
+                        concat_speech::tts::Family::Chatterbox => {
+                            (t("settings.voiceStudio"), t("settings.voiceStudioNote"))
+                        }
+                        concat_speech::tts::Family::Kokoro => {
+                            (t("settings.voiceMany"), t("settings.voiceManyNote"))
+                        }
+                        concat_speech::tts::Family::Pocket => {
+                            (t("settings.voiceQuick"), t("settings.voiceQuickNote"))
+                        }
+                        concat_speech::tts::Family::System => {
+                            (model.label.clone(), model.blurb.clone())
+                        }
+                    };
                     ModelState {
                         id: model.id.clone(),
-                        name: model.label.clone(),
-                        note: model.blurb.clone(),
+                        name,
+                        note,
                         megabytes: model.size_bytes as f32 / 1_000_000.0,
                         accuracy: if model.id.contains("int8") { 4 } else { 5 },
                         installed: model.downloaded,
@@ -1300,6 +1323,7 @@ impl SettingsPane {
             playhead_snap: studio.prefs.playhead_snaps(),
             playhead_step: studio.prefs.playhead_step().index() as i32,
             proxies: studio.prefs.scrub_copies(),
+            library: studio.prefs.syncs_library(),
             remember_layout: studio.prefs.remembers_layout(),
             gpu: !studio.prefs.draws_in_software(),
             gpu_switchable: cfg!(any(windows, target_os = "linux", target_os = "macos")),
@@ -1381,15 +1405,6 @@ fn fixed_note(why: Fixed) -> String {
     }
 }
 
-/// Saves and closes the project, then quits - running `after`, the start of
-/// a build already replaced on disk, only once the project has been written.
-///
-/// A switch is only worth making if the save lands first. The relaunch of a
-/// replaced build used to be scheduled before the save, so a save that then
-/// failed started the new build over a window that still held the old
-/// session. Now a failed save starts nothing and quits nothing: the window
-/// stays up with `close_project`'s reason, and the bundle already on disk
-/// can be started by hand.
 /// Saves, quits and starts Concat again on `project`; see
 /// `updates::restart`. A save that fails keeps the window, as any close.
 pub(crate) fn restart(project: Option<std::path::PathBuf>) {
@@ -1404,11 +1419,16 @@ pub(crate) fn restart(project: Option<std::path::PathBuf>) {
 
 /// Closes the window to make way for another start of Concat - `how`, as
 /// [`crate::closing`] says it - and runs `after` once the project is saved.
+///
+/// On a turn of the window's own, with the studio free: the message that
+/// asks for it is still being handled. The next Concat starts - or the
+/// installer is left to finish - only once the save landed; one that
+/// failed keeps this window, offering to quit without saving.
 fn quit_for_switch(how: &'static str, after: impl FnOnce() + Send + 'static) {
-    on_ui(move |studio, app, models| {
+    on_ui(move |studio, app, _| {
         crate::closing(how);
         studio.save_layout(slint::ComponentHandle::window(app));
-        let outcome = close_window(
+        let closed = close_window(
             || studio.close_project(),
             || {
                 after();
@@ -1416,11 +1436,10 @@ fn quit_for_switch(how: &'static str, after: impl FnOnce() + Send + 'static) {
                 slint::quit_event_loop().ok();
             },
         );
-        if let Err(error) = outcome {
+        if let Err(error) = closed {
             log::debug!("close: not switching, project could not be saved: {error}");
             studio.offer_quit_without_saving(error);
             studio.refresh_art();
-            studio.publish(app, models);
         }
     });
 }

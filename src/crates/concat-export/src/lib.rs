@@ -23,6 +23,8 @@
 mod ahead;
 pub mod chains;
 pub mod flatten;
+#[cfg(test)]
+mod handle_tests;
 pub mod parts;
 mod resolve;
 pub mod rgba;
@@ -302,18 +304,17 @@ pub struct ExportClip {
     /// The source's pixel height; see `media_width`.
     #[serde(default)]
     pub media_height: Option<u32>,
+    /// How long the source file runs, in seconds of its own time, when the
+    /// document knows it. Absent is unknown, and a transition then holds
+    /// the clip's last frame rather than read past its out-point.
+    #[serde(default)]
+    pub media_duration: Option<f64>,
     /// How many times the frame the source is, for a picture drawn for
     /// the frame at one pixel to one rather than fitted into it: a title
     /// whose canvas grew past the frame to hold its ink. One for every
     /// other clip. See `concat_core::timeline::Clip::overscan`.
     #[serde(default = "unity")]
     pub overscan: f64,
-    /// The source's length in seconds, when the UI knows it: how much
-    /// footage lies past the clip's out-point for a transition to run the
-    /// clip on into. Absent, a transition holds the clip's last frame
-    /// instead.
-    #[serde(default)]
-    pub media_duration: Option<f64>,
     /// Whether the file carries an audio stream, when the UI knows (the
     /// document records it at import). Absent falls back to probing, so an
     /// older caller still exports correctly - just slower to start.
@@ -469,8 +470,8 @@ impl ExportClip {
             hold: false,
             media_width: None,
             media_height: None,
-            overscan: 1.0,
             media_duration: None,
+            overscan: 1.0,
             has_audio: None,
             cutout: None,
             motion: None,
@@ -588,11 +589,6 @@ pub struct ExportRequest {
     /// say.
     #[serde(default)]
     pub hdr: bool,
-    /// Original timeline origin when rendering a selection moved to zero.
-    /// Preserves the global video frame grid and shader clock; audio, clip
-    /// clocks and keyframe fractions keep their local timing.
-    #[serde(default)]
-    pub effect_time_offset: f64,
     /// What shows where no picture covers the frame, straight
     /// `[r, g, b, a]`; opaque black when a request does not say. See
     /// `VideoSettings::canvas`.
@@ -600,6 +596,13 @@ pub struct ExportRequest {
     pub canvas: [u8; 4],
     /// The flattened clip list to render.
     pub clips: Vec<ExportClip>,
+    /// Where, in seconds, the clips' zero sits on the timeline they were
+    /// cut from: a stretch rendered on its own, moved to start at zero,
+    /// keeps that timeline's frame grid and the clock its effects and
+    /// transitions animate by, so the file matches the same stretch of a
+    /// whole export frame for frame. Zero for a whole timeline.
+    #[serde(default)]
+    pub effect_time_offset: f64,
     /// What lets this export be taken up again where it stopped, when
     /// whoever flattened it can say what the edit is; see [`parts`].
     /// None: an export that stops starts over.
@@ -774,6 +777,10 @@ fn resolve_transitions(clips: &mut Vec<ExportClip>, rate: FrameRate) -> Vec<Tran
     resolve_transitions_at(clips, rate, 0.0)
 }
 
+/// [`resolve_transitions`] for clips moved `origin` seconds earlier than
+/// the timeline they were cut from: each span's ends land on that
+/// timeline's frame grid, where its clips' ends land (see
+/// [`resolve::quantise_at`]).
 fn resolve_transitions_at(
     clips: &mut Vec<ExportClip>,
     rate: FrameRate,
@@ -951,6 +958,40 @@ fn running_on(clip: &ExportClip, cut: f64, length: f64, frame: f64) -> ExportCli
     after
 }
 
+/// Timeline seconds of footage `clip`'s file has before its in-point, at
+/// the clip's speed: as many as there are for a still, none on a speed
+/// curve, whose clock says nothing of time outside the clip.
+fn head_handle(clip: &ExportClip) -> f64 {
+    if clip.kind == ClipKind::Image {
+        return f64::INFINITY;
+    }
+    if !clip.speed_curve.is_empty() {
+        return 0.0;
+    }
+    clip.source_start / handle_speed(clip)
+}
+
+/// Timeline seconds of footage `clip`'s file has after its out-point, at
+/// the clip's speed, a `frame` short of the length the file declares: a
+/// container that rounds its length up would otherwise be read past its
+/// last picture. Nothing when the length is unknown or the clip is on a
+/// speed curve; as many as there are for a still.
+fn tail_handle(clip: &ExportClip, frame: f64) -> f64 {
+    if clip.kind == ClipKind::Image {
+        return f64::INFINITY;
+    }
+    let Some(length) = clip.media_duration.filter(|_| clip.speed_curve.is_empty()) else {
+        return 0.0;
+    };
+    ((length - clip.source_start) / handle_speed(clip) - clip.duration - frame).max(0.0)
+}
+
+/// The clip's speed as the handles divide by it: never zero or below, so a
+/// speed the document never holds cannot divide by nothing.
+fn handle_speed(clip: &ExportClip) -> f64 {
+    clip.speed.max(f64::EPSILON)
+}
+
 /// The incoming clip started early, `length` seconds before its cut at
 /// `start`: its own footage before its in-point where the file has that
 /// much, its first frame held where it has not.
@@ -1017,36 +1058,6 @@ fn held_at(clip: &ExportClip, start: f64, length: f64, head: bool) -> ExportClip
         clip.duration,
     )));
     held
-}
-
-/// Footage before `clip`'s in-point, in timeline seconds. A clip whose
-/// speed rides a curve has none to offer: its source clock is the curve's,
-/// which says nothing about before its start.
-fn head_handle(clip: &ExportClip) -> f64 {
-    if clip.kind == ClipKind::Image {
-        f64::INFINITY
-    } else if !clip.speed_curve.is_empty() {
-        0.0
-    } else {
-        clip.source_start / clip.speed.max(f64::EPSILON)
-    }
-}
-
-/// Footage after `clip`'s out-point, in timeline seconds, a frame short of
-/// the length the file declares so a container that rounds up is not read
-/// past its last picture. Nothing where the length is unknown, or where a
-/// curve sets the clock.
-fn tail_handle(clip: &ExportClip, frame: f64) -> f64 {
-    if clip.kind == ClipKind::Image {
-        return f64::INFINITY;
-    }
-    if !clip.speed_curve.is_empty() {
-        return 0.0;
-    }
-    clip.media_duration.map_or(0.0, |length| {
-        let speed = clip.speed.max(f64::EPSILON);
-        ((length - clip.source_start) / speed - clip.duration - frame).max(0.0)
-    })
 }
 
 /// The most lanes an export takes a request to name. A document's lanes
@@ -1131,6 +1142,9 @@ pub fn render_on(
     } else {
         request
     };
+    // Every frame's place on the grid and every effect's clock are worked
+    // out from the offset; one that is no time on any timeline would put
+    // them nowhere.
     if !request.effect_time_offset.is_finite()
         || request.effect_time_offset.abs()
             > (concat_doc::model::TICK_LIMIT / concat_doc::TICKS_PER_SECOND) as f64
@@ -1869,7 +1883,7 @@ const DEVICE_LOSSES: u32 = 3;
 /// export ends only where a frame has something in it the CPU cannot
 /// draw (see [`Device::surviving`]). A plain cut on a machine whose only
 /// adapter keeps failing was otherwise an export that could not finish.
-fn recovered(losses: u32, hdr: bool, dead: WgpuCompositor, lent: bool) -> Drawer {
+fn recovered(losses: u32, delivery: Delivery, dead: WgpuCompositor, lent: bool) -> Drawer {
     if losses >= DEVICE_LOSSES {
         drop(dead);
         return on_the_cpu(losses);
@@ -1891,7 +1905,7 @@ fn recovered(losses: u32, hdr: bool, dead: WgpuCompositor, lent: bool) -> Drawer
     let Some(mut compositor) = fresh else {
         return on_the_cpu(losses);
     };
-    compositor.deliver_hdr(hdr);
+    delivery.ask(&mut compositor);
     let adapter = compositor.adapter_info();
     log::warn!(
         "export: the GPU device was lost; going on with {} ({:?}, {:?})",
@@ -2005,7 +2019,6 @@ fn render_picture(
     reporter: &mut Reporter<'_>,
     spent: &mut Spent,
 ) -> Result<(), Halt> {
-    let effect_offset = quantise(request.effect_time_offset, rate);
     // Whether the window lent its device: a death under the export is then
     // answered on that device again before anything else (see `recovered`).
     let lent = compositor.is_some();
@@ -2074,7 +2087,20 @@ fn render_picture(
     // an HDR timeline is tone-mapped into one, as it is on a phone that
     // cannot write ten bits, rather than the export failing.
     let hdr = request.hdr && signal != Signal::Sdr && !request.codec.keeps_alpha();
-    compositor.compositor().deliver_hdr(hdr);
+    // An SDR file at ten bits is fed sixteen: eight would leave its lower
+    // two bits empty, and the gradients a ten-bit file is asked for to
+    // keep smooth would band as an eight-bit one does. The alpha codecs'
+    // depth is their own, and MPEG-4 has only eight.
+    let deep_sdr = !hdr
+        && request.ten_bit
+        && !request.codec.keeps_alpha()
+        && request.codec != VideoCodec::Mpeg4;
+    let delivery = Delivery { hdr, deep_sdr };
+    delivery.ask(compositor.compositor());
+    // The frames are planned on the render's own clock, from zero; the
+    // shaders see the timeline's, so an effect that moves with time moves
+    // as it does in a whole export.
+    let effect_offset = quantise(request.effect_time_offset, rate);
 
     // A clip whose speed changes, or runs backwards, cannot be followed by a
     // paced decoder: each of its frames is sought by its own source time,
@@ -2325,7 +2351,7 @@ fn render_picture(
                 offset: effect_offset,
                 losses: &mut spent.losses,
                 on_cpu: &mut spent.on_cpu,
-                hdr,
+                delivery,
                 lent,
                 total_frames,
                 planar,
@@ -2414,7 +2440,7 @@ fn render_picture(
             offset: effect_offset,
             losses: &mut spent.losses,
             on_cpu: &mut spent.on_cpu,
-            hdr,
+            delivery,
             lent,
             total_frames,
             planar,
@@ -2891,24 +2917,35 @@ fn passes_at(
     Catalogue::builtin().shader_passes_at(effects, at, reveal_maps.get(&clip).cloned())
 }
 
-/// Only the shader clock moves. Planning, source decoding, animated effect
-/// parameters and transition progress use the selection's local timeline.
-struct EffectClock<'a> {
-    inner: &'a mut dyn Compositor,
-    offset: Rational,
+/// A compositor whose shaders tell time by the timeline a render was cut
+/// from rather than by the render's own clock, which starts at zero: a
+/// pulse, a flicker or a drift keeps the phase it has at that place on the
+/// timeline. Only what is drawn is moved; which frame is read, where a
+/// key is and how far a transition has got are settled before a plan
+/// reaches here.
+pub(crate) struct EffectClock<'a> {
+    pub(crate) inner: &'a mut dyn Compositor,
+    /// The render's zero on the timeline, on its frame grid.
+    pub(crate) offset: Rational,
 }
 
 impl EffectClock<'_> {
     /// `plan` on the shader clock: borrowed as it is when the clock is the
     /// timeline's own.
     fn shifted<'p>(&self, plan: &'p FramePlan) -> std::borrow::Cow<'p, FramePlan> {
-        if self.offset == Rational::ZERO {
+        if self.offset.is_zero() {
             return std::borrow::Cow::Borrowed(plan);
         }
+        // Moved together, a clip's own clock - the time since it started -
+        // is the same on both.
         let mut shifted = plan.clone();
         shifted.time += self.offset;
         for layer in &mut shifted.layers {
             layer.clip_start += self.offset;
+        }
+        let seconds = self.offset.as_f64();
+        for treatment in &mut shifted.treatments {
+            treatment.start += seconds;
         }
         std::borrow::Cow::Owned(shifted)
     }
@@ -2942,14 +2979,20 @@ impl Compositor for EffectClock<'_> {
         to: &Frame,
         pass: &concat_core::shader::TransitionPass,
     ) -> Option<Frame> {
-        self.inner.combine(
-            width,
-            height,
-            time + self.offset.as_f64() as f32,
-            from,
-            to,
-            pass,
-        )
+        let time = time + self.offset.as_f64() as f32;
+        self.inner.combine(width, height, time, from, to, pass)
+    }
+
+    fn deliver_hdr(&mut self, on: bool) {
+        self.inner.deliver_hdr(on);
+    }
+
+    fn deliver_deep_sdr(&mut self, on: bool) {
+        self.inner.deliver_deep_sdr(on);
+    }
+
+    fn lost(&self) -> bool {
+        self.inner.lost()
     }
 }
 
@@ -3062,6 +3105,22 @@ impl Held {
     }
 }
 
+/// What the export's frames come back as, asked of every compositor that
+/// draws them, the first and any that takes over from a lost one: for an
+/// HDR file, or sixteen bits a channel for a ten-bit SDR one, or neither.
+#[derive(Clone, Copy, Debug)]
+struct Delivery {
+    hdr: bool,
+    deep_sdr: bool,
+}
+
+impl Delivery {
+    fn ask(self, compositor: &mut dyn Compositor) {
+        compositor.deliver_hdr(self.hdr);
+        compositor.deliver_deep_sdr(self.deep_sdr);
+    }
+}
+
 /// The export's device and what it takes to keep one: the compositor, the
 /// shader clock's offset, and what a device lost under the export needs to
 /// find the next (see `recovered`).
@@ -3071,7 +3130,7 @@ struct Device<'a> {
     losses: &'a mut u32,
     /// Set once the CPU draws in the GPU's place; see [`recovered`].
     on_cpu: &'a mut bool,
-    hdr: bool,
+    delivery: Delivery,
     lent: bool,
     total_frames: i64,
     /// What the compositor hands back where it can; see
@@ -3112,7 +3171,7 @@ impl Device<'_> {
             let Some(Drawer::Gpu(dead)) = self.compositor.0.take() else {
                 unreachable!("a lost device is a GPU's");
             };
-            let next = recovered(*self.losses, self.hdr, *dead, self.lent);
+            let next = recovered(*self.losses, self.delivery, *dead, self.lent);
             *self.on_cpu |= matches!(next, Drawer::Cpu(_));
             self.compositor.0 = Some(next);
             self.compositor.compositor().planar(self.planar);
@@ -3687,9 +3746,9 @@ pub fn preview_plan(
         color_range: concat_media::ColorRange::Limited,
         color_space,
         hdr: false,
-        effect_time_offset: 0.0,
         canvas,
         clips: Vec::new(),
+        effect_time_offset: 0.0,
         resume: None,
     };
     PreviewPlan {
@@ -5212,8 +5271,8 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
-            effect_time_offset: 0.0,
             clips: vec![footage],
+            effect_time_offset: 0.0,
             resume: None,
         };
         assert!(!nested.exists());
@@ -5232,6 +5291,95 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_file(&source);
+    }
+
+    /// A wide clip scaled up on a tall frame keeps the detail its file has
+    /// (#989): 2-pixel stripes on a 384-wide source, fitted 108 wide and
+    /// scaled back to one to one, come out as stripes, not the grey they
+    /// become when the picture is decoded at its fitted size and blown up.
+    #[test]
+    fn a_clip_scaled_up_keeps_its_files_detail() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let dir = std::env::temp_dir().join(format!(
+            "concat-export-scaled-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let source = dir.join("stripes.mp4");
+        let options = EncodeOptions {
+            crf: 4,
+            ..EncodeOptions::default()
+        };
+        let Ok(mut encoder) = Encoder::create(&source, 384, 216, FrameRate::THIRTY, &options)
+        else {
+            return; // no ffmpeg here
+        };
+        let mut pixels = Vec::with_capacity(384 * 216 * 4);
+        for _ in 0..216 {
+            for x in 0..384u32 {
+                let value = if (x / 2) % 2 == 0 { 235 } else { 16 };
+                pixels.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        let stripes = Frame::from_rgba(384, 216, pixels).expect("a frame");
+        for _ in 0..3 {
+            encoder.write_frame(&stripes).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+
+        let mut footage = clip("video", 0, 0.0, 0.1, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(384);
+        footage.media_height = Some(216);
+        footage.scale = 384.0 / 108.0;
+        let output = dir.join("tall.mp4");
+        let request = ExportRequest {
+            canvas: [0, 0, 0, 255],
+            output: output.to_string_lossy().into_owned(),
+            width: 108,
+            height: 192,
+            rate_num: 30,
+            rate_den: 1,
+            crf: 4,
+            preset: "ultrafast".into(),
+            codec: VideoCodec::H264,
+            ten_bit: false,
+            rate_mode: RateMode::Vbr,
+            bitrate_kbps: 0,
+            color_range: concat_media::ColorRange::Limited,
+            color_space: ColorSpace::Sdr,
+            hdr: false,
+            effect_time_offset: 0.0,
+            clips: vec![footage],
+            resume: None,
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: i64, _: i64, _: &'static str| {};
+        let reporter = Reporter {
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        let Ok(written) = render_on(&request, None, reporter) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return; // nothing here draws frames
+        };
+        let mut decoder = Decoder::open(&written, &DecodeOptions::default()).expect("opens");
+        let frame = decoder.next_frame().expect("decodes").expect("a frame");
+        let row: Vec<u8> = (10..98)
+            .map(|x| frame.pixel(x, 96).expect("a pixel")[0])
+            .collect();
+        let (low, high) = (row.iter().min().copied(), row.iter().max().copied());
+        let _ = std::fs::remove_dir_all(&dir);
+        let spread = high.unwrap_or(0) - low.unwrap_or(0);
+        assert!(
+            spread > 120,
+            "the stripes are there, light to dark {spread}: {row:?}"
+        );
     }
 
     /// A compositor that fails a frame - one the device refused, or did not
@@ -5295,8 +5443,8 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
-            effect_time_offset: 0.0,
             clips: vec![footage],
+            effect_time_offset: 0.0,
             resume: None,
         };
         let cancel = AtomicBool::new(false);
@@ -5532,11 +5680,30 @@ mod tests {
             return;
         };
         assert!(
-            matches!(recovered(DEVICE_LOSSES, false, dead, false), Drawer::Cpu(_)),
+            matches!(
+                recovered(
+                    DEVICE_LOSSES,
+                    Delivery {
+                        hdr: false,
+                        deep_sdr: false
+                    },
+                    dead,
+                    false
+                ),
+                Drawer::Cpu(_)
+            ),
             "a third loss goes on on the CPU"
         );
         let dead = WgpuCompositor::new().expect("it opened a moment ago");
-        let fresh = on_gpu(recovered(1, true, dead, false));
+        let fresh = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: true,
+                deep_sdr: false,
+            },
+            dead,
+            false,
+        ));
         assert!(!fresh.lost(), "a machine that draws opens another device");
     }
 
@@ -5766,12 +5933,28 @@ mod tests {
             eprintln!("no adapter here; skipped");
             return;
         };
-        let again = on_gpu(recovered(1, false, window.sibling(), true));
+        let again = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: false,
+                deep_sdr: false,
+            },
+            window.sibling(),
+            true,
+        ));
         assert!(!again.lost(), "a sibling opens on a live device");
         let (was, now) = (window.adapter_info(), again.adapter_info());
         assert_eq!((was.name, was.backend), (now.name, now.backend));
         if WgpuCompositor::software().is_some() {
-            let slow = on_gpu(recovered(2, false, window.sibling(), true));
+            let slow = on_gpu(recovered(
+                2,
+                Delivery {
+                    hdr: false,
+                    deep_sdr: false,
+                },
+                window.sibling(),
+                true,
+            ));
             assert!(slow.on_software_adapter(), "the software adapter opens");
         }
     }
@@ -5788,7 +5971,15 @@ mod tests {
             return;
         };
         first.lose_device();
-        let next = on_gpu(recovered(1, false, first, false));
+        let next = on_gpu(recovered(
+            1,
+            Delivery {
+                hdr: false,
+                deep_sdr: false,
+            },
+            first,
+            false,
+        ));
         assert!(!next.lost(), "the export draws on a live device");
         let plan = concat_render::FramePlan::empty(32, 18);
         assert!(

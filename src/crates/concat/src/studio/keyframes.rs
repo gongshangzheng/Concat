@@ -46,13 +46,13 @@ impl Studio {
     /// the playhead crosses it. Points are synced row by row, so a point
     /// under the pointer is not dropped when the graph is published again.
     pub(super) fn publish_speed_ramp(&self, app: &App, models: &Models) {
-        let ramp = app.global::<SpeedRamp>();
         let id = self.speed_clip();
         let clip = id.as_deref().and_then(|id| self.clip(id));
         let points = id
             .as_deref()
             .and_then(|id| self.speed_points(id))
             .unwrap_or_default();
+        let ramp = app.global::<SpeedRamp>();
         ramp.set_usable(clip.is_some());
         ramp.set_has_curve(!points.is_empty());
         // No curve shows as smooth: a curve begins smooth.
@@ -1214,6 +1214,7 @@ impl Studio {
             present: true,
             batch: targets.len() as i32,
             batch_volume,
+            treatments: ModelRc::new(VecModel::from(self.treatment_states())),
             has_sound: self.clip_has_sound(clip),
             frame_width: self.output_size().0 as i32,
             frame_height: self.output_size().1 as i32,
@@ -1314,12 +1315,7 @@ impl Studio {
             strikethrough: look.strikethrough.unwrap_or(text.strikethrough),
             styling_words: words.is_some(),
             words_styled,
-            text_case: match text.case {
-                model::TextCase::Upper => 1,
-                model::TextCase::Lower => 2,
-                model::TextCase::Sentence => 3,
-                model::TextCase::Original | model::TextCase::Unknown(_) => 0,
-            },
+            text_case: inspector::case_number(&text.case),
             fill,
             fill_hex: hex_of(fill).into(),
             align: align_of(&text.align),
@@ -1830,24 +1826,25 @@ impl Studio {
                 .into_iter()
                 .map(|recent| {
                     let project = &recent.info;
+                    let facts = self.cards.get(&project.path);
                     RecentProjectData {
                         path: project.path.as_str().into(),
                         name: project.name.as_str().into(),
-                        frame: format!("{} × {}", project.width, project.height).into(),
+                        size: facts
+                            .and_then(|facts| facts.bytes)
+                            .map(|count| crate::format::bytes(count as f32))
+                            .unwrap_or_default()
+                            .into(),
                         // When it was last worked on, which is what a
                         // person means by recent; when it was last opened
                         // where the file keeps no time.
                         when: when_phrase(recent.edited_at.unwrap_or(project.opened_at)).into(),
-                        length: self
-                            .lengths
-                            .get(&project.path)
-                            .copied()
-                            .flatten()
+                        length: facts
+                            .and_then(|facts| facts.seconds)
                             .filter(|seconds| *seconds > 0.0)
                             .map(running_time)
                             .unwrap_or_default()
                             .into(),
-                        ratio: project.width as f32 / project.height.max(1) as f32,
                         missing: !recent.present,
                         poster: self.posters.get(&project.path).cloned().unwrap_or_default(),
                     }
@@ -2130,6 +2127,10 @@ impl Studio {
         sync(&models.bar, bar);
         app.set_app_menu_token(self.menu_bar_token);
         app.set_open_menu(self.open_menu);
+
+        app.set_account(self.account.data());
+        app.set_signed_in(self.account.signed_in());
+        app.set_account_avatar(self.account.avatar());
     }
 
     /// Asks the workers for anything the launch screen or the bin is
@@ -2230,6 +2231,21 @@ impl Studio {
                 Glyph::Plus,
                 &keymap::label(&self.prefs, "paste"),
                 !self.clipboard.is_empty(),
+            ),
+            rule(),
+            action(
+                "copy-settings",
+                t("studio.copySettings"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "copy-settings"),
+                true,
+            ),
+            action(
+                "paste-settings",
+                t("studio.pasteSettings"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "paste-settings"),
+                self.settings_held.is_some() && !locked,
             ),
             rule(),
             action(
@@ -2796,6 +2812,39 @@ impl Studio {
                     true,
                 ),
             ],
+            // The account button's: who it is, their page, and the way out.
+            3 => {
+                let Some((name, username)) = self.account.names() else {
+                    return Vec::new();
+                };
+                let who = if name.trim().is_empty() {
+                    username
+                } else {
+                    name
+                };
+                vec![
+                    MenuItemData {
+                        label: who.into(),
+                        kind: MenuRow::Label,
+                        ..Default::default()
+                    },
+                    row(
+                        "account-profile",
+                        t("account.hubPage"),
+                        Glyph::Link,
+                        "",
+                        true,
+                    ),
+                    rule(),
+                    row(
+                        "account-sign-out",
+                        t("account.signOut"),
+                        Glyph::None,
+                        "",
+                        true,
+                    ),
+                ]
+            }
             _ => Vec::new(),
         }
     }
