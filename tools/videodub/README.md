@@ -126,6 +126,7 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 - 源路径不存在且不是受支持 URL：明确报错并非零退出。
 - 烧录布局：`--burn-sub` 默认 `--subtitle-layout overlay`，使用 `subs/zh.single.srt` 的单行 cue 叠在画面上（超过行宽的字幕已在字幕阶段拆成顺序 cue，不再出现两行叠加）。`bar` 用 ffmpeg 在画面底部补黑边（高约画面高度 14%，取偶像素，1080p 约 152px），输出尺寸变为 `宽 × (高 + 黑边高)`，并用 `subs/zh.bar.ass` 把同一单行 cue 垂直居中烧在黑边内；音轨 copy，成片仍名 `final_subbed.mp4`，`summary.json.final` 照旧指向它。纯音频输入不适用 `bar`。
 - `--trim-silence` 只检测 `05_dub.wav` 的内部静音（首尾静音不动，避免裁掉片头/片尾音乐），两端各留 `--silence-margin`；按 `ffprobe` 得到的成片时长生成保留区间，裁完后按裁切映射重写 `subs/zh.srt`、`subs/bilingual.srt` 与 `subs/zh.single.srt`。缓存命中时复用 `07_trim.json` 的裁切区间但每次仍从新鲜生成的 SRT 重新映射；`--force` 或 `--force-stage trim` 重新检测与裁切。不启用 `--trim-silence` 时默认产物与阶段事件完全不变（若工作目录里留有上次的 `07_trim.json`，会从混音重新 mux 未裁剪的 `final` 并移除该标记）。
+- 多音字：`zh` 可包含 IndexTTS-2.5 的发音标注 `<文字|读音>`（如 `采样<率|LV4>`，拼音合法值见 IndexTTS `checkpoints/pinyin.vocab`）；TTS 阶段把标注原样交给 IndexTTS，字幕阶段在生成 `subs/*.srt` 时剥掉标注只显示文字。修改 `03_translate.json` 中带标注的句子后删除对应 `04_tts/seg_*.wav` 即可只重合成这些句子。
 - 某句配音没有可用 wav（`04_tts/index.json` 中 `exists` 为假或带 `error`）：仍跑完装配/字幕/封面/物料并写出 `summary.json` 保留诊断产物，`summary.json` 的 `tts_failed` 列出失败句子 id，随后 `pipeline.run` 抛 `RuntimeError`，`dub.py run` 以退出码 `1` 结束，输出包含失败 id。有失败句子的运行不会呈现为完整成品。
 - fetch / asr / translate 异常直接抛出，不吞错。
 - `fix`（分段修复）例外：LLM 调用失败、返回非 JSON 或操作全部非法时不抛异常，写出原分段直拷贝的 `02_segments.json`（`fixed=false`、`operations_applied=0`）并记录 warning，管线继续。

@@ -13,7 +13,7 @@ from dubpipe.subtitle import (
     burn_subtitles,
     make_subtitles,
 )
-from dubpipe.utils import display_width, split_single_line, wrap_zh
+from dubpipe.utils import display_width, split_single_line, strip_pronunciation_annotations, wrap_zh
 
 
 def test_wrap_zh_uses_line_width_before_breaking_at_punctuation():
@@ -95,6 +95,27 @@ def test_make_subtitles_writes_deliverables_and_single_line_burn_cues(tmp_path):
     assert len(cues) == 3
     assert all(display_width(cue["text"]) <= 64 and "\n" not in cue["text"] for cue in cues)
     assert all(cue["text"][0] not in "，,。；;、！!？?：:）)」』》”’" for cue in cues)
+
+
+def test_pronunciation_annotations_are_hidden_from_subtitles(tmp_path):
+    annotated = "采样<率|LV4>是 16000 赫兹。"
+    assert strip_pronunciation_annotations(annotated) == "采样率是 16000 赫兹。"
+    (tmp_path / "03_translate.json").write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 0.0, "end": 2.0, "en": "Sampling rate is 16000 Hz.", "zh": annotated}
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    out = make_subtitles(tmp_path)
+    for key in ("zh", "bilingual", "single"):
+        text = pathlib.Path(out[key]).read_text(encoding="utf-8")
+        assert "<" not in text and "|" not in text and "LV4" not in text
+        assert "采样率是 16000 赫兹。" in text
 
 
 def test_bar_geometry_and_ass_center_single_lines_in_the_bar():

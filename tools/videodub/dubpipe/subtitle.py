@@ -11,6 +11,7 @@ from .utils import (
     read_json,
     run,
     split_single_line,
+    strip_pronunciation_annotations,
     write_srt,
     wrap_zh,
 )
@@ -69,7 +70,7 @@ def _single_line_cues(segs: list[dict], max_width: int = SINGLE_LINE_WIDTH) -> l
     for seg in segs:
         start = float(seg["start"])
         end = float(seg["end"])
-        chunks = split_single_line(seg.get("zh") or "", max_width)
+        chunks = split_single_line(strip_pronunciation_annotations(seg.get("zh") or ""), max_width)
         if not chunks:
             continue
         if len(chunks) == 1:
@@ -93,7 +94,8 @@ def make_subtitles(workdir: pathlib.Path) -> dict:
     segs = tr["segments"]
     zh_lines, bi_lines = [], []
     for s in segs:
-        zh = "\n".join(wrap_zh(s["zh"], 28))
+        display_zh = strip_pronunciation_annotations(s["zh"])
+        zh = "\n".join(wrap_zh(display_zh, 28))
         zh_lines.append((s["start"], s["end"], zh))
         en_wrapped = _wrap_en(s["en"], 50)
         bi_lines.append((s["start"], s["end"], f"{en_wrapped}\n{zh}"))

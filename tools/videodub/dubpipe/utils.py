@@ -11,6 +11,13 @@ from typing import Iterable
 
 from .config import FFMPEG, FFPROBE
 
+_PRONUNCIATION_ANNOTATION = re.compile(r"<([^|>\n]+)\|([^>\n]+)>")
+
+
+def strip_pronunciation_annotations(text: str) -> str:
+    """Drop IndexTTS ``<word|reading>`` markup for display text (subtitles)."""
+    return _PRONUNCIATION_ANNOTATION.sub(r"\1", str(text))
+
 
 def run(cmd: list, cwd=None, env: dict | None = None, check: bool = True, capture: bool = True):
     e = dict(os.environ)
