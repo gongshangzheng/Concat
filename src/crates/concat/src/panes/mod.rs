@@ -103,7 +103,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))
         | Msg::Analysis(analysis::AnalysisMsg::Step(..))
-        | Msg::Dub(dub::DubMsg::Progress { .. })
+        | Msg::Dub(dub::DubMsg::Progress { .. } | dub::DubMsg::Log { .. } | dub::DubMsg::DoctorFinished(..))
         | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. }) => {
             return None;
         }

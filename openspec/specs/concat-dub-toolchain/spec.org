@@ -134,8 +134,7 @@ LLM 调用失败、返回非 JSON 或全部操作非法时，阶段 MUST NOT 中
 - *THEN* 不调用 LLM，`02_segments.json` 为原分段的直拷贝且 `fixed=false`，翻译阶段使用该分段
 
 ** Requirement: videodub 机器可读事件
-
-`dub.py run` SHALL 支持 `--work-dir <path>`（显式指定工作目录，覆盖默认 `<work-root>/<key>` 计算）与 `--events <jsonl>`（机器可读事件文件，每行一个 JSON 对象，写后 flush）。事件 SHALL 包含：开头的 `{"event":"work","path":"<abs workdir>"}`；每个阶段开始与结束各一行 `{"event":"stage","name":"<name>","state":"start"|"done","seconds":<number>}`（`name` 取现有阶段名：`fetch, asr, fix, translate, tts, assemble, subtitles, burn, materials, covers`）；成功收尾的 `{"event":"done","path":"<abs final>"}`。未传 `--events` 时 MUST 不改变既有 stdout/文件行为。
+`dub.py run` SHALL 支持 `--work-dir <path>`（显式指定工作目录，覆盖默认 `<work-root>/<key>` 计算）与 `--events <jsonl>`（机器可读事件文件，每行一个 JSON 对象，写后 flush）。事件 SHALL 包含：开头的 `{"event":"work","path":"<abs workdir>"}`；每个阶段开始与结束各一行 `{"event":"stage","name":"<name>","state":"start"|"done","seconds":<number>}`（`name` 取现有阶段名：`fetch, asr, fix, translate, tts, assemble, subtitles, trim, burn, materials, covers`；`trim` 仅启用静音裁剪时出现）；成功收尾的 `{"event":"done","path":"<abs final>"}`。未传 `--events` 时 MUST 不改变既有 stdout/文件行为。
 
 *** Scenario: 事件文件记录阶段顺序
 - *GIVEN* 一次离线打桩的 `dub.py run <src> --work-dir <dir> --events <file>` 运行
@@ -216,3 +215,86 @@ LLM 调用失败、返回非 JSON 或全部操作非法时，阶段 MUST NOT 中
 - *GIVEN* 一次成功的 dub 结果
 - *WHEN* 用户点导出投稿包
 - *THEN* 后台写出 `<workdir>/publish.json` 并在面板显示其路径
+
+** Requirement: videodub 环境诊断（doctor）
+
+`dub.py doctor [--json]` SHALL 输出包含 `ok` 与 `checks[{name,ok,detail}]` 的环境诊断报告，检查 `uv`、`.venv`、IndexTTS 目录与 checkpoint、whisper 缓存、LLM 网关 `/models`（短超时探测）、`ffmpeg`/`ffprobe`；缺失项 MUST 在 detail 点名（含缺失路径或原因），命令 MUST 以退出码 0 输出报告（不抛异常）。`concat_dub::diagnose` SHALL 解析该 JSON 报告并优先使用项目 `.venv` 解释器，缺失时以 `uv run --no-sync` 运行且不触发首次 sync。
+
+*** Scenario: doctor 报告缺失项
+- *GIVEN* `INDEXTTS_DIR` 指向不存在的目录且 LLM 网关不可达
+- *WHEN* 运行 `dub.py doctor --json`
+- *THEN* JSON 的 `ok` 为 false，`checks` 含 `indextts`/`llm` 的 `ok=false` 与点名路径/原因的 detail，命令退出码为 0
+
+** Requirement: Dubbing 面板高级选项与恢复
+
+Dubbing 面板 SHALL 提供工作根、恢复工作目录、目标语言、源语言、ASR 模型、浏览器 cookies、封面比例、强制重跑阶段、最大试听句数、背景音乐增益、情绪强度、跳过文案/跳过段修开关，并 SHALL 以 `<AppDirs::data>/dubbing` 为默认工作根。运行前 MUST 校验封面比例只含 `4:3`/`3:4`/`16:9`/`9:16`、强制阶段只含 `fetch`/`asr`/`fix`/`translate`/`tts`/`assemble`/`mux`/`materials`、数字范围（`maxSegments>=1`、增益/情绪 `0..1`）；非法值 MUST 在 spawn 前以具名错误拒绝。面板 SHALL 把上述值映射进 `DubRequest` 并通过同一个 `concat_dub::Dub` 运行；恢复目录 MUST 原样交给桥的跨进程锁与链接拒绝校验，失败时显示桥的错误。
+
+*** Scenario: 非法比例提前拒绝
+- *GIVEN* 封面比例填 `4:3,2:1`
+- *WHEN* 点 Run
+- *THEN* 面板显示列出合法比例的具名错误，不调用 `Dub::spawn`
+
+*** Scenario: 高级选项传入桥
+- *GIVEN* 目标语言选 `JA`、最大试听句数填 `3`、恢复目录填已有工作目录
+- *WHEN* 点 Run
+- *THEN* `DubRequest` 带 `lang=JA`、`max_segments=3`、`resume_workdir=该目录`，任务从该目录恢复且桥的锁/链接校验生效
+
+** Requirement: Dubbing 环境诊断与实时日志
+
+面板 SHALL 在预检通过后后台运行 `concat_dub::diagnose`，显示每项检查的通过/缺失与 detail（诊断失败不阻塞运行，只显示原因），并在运行中显示来自桥的最近 stderr/stdout 日志尾（按 job id 过滤、新运行清空、最多保留最近若干行）。`concat_dub` SHALL 提供 `diagnose(uv_exe, project)` 与 `Dub::spawn_with_log(...)`，`Dub::spawn` MUST 保持既有签名并等价于空日志回调；日志回调 panic 或失败 MUST 仍终止并清理子进程树。
+
+*** Scenario: 诊断在面板显示
+- *GIVEN* `uv`、`tools/videodub` 可用而 IndexTTS 目录缺失
+- *WHEN* 打开 Dubbing 面板
+- *THEN* 诊断区显示 `indextts` 为缺失并点名路径，运行按钮仍可用
+
+*** Scenario: 进度之外收到日志尾
+- *GIVEN* 一次 dub 正在运行并写 stderr
+- *WHEN* 桥回调转发日志行
+- *THEN* 面板只保留当前 job 最近几行日志，完成后仍显示；新一次运行开始时清空
+
+** Requirement: Dubbing 入口快捷键
+
+窗口 SHALL 在 keymap 中注册 action `dub`（默认 `ctrl+shift+d`），File › Dubbing 行 SHALL 显示其当前绑定，`Settings › Shortcuts` SHALL 列出并可重绑；触发该 action SHALL 打开或关闭 Dubbing 面板（无项目时不打开）。
+
+*** Scenario: 快捷键切换面板
+- *GIVEN* 一个已打开的项目且面板关闭
+- *WHEN* 按下 `ctrl+shift+d`
+- *THEN* Dubbing 面板打开；再按一次关闭，运行中的任务继续
+
+** Requirement: 长静音检测与成片裁剪
+
+`dub.py run` SHALL 支持可选 `--trim-silence`（默认关）、`--silence-db`（-80..0，默认 -40）、`--silence-min`（0.1..60 秒，默认 1.0）、`--silence-margin`（0..5 秒，默认 0.15）；非法范围 MUST 在运行前报错。`assemble` SHALL 固定写出峰值归一 0.9 的 `05_dub.wav`；启用裁剪时 mux 输出 `final_raw.*`，`trim` 阶段在 `subtitles` 之后、`burn` 之前运行：只在 `05_dub.wav` 上切前后有语音的内部静音（首尾保留），两端各内缩 margin，用 `trim`/`atrim`+`concat` 同步音画并写 `final.mp4`/`final.mp3`。
+
+*** Scenario: 只切内部长静音并保留边距
+- *GIVEN* `05_dub.wav` 为 1s 静音 + 1.5s 语音 + 3s 静音 + 1.5s 语音 + 2.5s 静音 + 1.5s 语音 + 1s 静音
+- *WHEN* 以阈值 -40dB、最小 1.0s、边距 0.2s 检测
+- *THEN* 只返回 `[2.7,5.3]` 与 `[7.2,9.3]` 两个裁切区间，首尾静音不动
+
+*** Scenario: 非法裁剪参数提前拒绝
+- *GIVEN* `--silence-min 0` 或 `silenceMargin -1`
+- *WHEN* 调用 CLI 或 `dub.run`
+- *THEN* 返回具名错误，不启动管线
+
+** Requirement: 裁剪缓存、摘要与关闭回退
+
+`trim` 阶段 SHALL 写 `07_trim.json`（参数、裁切区间、时长统计）并在 `summary.json` 的 `trim` 写摘要；同参数缓存复用裁切，`--force`/`--force-stage trim` 重新检测裁切；不启用时默认行为/产物 MUST 不变，残留 `07_trim.json` 时 MUST 从混音重建未裁剪 final 并移除标记。
+
+*** Scenario: 关闭裁剪后恢复未裁剪成片
+- *GIVEN* 工作目录里留有上一步 `07_trim.json` 与裁剪后的 `final.mp4`
+- *WHEN* 再次运行且未传 `--trim-silence`
+- *THEN* 从混音重新 mux 未裁剪的 `final` 并删除 `07_trim.json`，默认行为与产物不变
+
+** Requirement: 裁剪字幕重映射与参数接入
+
+启用裁剪时，`subs/zh.srt` 与 `subs/bilingual.srt` MUST 按同一裁切映射重写：时间减去前面完整裁切区间长度，落在裁切内的点夹到切口，结束夹到新时长，映射后时长 < 0.05s 的条目丢弃；缓存命中复用裁切区间时 MUST 仍对当前新鲜生成的 SRT 重新映射。`DubRequest`、`dub.run`、`concat-mcp` 工具与 Dubbing 面板 SHALL 暴露 `trimSilence`、`silenceDb`、`silenceMin`、`silenceMargin`，并对范围做具名校验；MCP 阶段表与面板阶段表 SHALL 加入 `trim`。
+
+*** Scenario: 裁切后字幕同步
+- *GIVEN* 一份 3 条的 SRT 与裁切区间 `[2.15,4.85]`、`[6.15,8.35]`（10s 原始）
+- *WHEN* 运行 `--trim-silence` 完成
+- *THEN* 成片时长约 5.1s 且音视频轨齐全，SRT 条目时间落在新时长内并保持顺序，被裁掉的条目被移除
+
+*** Scenario: 面板非法裁剪参数拒绝
+- *GIVEN* Dubbing 面板裁音乐阈值填 `5` 或最小静音填 `0`
+- *WHEN* 点 Run
+- *THEN* 面板显示具名范围错误，不调用 `Dub::spawn`

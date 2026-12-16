@@ -43,7 +43,9 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         no_materials: bool = False, force: bool = False, force_stage: dict | None = None,
         max_segments: int | None = None, max_height: int = 1080,
         segment_fix: bool = True, work_dir: pathlib.Path | None = None,
-        events_path: pathlib.Path | None = None) -> dict:
+        events_path: pathlib.Path | None = None,
+        trim_silence: bool = False, silence_db: float = -40.0,
+        silence_min: float = 1.0, silence_margin: float = 0.15) -> dict:
     work_root = work_root or WORK
     workdir = pathlib.Path(work_dir) if work_dir else workdir_for(source, work_root)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -93,12 +95,39 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
     index = step("tts", lambda: TTS.synthesize(workdir, lang_code=lang, emo_alpha=emo_alpha,
                                                force=force or fs.get("tts", False), max_segments=max_segments))
 
+    trim_marker = workdir / "07_trim.json"
+
     def _assemble():
         A.assemble(workdir, bgm=bgm_gain, use_bgm=use_bgm, force=force or fs.get("assemble", False))
-        return A.mux(workdir, force=force or fs.get("mux", False))
+        mux_force = force or fs.get("mux", False)
+        raw_name = None
+        if trim_silence:
+            raw_name = "final_raw.mp4" if meta.get("has_video") else "final_raw.mp3"
+        elif trim_marker.exists():
+            # Switching trimming off after a trimmed run: rebuild the final
+            # from the mix so a stale trimmed file is not kept as raw.
+            mux_force = True
+        if raw_name is None:
+            out = A.mux(workdir, force=mux_force)
+        else:
+            out = A.mux(workdir, force=mux_force, output_name=raw_name)
+        if not trim_silence and trim_marker.exists():
+            trim_marker.unlink(missing_ok=True)
+        return out
 
     final = step("assemble", _assemble)
     subs = step("subtitles", lambda: S.make_subtitles(workdir))
+    trim_info = None
+    if trim_silence:
+        from . import trim as TR
+        final, trim_info = step(
+            "trim",
+            lambda: TR.trim_media(
+                workdir, meta,
+                silence_db=silence_db, min_silence=silence_min, margin=silence_margin,
+                force=force or fs.get("trim", False),
+            ),
+        )
     if burn_sub:
         final = step("burn", lambda: S.burn_subtitles(workdir, pathlib.Path(subs["zh"])))
 
@@ -163,6 +192,12 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         },
         "timings": timings,
     }
+    if trim_info is not None:
+        summary["trim"] = {
+            key: value for key, value in trim_info.items() if key != "removals"
+        }
+        summary["trim"]["segments"] = len(trim_info.get("removals") or [])
+        summary["trim"]["file"] = str(workdir / "07_trim.json")
     write_json(workdir / "summary.json", summary)
     if failed:
         msg = "TTS failed for segments: " + ",".join(map(str, failed))

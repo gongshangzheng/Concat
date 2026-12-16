@@ -1,0 +1,33 @@
+#+TITLE: Proposal — 完善 Dubbing 面板（高级选项/恢复、实时日志、环境预检、快捷键）
+
+* Why
+
+M2 的 Dubbing 面板已能跑通主流程，但离日常使用还差几块：不能选工作根或恢复上次工作目录，不能设定语言/ASR/封面比例/强制阶段/试听句数等已由桥和 API 支持的选项；运行中没有 stderr 日志尾；预检只看 `uv` 与 `tools/videodub`，IndexTTS/whisper/LLM 网关/ffmpeg 要到运行时才暴露；入口只有 File 菜单；其他 locale 缺新增 `dub.*` 键且仓库有 6 个既有 stale 键让 `locales.py --check` 非零；文档未把外部依赖与非商用许可集中写给用面板的人。这些问题此前已在盘点中逐条确认有用。
+
+* What Changes
+
+1. **videodub doctor**：`tools/videodub/dub.py` 增加 `doctor [--json]` 子命令（新 `dubpipe/doctor.py`），检查 `uv`、项目 `.venv`、IndexTTS 目录与 checkpoint（`config.yaml`/`gpt.pth`/`s2mel.pth`）、whisper 缓存目录、LLM 网关可达性（`/models` 短超时探测）、`ffmpeg`/`ffprobe`；输出 `{"ok": bool, "checks": [{"name","ok","detail"}]}`，不抛异常。
+2. **concat-dub 扩展**：`diagnose(uv_exe, project) -> Result<DoctorReport, String>`（优先项目 `.venv` 的 Python，缺失时 `uv run --no-sync`，不触发首次 sync）；`Dub::spawn_with_log(..., on_log: FnMut(String), ...)` 流式转发 stdout/stderr 行（`spawn` 保持原签名并委托，空日志回调）。补单测。
+3. **面板扩展**：`DubPane`/`DubData`/`dub.slint` 增加：
+   - 高级选项：`workRoot`（默认 `<data>/dubbing`，可编辑/选目录）、`resumeWorkdir`（可编辑/选目录，走桥的跨进程锁与链接拒绝）、`lang`、`srcLang`、`asrModel`、`cookiesFromBrowser`、`coverRatios`（逗号串校验 4 比例）、`forceStage`（逗号串校验合法阶段）、`maxSegments`、`bgmGain`、`emoAlpha`、`noMaterials`、`noSegmentFix`；spawn 前校验比例/阶段/数字并显示具名错误。
+   - 运行中实时日志尾（最近若干行，运行/新跑时清空；按 job id 过滤）。
+   - 环境诊断：打开面板时后台运行 `diagnose`，显示逐项 ✓/✗；`diagnose` 失败不阻塞运行，只显示原因。
+   - 快捷键：keymap 新增 action `dub`（默认 `ctrl+shift+d`），File 菜单行显示绑定的快捷键，Settings › Shortcuts 可改。
+4. **文案/文档/清理**：新增 UI 键进 `en.json`/`zh-Hans.json`（其他 locale 英文回退）；用 `scripts/locales.py` 清理 6 个既有 stale 键使 `--check` 通过；`tools/videodub/README.md` 与 `src/README.md` 补面板、doctor、外部依赖与非商用许可说明。
+5. **真实验证**：通过 `concat-cli api` 走一次真实 `dub.run`（短本地源 + `maxSegments` + `noMaterials` + `noBgm` + `noSegmentFix`，本机 GPU/网关空闲时）验证 JSONL 事件、`summary.json`、取消与工作目录；构建可运行 `concat.exe` 并启动一次确认窗口/面板无启动错误（交互点击若无法自动化则如实记 Uncovered）。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：ADDED「videodub 环境诊断（doctor）」「Dubbing 面板高级选项与恢复」「Dubbing 环境诊断与实时日志」「Dubbing 入口快捷键」四条 Requirement；不改既有事件契约。
+
+* Impact
+
+- 修改 `tools/videodub/**`（doctor 及测试、README）；`src/crates/concat-dub/**`（diagnose/日志转发与测试）；`src/crates/concat/src/panes/dub.rs`、`ui/dialogs/dub.slint`、`src/lib.rs`、`studio/keyframes.rs`、`keymap.rs`、`locales/**`；`src/README.md`；OpenSpec 文档。
+- 不改 `models/manifest.toml`、`assets/**`、`Cargo.toml`/`Cargo.lock`；主工作树既有未提交修改保持原样。
+- 风险：doctor 的 LLM 探测只做短超时 `/models`，不等同于端到端翻译；`uv run --no-sync` 在无 `.venv` 的机器上会返回缺失而不是自动安装（面板仍显示缺失项）；真实 GPU 运行耗时与显存占用仍依赖本机环境。

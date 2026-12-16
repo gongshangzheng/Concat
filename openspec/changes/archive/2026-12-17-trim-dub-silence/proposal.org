@@ -1,0 +1,30 @@
+#+TITLE: Proposal — 为 videodub 增加可选的内部长静音裁剪（trim）
+
+* Why
+
+此前用 Concat 的语音候选裁剪对整段配音做长静音切除的实验版本（`D:\Temp\concat-gap-full-20261216\final_gapcut.mp4`）不安全：基于 ASR 文本候选切了 177 段、实际删掉约 369s，但独立 `silencedetect` 只能支持约 274.8s，且字幕时间轴未同步更新，不能作为成品。现在把安全版本做进 `tools/videodub` 管线：只在纯人声轨 `05_dub.wav` 上检测内部静音（首尾保留，避免切掉片头片尾音乐），保留 `margin`，用同一份音画裁切重建成片并按裁切映射重写中英/双语 SRT；通过 CLI、API、MCP 与 Dubbing 面板可选开启，默认行为与产物不变。
+
+* What Changes
+
+1. **纯人声轨与成片裁切**：`assemble` 固定写出 `05_dub.wav`（纯配音，峰值归一到 0.9）；`mux` 支持自定义输出名，启用裁剪时先封装 `final_raw.mp4`/`final_raw.mp3`，新 `dubpipe/trim.py` 在 `trim` 阶段检测 `05_dub.wav` 内部长静音，保持间隔 margin（默认 `-40 dBFS` / `1.0s` / `0.15s`），用 ffmpeg `trim`/`atrim` + `concat`（通过 `-/filter_complex` 脚本文件避免 Windows 命令行长度限制）重编码为 `final.mp4`/`final.mp3`，并把 `07_trim.json` 与被裁区间写给后续复用。
+2. **字幕重映射与摘要**：每次 `trim` 阶段对新鲜的 `subs/zh.srt` 与 `subs/bilingual.srt` 应用同一裁切映射（缓存命中时仍重新映射），丢弃被完全裁掉的条目并把结束时间夹到新时长；`summary.json` 增加 `trim` 摘要（不含完整区间列表，完整在 `07_trim.json`）。禁用裁剪但目录里残留 `07_trim.json` 时强制重新 mux 未裁剪成片并删除标记，避免把上次裁剪结果当成原始成片。
+3. **CLI/API/MCP/面板**：`dub.py run` 新增 `--trim-silence`、`--silence-db`、`--silence-min`、`--silence-margin` 并校验范围；`DubRequest`/`Request::DubRun` 新增同名可选字段；`concat-api` 校验范围；`concat-mcp` 的阶段表与工具描述加 `trim` 与参数；面板高级区新增裁剪开关与三个数值字段，spawn 前校验并映射；OpenSpec 事件/规格阶段名加入 `trim`。
+4. **测试**：新增 `tests/test_trim_silence.py`（检测、边界与边距、SRT 解析/重映射/丢弃、filter 图、缓存复用/强制重算/无缺口拷贝），更新 `test_pipeline_events.py` 覆盖 `trim` 阶段事件与摘要；测试全部离线（不依赖 GPU/网络），本机另用真实 ffmpeg 验证 10s→5.1s 成片与 SRT 同步；Rust 侧 `concat-dub`/`concat-api`/`concat-mcp`/`concat` 测试编译通过。
+5. 不在本变更：自动启用裁剪（保持 opt-in）；按句级删除指定气口；对原始源视频（非配音成片）裁剪；真实 GPU 全链路重跑（由扩展面板 change 的验证覆盖或记 Uncovered）。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：ADDED「长静音裁剪（trim）」；MODIFIED「videodub 机器可读事件」阶段名补 `trim`。
+
+* Impact
+
+- 新增：`tools/videodub/dubpipe/trim.py`、`tools/videodub/tests/test_trim_silence.py`、本 change 文档。
+- 修改：`tools/videodub/{dub.py,README.md}`、`dubpipe/{assemble.py,pipeline.py,bundle.py}`、`tests/test_pipeline_events.py`；`src/crates/concat-dub/src/lib.rs`、`src/crates/concat-api/src/{message.rs,lib.rs}`、`src/crates/concat-mcp/src/tools.rs`、`src/crates/concat/src/panes/dub.rs`、`src/crates/concat/ui/dialogs/dub.slint`、`src/crates/concat/src/lib.rs`、`locales/{en,zh-Hans}.json`。
+- 不改 `models/manifest.toml`、`assets/**`、`Cargo.toml`/`Cargo.lock`；主工作树既有未提交修改保持原样。
+- 风险：裁切会重编码视频（libx264，CRF 20），可能略增耗时/改变画质；静音阈值基于峰值归一后的纯人声轨，BGM 存在时片头/片尾静音保留但中间纯静音以配音轨为准；`--trim-silence` 与 `--burn-sub` 同时使用时 `final_subbed.mp4` 成为 `summary.final`，`bundle.py` 现会优先读取 `summary.final` 相对文件名。

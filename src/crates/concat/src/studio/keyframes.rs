@@ -2618,7 +2618,7 @@ impl Studio {
                     true,
                 ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
-                row("dub", t("dub.title"), Glyph::Waveform, "", true),
+                row("dub", t("dub.title"), Glyph::Waveform, &keymap::label(&self.prefs, "dub"), true),
                 // The review notes: the sidecar's own card, opened from here
                 // as the speech sheet is, since it is not a tool on the
                 // timeline but something read beside it.

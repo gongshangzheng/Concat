@@ -22,10 +22,17 @@ def export_bundle(workdir) -> pathlib.Path:
         raise FileNotFoundError(f"missing materials file: {materials_path}")
 
     video_name = None
-    for candidate in ("final.mp4", "final.mp3"):
-        if (workdir / candidate).is_file():
-            video_name = candidate
-            break
+    summary = read_json(workdir / "summary.json", {}) or {}
+    declared = summary.get("final") if isinstance(summary, dict) else None
+    if isinstance(declared, str) and declared:
+        name = pathlib.Path(declared).name
+        if name and (workdir / name).is_file():
+            video_name = name
+    if video_name is None:
+        for candidate in ("final.mp4", "final.mp3"):
+            if (workdir / candidate).is_file():
+                video_name = candidate
+                break
     if video_name is None:
         raise FileNotFoundError(
             f"missing video: neither final.mp4 nor final.mp3 found in {workdir}"

@@ -101,6 +101,18 @@ def test_export_bundle_prefers_mp4_over_mp3(tmp_path):
     assert _read(export_bundle(wd))["assets"]["video"] == "final.mp4"
 
 
+def test_export_bundle_prefers_summary_final(tmp_path):
+    wd = _make_workdir(tmp_path, video="final.mp4")
+    (wd / "final_subbed.mp4").write_bytes(b"burnt")
+    (wd / "summary.json").write_text(
+        json.dumps({"final": str(wd / "final_subbed.mp4")}), encoding="utf-8"
+    )
+    assert _read(export_bundle(wd))["assets"]["video"] == "final_subbed.mp4"
+    # A summary pointing outside the workdir is ignored; the fallback wins.
+    (wd / "summary.json").write_text(json.dumps({"final": "C:/elsewhere/x.mp4"}), encoding="utf-8")
+    assert _read(export_bundle(wd))["assets"]["video"] == "final.mp4"
+
+
 def test_export_bundle_missing_vertical_cover(tmp_path):
     wd = _make_workdir(tmp_path, covers=("cover_4x3.png",))
     with pytest.raises(FileNotFoundError) as exc:

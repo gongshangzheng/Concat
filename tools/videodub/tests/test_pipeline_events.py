@@ -69,8 +69,8 @@ def _install_stubs(monkeypatch):
         (workdir / "05_mix.wav").write_bytes(b"RIFFfake")
         return workdir / "05_mix.wav"
 
-    def fake_mux(workdir, force=False):
-        final = workdir / "final.mp4"
+    def fake_mux(workdir, force=False, output_name=None):
+        final = workdir / (output_name or "final.mp4")
         final.write_bytes(b"fake mp4")
         return final
 
@@ -182,3 +182,49 @@ def test_no_events_path_creates_no_event_file(tmp_path, monkeypatch):
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert not [p for p in files if p.suffix == ".jsonl" or "events" in p.name]
     assert (work_root / "source.mp4" / "summary.json").exists()
+
+
+def test_trim_stage_runs_after_subtitles_and_summarizes(tmp_path, monkeypatch):
+    import dubpipe.trim as trim_mod
+
+    _install_stubs(monkeypatch)
+    seen = {}
+
+    def fake_trim(workdir, meta, *, silence_db=-40.0, min_silence=1.0, margin=0.15, force=False):
+        assert (workdir / "final_raw.mp4").exists(), "mux must write the raw file"
+        seen["params"] = (silence_db, min_silence, margin, force)
+        out = workdir / "final.mp4"
+        out.write_bytes(b"trimmed")
+        info = {
+            "version": 1,
+            "removals": [{"start": 2.0, "end": 4.0}],
+            "original_duration": 10.0,
+            "duration": 8.0,
+            "removed_seconds": 2.0,
+            "silence_db": silence_db,
+            "silence_min": min_silence,
+            "margin": margin,
+        }
+        write_json(workdir / "07_trim.json", info)
+        return out, info
+
+    monkeypatch.setattr(trim_mod, "trim_media", fake_trim)
+    work_dir = tmp_path / "work"
+    events = tmp_path / "events.jsonl"
+    summary = pipeline.run(
+        "source.mp4", tmp_path / "work-root",
+        no_materials=True, work_dir=work_dir, events_path=events,
+        trim_silence=True, silence_db=-38.0, silence_min=1.5, silence_margin=0.2,
+    )
+    rows = _read_events(events)
+    names = [r["name"] for r in rows if r["event"] == "stage" and r["state"] == "start"]
+    assert names == ["fetch", "asr", "fix", "translate", "tts", "assemble", "subtitles", "trim"]
+    assert rows[-1]["event"] == "done"
+    assert pathlib.Path(rows[-1]["path"]).name == "final.mp4"
+    assert seen["params"] == (-38.0, 1.5, 0.2, False)
+    assert summary["final"] == str(work_dir / "final.mp4")
+    assert summary["trim"]["segments"] == 1
+    assert summary["trim"]["removed_seconds"] == 2.0
+    assert summary["trim"]["silence_min"] == 1.5
+    assert summary["trim"]["file"].endswith("07_trim.json")
+    assert (work_dir / "final.mp4").read_bytes() == b"trimmed"

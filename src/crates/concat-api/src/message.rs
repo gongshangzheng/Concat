@@ -816,6 +816,19 @@ pub enum Request {
         /// Ignore all caches and rerun everything; false when absent.
         #[serde(default)]
         force: Option<bool>,
+        /// Cut long internal silences from the voice track and remap subtitles;
+        /// false when absent.
+        #[serde(default)]
+        trim_silence: Option<bool>,
+        /// Voice-track silence threshold in dBFS (`-80..=0`, default -40).
+        #[serde(default)]
+        silence_db: Option<f64>,
+        /// Minimum silence length in seconds to cut (`0.1..=60`, default 1.0).
+        #[serde(default)]
+        silence_min: Option<f64>,
+        /// Seconds kept around each cut (`0..=5`, default 0.15).
+        #[serde(default)]
+        silence_margin: Option<f64>,
         /// Only synthesize the first N speech segments.
         #[serde(default)]
         max_segments: Option<u32>,

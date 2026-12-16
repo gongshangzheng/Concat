@@ -1,0 +1,38 @@
+#+TITLE: Design — trim-dub-silence（纯人声轨静音裁剪 + 字幕重映射）
+
+* 目标
+
+把“长静音裁剪”做成 videodub 的可选完整阶段，默认完全不变。检测源是配音纯人声轨而不是 ASR 文本候选：上次实验证明文本候选会多切约 94s 没有独立静音支持的区间。检测、保留区间与字幕映射都基于同一份时间轴，且可缓存、可强制重跑。
+
+* 决策
+
+** D1 输出轨道与 mux
+
+- `assemble.assemble` 在混音前把 `dub_st` 峰值归一到 0.9 写 `05_dub.wav`（44.1k PCM_16，独立于 BGM 是否启用）；默认新增文件，不改既有产物。
+- `assemble.mux(workdir, force=False, output_name=None)`：`output_name` 缺省仍是 `final.mp4`/`final.mp3`；启用 `--trim-silence` 时 pipeline 传 `final_raw.mp4`/`final_raw.mp3`，让 `trim` 阶段写最终 `final.mp4`/`final.mp3`，避免把裁剪结果当原始成片复用。
+- pipeline 开关切换：不启用 trim 且目录有 `07_trim.json` 时强制重做 mux（输出未裁剪 final）并删除标记；启用 trim 时保留 raw 缓存供重复运行复用。
+
+** D2 `trim.py` 算法与 ffmpeg
+
+- `parse_srt`/`remap_time`/`remap_srt`：解析 `HH:MM:SS,mmm --> ...` 块，映射时间减去前面完整裁切区间长度（落在裁切内的点夹到裁切口），结束夹到新时长；时长 < 0.05s 的条目丢弃；用 `utils.write_srt` 写回。
+- `detect_silences(voice, duration, noise_db=-40, min_silence=1.0, margin=0.15, window=0.02)`：读 16-bit WAV（单/立体声），20ms 窗口 RMS 与 `10**(noise_db/20)` 比较；只切前后都有语音的内部静音，首尾静音保留（避免裁掉片头/片尾音乐）；区间两端各内缩 `margin`，切后长度 < 0.05s 丢弃。
+- `cut_media`：保留区间 `keeps` 由裁切区间补集得到（最小保留 0.02s）；生成 `[0:v]trim...,setpts...` 与 `[0:a]atrim...,asetpts...` 并通过 `concat=n=N:v=1:a=1`（音频源 `v=0:a=1`）输出；filter graph 写入 `07_trim.filter`，用 ffmpeg 8+ 的 `-/filter_complex <file>` 选项读取（旧 `-filter_complex_script` 在 ffmpeg N-128909 已移除），视频 `libx264 -preset medium -crf 20 -pix_fmt yuv420p` + AAC 192k，音频源 libmp3lame 192k；完成后删 filter 文件。
+- `trim_media(workdir, meta, *, silence_db, min_silence, margin, force=False)`：要求 `final_raw.*` 与 `05_dub.wav`；用 `ffprobe_duration(raw)` 得时长；`07_trim.json` 含 version/参数/原始与裁剪后时长/removed_seconds/removals；同参数且输出存在且非 force 时复用裁切区间，否则重新检测并裁切（无静音时复制 raw→out）；每次调用都对当前 SRT 重新应用映射（因为 `subtitles` 阶段每次重新生成原时间轴 SRT）。
+
+** D3 pipeline/CLI
+
+- `pipeline.run` 新关键字 `trim_silence=False, silence_db=-40.0, silence_min=1.0, silence_margin=0.15`；在 `subtitles` 之后、`burn` 之前插入 `step("trim", ...)`；`summary["trim"]` 在启用时写入（`segments`、`removed_seconds`、`original_duration`、`duration`、`silence_db`、`silence_min`、`margin`、`file`，不含完整 `removals`）。
+- `dub.py run` 解析新选项并在启用时校验范围（db -80..0、min 0.1..60、margin 0..5），不合法用 `ap.error`；`--force-stage` 合法列表加 `trim`；README 补选项、`05_dub.wav`、`07_trim.json`、阶段名与失败/缓存语义。
+- `bundle.py` 优先读取 `summary.json` 的 `final` 对应相对文件名（仅当在 workdir 中存在），再回退 `final.mp4`/`final.mp3`，使 trim+burn 的 `final_subbed.mp4` 也能导出投稿包。
+
+** D4 API/MCP/面板
+
+- `concat_dub::DubRequest` 新可选字段 `trim_silence/silence_db/silence_min/silence_margin`（serde camelCase 自动）；`build_run_args` 映射 `--trim-silence` 与三个数值参数；`concat-api` `Request::DubRun` 同名可选字段、dispatch 透传、范围校验（Invalid 具名句）；`FORCE_STAGES` 加 `trim`。
+- `concat-mcp` `DUB_STAGES` 在 `subtitles` 后加 `trim`，描述更新参数与阶段，进度测试期望值按 11 阶段更新为 4.5/13.6/40.9/100。
+- 面板 `DubPane`/`DubData`/`dub.slint` 增加 `trim-silence` 开关与 `silence-db/min/margin` 文本框（空=默认），纯函数解析校验（`dub.invalidSilenceDb/Min/Margin`），映射请求；`panels/mod.rs` 无新 msg；locales 加 UI 键。
+
+** D5 测试
+
+- `test_trim_silence.py` 覆盖：内部静音检测（边距、最小长度、首尾不动）、SRT 解析/映射/丢弃、filter 图、`trim_media` 缓存复用+新鲜 SRT 重映射+force 重算、无缺口复制 raw。
+- `test_pipeline_events.py` fake_mux 接受 `output_name`，新增 trim 阶段事件/摘要测试；既有事件测试不变。
+- Rust：`concat-dub` 19、`concat-api` 84、`concat-mcp` 14+3、`concat panes::dub`、`keymap` 测试与 `cargo build -p concat-cli` 全部通过；真实 ffmpeg 10s→5.1s 端到端（320×180，保留两段静音裁切、SRT 同步、H.264/AAC 输出）。

@@ -133,7 +133,14 @@ def assemble(workdir: pathlib.Path, bgm: float = 0.45, use_bgm: bool = True, for
         duck = 1.0 - 0.45 * np.clip(gate, 0, 1)
         mix = dub_st + bg * (bgm * duck[:, None])
     else:
-        mix = np.stack([dub, dub], axis=1)
+        dub_st = np.stack([dub, dub], axis=1)
+        mix = dub_st
+
+    # Voice-only track (peak-normalised for a stable silence threshold),
+    # kept for optional trim analysis and for re-mixing.
+    peak = float(np.max(np.abs(dub_st))) if len(dub_st) else 0.0
+    voice = dub_st / peak * 0.9 if peak > 1e-6 else dub_st
+    sf.write(str(workdir / "05_dub.wav"), np.clip(voice, -1, 1), SR, subtype="PCM_16")
 
     raw = workdir / "05_mix_raw.wav"
     sf.write(str(raw), np.clip(mix, -1, 1), SR, subtype="PCM_16")
@@ -142,18 +149,18 @@ def assemble(workdir: pathlib.Path, bgm: float = 0.45, use_bgm: bool = True, for
     return mix_path
 
 
-def mux(workdir: pathlib.Path, force: bool = False) -> pathlib.Path:
+def mux(workdir: pathlib.Path, force: bool = False, output_name: str | None = None) -> pathlib.Path:
     meta = read_json(workdir / "00_meta.json")
     mix_path = workdir / "05_mix.wav"
     media = workdir / meta["media"]
     if meta.get("has_video"):
-        out = workdir / "final.mp4"
+        out = workdir / (output_name or "final.mp4")
         if out.exists() and not force:
             return out
         run([FFMPEG, "-y", "-v", "error", "-i", media, "-i", mix_path, "-map", "0:v:0", "-map", "1:a:0",
              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", out])
         return out
-    out = workdir / "final.mp3"
+    out = workdir / (output_name or "final.mp3")
     if out.exists() and not force:
         return out
     run([FFMPEG, "-y", "-v", "error", "-i", mix_path, "-c:a", "libmp3lame", "-b:a", "192k", out])

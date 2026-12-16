@@ -1,0 +1,36 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE 完善 Dubbing 面板（高级选项/恢复、日志、诊断、快捷键、文档与验证）
+:PROPERTIES:
+:ID: 7b3f5116-abd3-4035-9138-9d0dec1b3666
+:FILES: tools/videodub/**,src/crates/concat-dub/**,src/crates/concat/src/panes/dub.rs,src/crates/concat/ui/dialogs/dub.slint,src/crates/concat/src/lib.rs,src/crates/concat/src/studio/keyframes.rs,src/crates/concat/src/keymap.rs,src/crates/concat/locales/**,src/README.md,openspec/changes/extend-dub-panel/**,openspec/specs/concat-dub-toolchain/spec.org
+:END:
+
+按 `openspec/changes/extend-dub-panel/design.org` 实现：
+
+1. `tools/videodub/dubpipe/doctor.py` + `dub.py doctor [--json]` + 离线测试（缺失项/JSON/退出码 0）。
+2. `concat-dub`：`DoctorReport`/`diagnose`、`Dub::spawn_with_log`（`spawn` 委托保持签名），日志转发在线程/监督循环 drain；补单测（假 doctor、日志回调、panic 清理/取消仍正常）。
+3. `panes/dub.rs` + `dub.slint`：高级选项与恢复目录/工作根（文本+选目录）、校验纯函数、实时日志尾、后台诊断展示、`DubRequest` 映射；补纯函数/状态机测试。
+4. 快捷键：keymap action `dub` 默认 `ctrl+shift+d`、`keymap::name`、File 菜单快捷键显示、`on_shortcut`/`on_key_chord` 接 `dub`。
+5. 文案与清理：新增键写 `en.json`/`zh-Hans.json`；用 `scripts/locales.py` 清理 6 个既有 stale 键并确认 `--check` exit 0；更新 `tools/videodub/README.md` 与 `src/README.md`。
+6. 验证：`cargo test --profile quick -p concat-dub`、`cargo test --profile quick -p concat --lib panes::dub` + `keymap`、`cargo check --profile quick -p concat`、`uv run --directory tools/videodub pytest -q`、`git diff --check`；尝试真实 `dub.run`（短源、`maxSegments=1,noMaterials=true,noBgm=true,noSegmentFix=true`）与可运行窗口 smoke，结果如实写入 Evidence。
+7. 不触碰主工作树既有未提交文件（`docs/windows-build.md`、`src/Cargo.lock`、`concat-media/**`、`concat-text/**`、`.orch/skills.json`、`WINDOWS-*.md`）。
+
+** Acceptance Criteria
+
+doctor JSON 与退出码符合规格；桥 diagnose/log 测试通过；面板高级选项校验/映射/日志/诊断工作且 Slint 编译；快捷键注册；locales check 无 stale；文档补齐；cargo/uv 测试与真实 dub.run 或 Uncovered 如实记录；OpenSpec 归档并校验通过。
+
+** Evidence
+*** [PASS] 2026-12-16T16:30:00Z 面板扩展、doctor 与真实 dub.run 验证完成
+:PROPERTIES:
+:RESULT: pass
+:END:
+- videodub: `uv run --directory tools/videodub pytest -q` → 74 passed（含 doctor 3 项；随后补 bundle summary-final 测试后 75 passed）。
+- Rust: `concat-dub` 19 passed；`concat-api --features schema` 84 passed；`concat-mcp` 14 passed + e2e 3 passed；`concat --lib panes::dub` 7 passed；`keymap` 15 passed；`cargo check/build --locked --profile quick -p concat` 成功。
+- 真实 `dub.run`：通过 `concat-cli api` 对 12.8s 本地短源运行 `maxSegments=1,noMaterials=true,noBgm=true,noSegmentFix=true` → 43.6s 完成（GPU IndexTTS 合成 1 句、ASR 8.1s、翻译 4.1s），收到完整 `dub.progress`/`dub.done`，日志行经 `spawn_with_log` 转发；产物 `final.mp4`、`subs/zh.srt`、`subs/bilingual.srt`、`05_dub.wav`、`summary.json` 全部生成。
+- 窗口：`cargo build --profile quick -p concat` 后 `concat.exe --smoke` exit 0，日志 `smoke: ok`；面板 Slint 编译通过。
+- 文档/本地化：`scripts/locales.py --check` exit 0（清除了 6 个既有 stale 键）；`tools/videodub/README.md` 与 `src/README.md` 已补 doctor/面板/依赖说明；`git diff --check` 无问题。
+- Uncovered：未做交互式 GUI 手动点击验收（仅窗口 smoke + Slint 编译 + 面板状态单测）；真实 `dub.run` 经 API 而非窗口面板触发（二者共用 `concat_dub::Dub`）；未真实验证 doctor 失败路径的窗口显示（离线单测覆盖）。

@@ -1,0 +1,51 @@
+#+TITLE: concat-dub-toolchain Specification — trim-dub-silence delta
+
+* MODIFIED Requirements
+
+** Requirement: videodub 机器可读事件
+
+`dub.py run` SHALL 支持 `--work-dir <path>`（显式指定工作目录，覆盖默认 `<work-root>/<key>` 计算）与 `--events <jsonl>`（机器可读事件文件，每行一个 JSON 对象，写后 flush）。事件 SHALL 包含：开头的 `{"event":"work","path":"<abs workdir>"}`；每个阶段开始与结束各一行 `{"event":"stage","name":"<name>","state":"start"|"done","seconds":<number>}`（`name` 取现有阶段名：`fetch, asr, fix, translate, tts, assemble, subtitles, trim, burn, materials, covers`；`trim` 仅启用静音裁剪时出现）；成功收尾的 `{"event":"done","path":"<abs final>"}`。未传 `--events` 时 MUST 不改变既有 stdout/文件行为。
+
+*** Scenario: 事件文件记录阶段顺序
+- *GIVEN* 一次离线打桩的 `dub.py run <src> --work-dir <dir> --events <file>` 运行
+- *WHEN* 运行结束
+- *THEN* `<file>` 首行为 `work` 事件且 `path` 等于 `--work-dir`，随后出现各阶段 `start`/`done` 成对行，末行为 `done` 事件；`<dir>` 被用作工作目录
+
+* ADDED Requirements
+
+** Requirement: 长静音检测与成片裁剪
+
+`dub.py run` SHALL 支持可选 `--trim-silence`（默认关）、`--silence-db`（-80..0，默认 -40）、`--silence-min`（0.1..60 秒，默认 1.0）、`--silence-margin`（0..5 秒，默认 0.15）；非法范围 MUST 在运行前报错。`assemble` SHALL 固定写出峰值归一 0.9 的 `05_dub.wav`；启用裁剪时 mux 输出 `final_raw.*`，`trim` 阶段在 `subtitles` 之后、`burn` 之前运行：只在 `05_dub.wav` 上切前后有语音的内部静音（首尾保留），两端各内缩 margin，用 `trim`/`atrim`+`concat` 同步音画并写 `final.mp4`/`final.mp3`。
+
+*** Scenario: 只切内部长静音并保留边距
+- *GIVEN* `05_dub.wav` 为 1s 静音 + 1.5s 语音 + 3s 静音 + 1.5s 语音 + 2.5s 静音 + 1.5s 语音 + 1s 静音
+- *WHEN* 以阈值 -40dB、最小 1.0s、边距 0.2s 检测
+- *THEN* 只返回 `[2.7,5.3]` 与 `[7.2,9.3]` 两个裁切区间，首尾静音不动
+
+*** Scenario: 非法裁剪参数提前拒绝
+- *GIVEN* `--silence-min 0` 或 `silenceMargin -1`
+- *WHEN* 调用 CLI 或 `dub.run`
+- *THEN* 返回具名错误，不启动管线
+
+** Requirement: 裁剪缓存、摘要与关闭回退
+
+`trim` 阶段 SHALL 写 `07_trim.json`（参数、裁切区间、时长统计）并在 `summary.json` 的 `trim` 写摘要；同参数缓存复用裁切，`--force`/`--force-stage trim` 重新检测裁切；不启用时默认行为/产物 MUST 不变，残留 `07_trim.json` 时 MUST 从混音重建未裁剪 final 并移除标记。
+
+*** Scenario: 关闭裁剪后恢复未裁剪成片
+- *GIVEN* 工作目录里留有上一步 `07_trim.json` 与裁剪后的 `final.mp4`
+- *WHEN* 再次运行且未传 `--trim-silence`
+- *THEN* 从混音重新 mux 未裁剪的 `final` 并删除 `07_trim.json`，默认行为与产物不变
+
+** Requirement: 裁剪字幕重映射与参数接入
+
+启用裁剪时，`subs/zh.srt` 与 `subs/bilingual.srt` MUST 按同一裁切映射重写：时间减去前面完整裁切区间长度，落在裁切内的点夹到切口，结束夹到新时长，映射后时长 < 0.05s 的条目丢弃；缓存命中复用裁切区间时 MUST 仍对当前新鲜生成的 SRT 重新映射。`DubRequest`、`dub.run`、`concat-mcp` 工具与 Dubbing 面板 SHALL 暴露 `trimSilence`、`silenceDb`、`silenceMin`、`silenceMargin`，并对范围做具名校验；MCP 阶段表与面板阶段表 SHALL 加入 `trim`。
+
+*** Scenario: 裁切后字幕同步
+- *GIVEN* 一份 3 条的 SRT 与裁切区间 `[2.15,4.85]`、`[6.15,8.35]`（10s 原始）
+- *WHEN* 运行 `--trim-silence` 完成
+- *THEN* 成片时长约 5.1s 且音视频轨齐全，SRT 条目时间落在新时长内并保持顺序，被裁掉的条目被移除
+
+*** Scenario: 面板非法裁剪参数拒绝
+- *GIVEN* Dubbing 面板裁音乐阈值填 `5` 或最小静音填 `0`
+- *WHEN* 点 Run
+- *THEN* 面板显示具名范围错误，不调用 `Dub::spawn`

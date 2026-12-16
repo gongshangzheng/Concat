@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 // The Dubbing panel: a videodub run from the window, with its preflight,
-// stage progress, cancellation and finished outputs.
+// environment doctor, stage progress, live log tail, cancellation and
+// finished outputs.
 //
 // A floating card over the editor on a desk (Modal's floating mode) and a
 // sheet on a window too narrow for one; closing it leaves the run going,
@@ -31,6 +32,25 @@ export struct DubData {
     keep-bgm: bool,
     /// Ignore cached stage outputs and run everything again.
     force: bool,
+    work-root: string,
+    resume-workdir: string,
+    /// Row in `languages`.
+    lang: int,
+    languages: [string],
+    src-lang: string,
+    asr-model: string,
+    cookies: string,
+    cover-ratios: string,
+    force-stages: string,
+    max-segments: string,
+    bgm-gain: string,
+    emo-alpha: string,
+    no-materials: bool,
+    no-segment-fix: bool,
+    trim-silence: bool,
+    silence-db: string,
+    silence-min: string,
+    silence-margin: string,
     running: bool,
     /// A cancellation has been asked for; the terminal report has not landed.
     cancelling: bool,
@@ -40,6 +60,11 @@ export struct DubData {
     stage: string,
     /// `uv: … · tools/videodub: …` once preflight passes.
     preflight: string,
+    /// Environment doctor results or its failure.
+    doctor: string,
+    diagnosing: bool,
+    /// The last few lines of the current run's stdout/stderr.
+    log: string,
     /// Why the last action or preflight failed.
     message: string,
     /// What the last run did when it is not a failure.
@@ -70,6 +95,25 @@ export global Dub {
     callback burn-sub-changed(on: bool);
     callback keep-bgm-changed(on: bool);
     callback force-changed(on: bool);
+    callback work-root-edited(text: string);
+    callback pick-work-root();
+    callback resume-workdir-edited(text: string);
+    callback pick-resume();
+    callback lang-changed(index: int);
+    callback src-lang-edited(text: string);
+    callback asr-model-edited(text: string);
+    callback cookies-edited(text: string);
+    callback cover-ratios-edited(text: string);
+    callback force-stages-edited(text: string);
+    callback max-segments-edited(text: string);
+    callback bgm-gain-edited(text: string);
+    callback emo-alpha-edited(text: string);
+    callback no-materials-changed(on: bool);
+    callback no-segment-fix-changed(on: bool);
+    callback trim-silence-changed(on: bool);
+    callback silence-db-edited(text: string);
+    callback silence-min-edited(text: string);
+    callback silence-margin-edited(text: string);
     callback run();
     callback cancel();
     callback import-final();
@@ -87,9 +131,11 @@ export component DubDialog inherits Modal {
     dismissable: !Dub.data.running;
     closed => { Dub.closed(); }
 
+    property <bool> advanced;
+
     // What went wrong, in the words of what refused; the preflight line
-    // when there is no failure, and the last run's note otherwise.
-    if Dub.data.message != "" || Dub.data.preflight != "" || (!Dub.data.running && Dub.data.note != ""): VerticalLayout {
+    // when there is no failure, the doctor's rows, and the last run's note.
+    if Dub.data.message != "" || Dub.data.preflight != "" || Dub.data.doctor != "" || (!Dub.data.running && Dub.data.note != ""): VerticalLayout {
         padding: 14px;
         padding-bottom: 8px;
         spacing: 8px;
@@ -137,6 +183,14 @@ export component DubDialog inherits Modal {
             wrap: word-wrap;
         }
 
+        if Dub.data.message == "" && Dub.data.doctor != "" && !Dub.data.running: Text {
+            text: Dub.data.doctor;
+            color: Theme.fg-muted;
+            font-family: Theme.font-technical;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
         if Dub.data.message == "" && !Dub.data.running && Dub.data.note != "": Text {
             text: Dub.data.note;
             color: Theme.fg-muted;
@@ -146,7 +200,7 @@ export component DubDialog inherits Modal {
     }
 
     if !Dub.data.running: DialogSection {
-        first: Dub.data.message == "" && Dub.data.preflight == "" && Dub.data.note == "";
+        first: Dub.data.message == "" && Dub.data.preflight == "" && Dub.data.doctor == "" && Dub.data.note == "";
         title: I18n.t("dub.source");
 
         DialogRow {
@@ -228,6 +282,205 @@ export component DubDialog inherits Modal {
         }
     }
 
+    if !Dub.data.running: DialogSection {
+        title: I18n.t("dub.advanced");
+        collapsible: true;
+        open <=> root.advanced;
+
+        DialogRow {
+            label: I18n.t("dub.workRoot");
+            Field {
+                value: Dub.data.work-root;
+                placeholder: I18n.t("dub.workRootPlaceholder");
+                technical: true;
+                edited(text) => { Dub.work-root-edited(text); }
+            }
+            Button {
+                label: I18n.t("dub.choose");
+                glyph: Glyph.folder;
+                ghost: true;
+                clicked => { Dub.pick-work-root(); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.resumeWorkdir");
+            Field {
+                value: Dub.data.resume-workdir;
+                placeholder: I18n.t("dub.resumePlaceholder");
+                technical: true;
+                edited(text) => { Dub.resume-workdir-edited(text); }
+            }
+            Button {
+                label: I18n.t("dub.choose");
+                glyph: Glyph.folder;
+                ghost: true;
+                clicked => { Dub.pick-resume(); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.lang");
+            Select {
+                options: Dub.data.languages;
+                current: Dub.data.lang;
+                changed(index) => { Dub.lang-changed(index); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.srcLang");
+            Field {
+                value: Dub.data.src-lang;
+                placeholder: I18n.t("dub.autoPlaceholder");
+                technical: true;
+                edited(text) => { Dub.src-lang-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.asrModel");
+            Field {
+                value: Dub.data.asr-model;
+                placeholder: I18n.t("dub.autoPlaceholder");
+                technical: true;
+                edited(text) => { Dub.asr-model-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.cookies");
+            Field {
+                value: Dub.data.cookies;
+                placeholder: I18n.t("dub.cookiesPlaceholder");
+                technical: true;
+                edited(text) => { Dub.cookies-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.coverRatios");
+            Field {
+                value: Dub.data.cover-ratios;
+                placeholder: I18n.t("dub.coverRatiosPlaceholder");
+                technical: true;
+                edited(text) => { Dub.cover-ratios-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.forceStages");
+            Field {
+                value: Dub.data.force-stages;
+                placeholder: I18n.t("dub.forceStagesPlaceholder");
+                technical: true;
+                edited(text) => { Dub.force-stages-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.maxSegments");
+            Field {
+                value: Dub.data.max-segments;
+                placeholder: I18n.t("dub.autoPlaceholder");
+                technical: true;
+                edited(text) => { Dub.max-segments-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.bgmGain");
+            Field {
+                value: Dub.data.bgm-gain;
+                placeholder: I18n.t("dub.defaultPlaceholder");
+                technical: true;
+                edited(text) => { Dub.bgm-gain-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.emoAlpha");
+            Field {
+                value: Dub.data.emo-alpha;
+                placeholder: I18n.t("dub.defaultPlaceholder");
+                technical: true;
+                edited(text) => { Dub.emo-alpha-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.noMaterials");
+            HorizontalLayout {
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: Dub.data.no-materials;
+                        toggled(on) => { Dub.no-materials-changed(on); }
+                    }
+                }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.noSegmentFix");
+            HorizontalLayout {
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: Dub.data.no-segment-fix;
+                        toggled(on) => { Dub.no-segment-fix-changed(on); }
+                    }
+                }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.trimSilence");
+            HorizontalLayout {
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: Dub.data.trim-silence;
+                        toggled(on) => { Dub.trim-silence-changed(on); }
+                    }
+                }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.silenceDb");
+            Field {
+                value: Dub.data.silence-db;
+                placeholder: "-40";
+                technical: true;
+                edited(text) => { Dub.silence-db-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.silenceMin");
+            Field {
+                value: Dub.data.silence-min;
+                placeholder: "1.0";
+                technical: true;
+                edited(text) => { Dub.silence-min-edited(text); }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.silenceMargin");
+            Field {
+                value: Dub.data.silence-margin;
+                placeholder: "0.15";
+                technical: true;
+                edited(text) => { Dub.silence-margin-edited(text); }
+            }
+        }
+    }
+
     if !Dub.data.running: VerticalLayout {
         padding: 14px;
         spacing: 10px;
@@ -274,6 +527,25 @@ export component DubDialog inherits Modal {
             ceiling: Dub.data.progress;
             step: 0.2s;
             live: true;
+        }
+
+        if Dub.data.log != "": Rectangle {
+            background: Theme.well;
+            border-radius: Theme.r;
+            border-width: 1px;
+            border-color: Theme.line;
+
+            VerticalLayout {
+                padding: 8px;
+
+                Text {
+                    text: Dub.data.log;
+                    color: Theme.fg-muted;
+                    font-family: Theme.font-technical;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+            }
         }
 
         HorizontalLayout {

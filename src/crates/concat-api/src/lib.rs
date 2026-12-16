@@ -765,6 +765,10 @@ impl Api {
                 no_segment_fix,
                 force_stage,
                 force,
+                trim_silence,
+                silence_db,
+                silence_min,
+                silence_margin,
                 max_segments,
                 max_height,
             } => Ok(Reply::Started(self.dub_run(
@@ -787,6 +791,10 @@ impl Api {
                     no_segment_fix,
                     force_stage,
                     force,
+                    trim_silence,
+                    silence_db,
+                    silence_min,
+                    silence_margin,
                     max_segments,
                     max_height,
                 },
@@ -1850,7 +1858,8 @@ impl Api {
         const COVER_THEMES: &[&str] = &["editorial-dark", "clean-light", "tech-grid", "warm-card"];
         const COVER_RATIOS: &[&str] = &["4:3", "3:4", "16:9", "9:16"];
         const FORCE_STAGES: &[&str] = &[
-            "fetch", "asr", "fix", "translate", "tts", "assemble", "mux", "materials",
+            "fetch", "asr", "fix", "translate", "tts", "assemble", "mux", "trim",
+            "materials",
         ];
 
         let source = request.source.trim();
@@ -1894,6 +1903,27 @@ impl Api {
             return Err(ApiError::invalid(format!(
                 "invalid forceStage value {stage:?}; valid stages: {}",
                 FORCE_STAGES.join(", ")
+            )));
+        }
+        if let Some(threshold) = request.silence_db
+            && !(threshold.is_finite() && (-80.0..=0.0).contains(&threshold))
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid silenceDb {threshold}; use a number from -80 to 0"
+            )));
+        }
+        if let Some(min) = request.silence_min
+            && !(min.is_finite() && (0.1..=60.0).contains(&min))
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid silenceMin {min}; use a number from 0.1 to 60"
+            )));
+        }
+        if let Some(margin) = request.silence_margin
+            && !(margin.is_finite() && (0.0..=5.0).contains(&margin))
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid silenceMargin {margin}; use a number from 0 to 5"
             )));
         }
 
@@ -5612,6 +5642,10 @@ mod tests {
                 no_segment_fix: None,
                 force_stage: stages,
                 force: None,
+                trim_silence: None,
+                silence_db: None,
+                silence_min: None,
+                silence_margin: None,
                 max_segments: None,
                 max_height: None,
             })

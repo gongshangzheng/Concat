@@ -1,0 +1,73 @@
+#+TITLE: Design — extend-dub-panel（高级选项、恢复、日志、诊断、快捷键）
+
+* 目标与约束
+
+补齐 M2 面板的可用性缺口，不改变 `tools/videodub` 默认 CLI 行为（只有新增 `doctor` 子命令与可选测试），不新增常驻 sidecar，不改 `Cargo.toml`/`Cargo.lock`。复用 M1 的 `DubRequest`/`Dub::spawn` 与现有 Slint 组件。
+
+* 决策
+
+** D1 `doctor` 子命令（`tools/videodub/dubpipe/doctor.py`, `dub.py`）
+
+- `dub.py` 新增子命令 `doctor [--json]`，在解析 `export-bundle` 之后、`cover-theme` 校验之前处理，因此不是 `run` 的选项。
+- `doctor.report() -> dict` 检查（每项 `{"name": str, "ok": bool, "detail": str}`）：
+  - `uv`：`shutil.which(UV)` 或路径存在；
+  - `venv`：`ROOT / ".venv"` 目录存在（提示，不是硬失败？`ok` 按存在给，面板可以看到）；
+  - `indextts`：`INDEXTTS_DIR` 存在且 `INDEXTTS_CKPT` 下 `config.yaml`、`gpt.pth`、`s2mel.pth` 存在（missing detail 点名缺的文件/目录）；
+  - `whisper`：`WHISPER_DIR` 存在（missing 时说明可设 `VDUB_WHISPER_DIR`）；
+  - `llm`：`config.llm_config()` 的 `base_url`/`model`，用 `urllib.request` 带 `Authorization: Bearer <key>` 访问 `{base_url}/models`，超时 2s，2xx/3xx/4xx 都算可达（4xx 说明网关活着）；连接失败/超时给 `ok=False` 与原因；
+  - `ffmpeg` / `ffprobe`：`shutil.which(FFMPEG/FFPROBE)` 或路径文件存在；
+  - 顶层 `ok` 为所有必需项（uv、indextts、whisper、llm、ffmpeg、ffprobe）为真（venv 仅提示）。
+- 任何检查异常都在该 check 内转成 `ok=False`，CLI 永远退出 0；`--json` 只输出 JSON，人类模式逐行 `[ok]/[missing] name: detail`。
+- 测试：离线 monkeypatch config/paths/urllib，断言 JSON 结构、缺失项 names/detail、人类模式包含 `[ok]`/`[missing]`，不联网。
+
+** D2 concat-dub：diagnose 与日志回调
+
+- `pub struct DoctorCheck { pub name: String, pub ok: bool, pub detail: String }`、`pub struct DoctorReport { pub ok: bool, pub checks: Vec<DoctorCheck> }`（`serde::Deserialize`）。
+- `pub fn diagnose(uv_exe: &Path, project: &Path) -> Result<DoctorReport, String>`：
+  - 先找 `<project>/.venv/Scripts/python.exe`（Windows）或 `<project>/.venv/bin/python`（Unix），存在则直接以 `dub.py doctor --json` 运行；
+  - 否则运行 `<uv> run --directory <project> --no-sync python dub.py doctor --json`（避免首次 sync；失败返回 stderr 摘要）；
+  - 设置 `CREATE_NO_WINDOW` / 继承环境；**不**设 `PYTHONUNBUFFERED`？保持与其他命令一致即可；
+  - `output()` 解析 stdout JSON 为 `DoctorReport`；非零退出也尝试解析 JSON，解析失败返回含 exit/stderr 的错误。
+- 日志：`Dub::spawn_with_log<F, G, L>(job_id, preflight, req, on_progress, on_log, on_done)`，`L: FnMut(String) + Send + 'static`；`Dub::spawn` 委托并传 `|_| {}`。
+  - `supervise` 内创建 `std::sync::mpsc::channel::<String>()`；`drain_log` 接收 clone 的 `Sender`，每条非空 `text`（截断到 `LINE_BYTES` 的同一规则）除记录 `tail` 外 `let _ = tx.send(text)`。
+  - 监督循环每 200ms `try_recv` 全部日志行并调 `on_log`（用 `catch_unwind(AssertUnwindSafe)` 防 panic；panic 视作清理并 `Failed`）；子进程退出后 join 日志线程前再尝试 drain 剩余消息（日志线程可能仍在收尾；deadline 500ms 后 join finished，之后 drain 一次）。
+  - 保持 `tail` 行为不变（错误消息仍含最后 20 行 + `ERROR:`）。
+  - 测试：复用 `fake_process` 加一个输出多行 stdout/stderr 的模式，断言 `spawn_with_log` 收到行、`spawn` 仍工作、`diagnose` 用假 python 脚本返回 JSON（Windows 上 cmd/pwsh 脚本，Unix shell 脚本），失败路径有具名错误。
+
+** D3 面板状态与高级选项（`panes/dub.rs`, `ui/dialogs/dub.slint`）
+
+- 新增 `DubData` 字段：`work-root`、`resume-workdir`、`lang`（索引 int + `languages` [string]）、`src-lang`、`asr-model`、`cookies`、`cover-ratios`、`force-stages`、`max-segments`、`bgm-gain`、`emo-alpha`、`no-materials`、`no-segment-fix`、`diagnosing`、`doctor`（格式化多行文本）、`log`（最近 6 行）。
+- `DubMsg` 新增：`WorkRootEdited(String)`、`ResumeWorkdirEdited(String)`、`PickWorkRoot`、`PickResume`、`LangChanged(i32)`、`SrcLangEdited(String)`、`AsrModelEdited(String)`、`CookiesEdited(String)`、`CoverRatiosEdited(String)`、`ForceStagesEdited(String)`、`MaxSegmentsEdited(String)`、`BgmGainEdited(String)`、`EmoAlphaEdited(String)`、`NoMaterialsChanged(bool)`、`NoSegmentFixChanged(bool)`、`Log { job, line }`、`DoctorFinished(u64, Result<DoctorReport, String>)`。
+- 默认值：`cover_ratios = "4:3,3:4"`，`lang = 0` 对应 `["ZH","EN","JA","ES","AR"]`，`max_segments = ""`（不限），`bgm_gain = ""`（默认 0.45），`emo_alpha = ""`（默认 1.0），`force_stages = ""`，`work_root` 空时 `data()` 显示 `<data>/dubbing` 并在 Run 时使用，`resume_workdir` 空为不恢复。
+- 选择目录：`PickWorkRoot`/`PickResume` 走 `host::after_dialog` + `platform::pick_folder`（studio 未借用）；结果写回字段。`DubMsg::Browse` 仍用文件选择。
+- 校验（纯函数，便于测试）：
+  - `parse_cover_ratios(text) -> Result<Option<Vec<String>>, String>`：空 -> None（默认），否则逗号切分去空，每个必须在 `["4:3","3:4","16:9","9:16"]`，否则错误列出合法值；
+  - `parse_force_stages(text)`：合法集合 `["fetch","asr","fix","translate","tts","assemble","mux","materials"]`；
+  - `parse_optional_u32/f64`：空 -> None；非法 -> 具名错误（范围：maxSegments >=1，bgmGain/emoAlpha 0..1）。
+  - `Run` 前依次校验并写入 `message`（源校验在前，其余在后）；构造 `DubRequest` 映射所有字段（`resume_workdir: Some(PathBuf::from(...))` when nonempty；`work_root` 使用编辑值或默认；`cover_ratios`/`force_stage` 传解析结果；`max_segments`/`bgm_gain`/`emo_alpha`；`no_materials`/`no_segment_fix` 开关）；`force` 与 `burn_sub`/`no_bgm` 保持原语义。
+- 日志：run 清空 `log`；`Log` 只在 `follows(job)` 时 push 并截到 6 行；`data().log = lines.join("\n")`。
+- 诊断：`refresh_preflight` 成功后，递增 `doctor_token`，`spawn_long_in_project` 里 `concat_dub::diagnose(&preflight.uv_exe, &preflight.project_dir)`，回调发 `DoctorFinished(token, result)`；只接受当前 token；`doctor` 文本由 checks 生成：`✓/✗ <localized name>: <detail>`，检查名 `uv/venv/indextts/whisper/llm/ffmpeg/ffprobe` 用 `dub.check.*` 键，未知名称原样；`diagnosing` 期间显示 `dub.diagnosing`。项目释放时 token 也随 pane 重置。
+- UI：`dub.slint` 在 `DialogSection` 高级组里放字段（`Field` / `Select` / `Switch`；`NumberField` 不适合空字符串，统一用 `Field` 文本）；错误仍用 `message`；运行中在进度条下显示日志框；预检行下显示诊断行。默认高级组折叠：用局部 `property <bool> advanced;`，`DialogSection { collapsible: true; open <=> root.advanced; }`（验证 Slint 语法；若两向绑定不可用则在 DialogSection 外不放折叠，改为普通分组）。
+- 快捷键（`keymap.rs`、`lib.rs`、`studio/keyframes.rs`）：`ACTIONS` 加 `Action { id: "dub", defaults: &["ctrl+shift+d"] }`；`keymap::name("dub") => t("dub.title")`；`on_shortcut` 与 `on_key_chord` 的菜单动作列表加 `"dub"`；File 菜单行 `row("dub", t("dub.title"), Glyph::Waveform, &keymap::label(&self.prefs, "dub"), true)`；`keymap.rs` 的既有测试应通过（若测试枚举默认 chord 与动作，补断言）。
+- 面板打开/运行逻辑不变；导入成片/字幕与 bundle 不变。
+
+** D4 本地化、清理与文档
+
+- 新 UI 键（高级字段标签、诊断 check 名、日志/诊断标题、校验错误）写入 `en.json` 和 `zh-Hans.json`；其他 locale 保持英文回退。
+- 清理 6 个既有 stale 键（`export.exported`、`speech.downloadVoiceModelFirst`、`tray.panTool`、`tray.turnOffPreviewAxis`、`tray.turnOnPreviewAxis`、`voices.noModel`）：用 `scripts/locales.py` 从 `en.json` 与各 locale 删除（只删这 6 个），再 `python scripts/locales.py --check` 应无 stale 且 exit 0（missing 新键在未翻译 locale 仍为 0? 若 `--check` 对 missing 不失败，确认 exit 0；若是 exit 1 再评估）。
+- `tools/videodub/README.md` 增 `doctor` 与面板依赖说明（IndexTTS 非商用、不随 app 打包、`CONCAT_UV`/`CONCAT_DUB_PROJECT` 发现顺序）；`src/README.md` 补 Dubbing 面板与 `concat-dub` 的说明（若已有行则补 doctor/log）。
+
+** D5 真实验证
+
+- `cargo test --locked --profile quick -p concat-dub`（全部，含新测试）。
+- `cargo test --locked --profile quick -p concat --lib panes::dub keymap`（在 `src/`，按需筛选）。
+- `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q`。
+- 真实 `dub.run`：用 `concat-cli api`（需先 `cargo build --locked --profile quick -p concat-cli`）对短本地 clip 调用 `dub.run`，参数 `maxSegments=1,noMaterials=true,noBgm=true,noSegmentFix=true,workRoot=<temp>`，轮询 `export.status`/收事件，验证 Job Done 与 `summary.json`；如 GPU/网关不可用，在 Evidence 如实记 Uncovered。
+- 窗口：`cargo build --locked --profile quick -p concat` 后尝试 `target/quick/concat.exe --smoke`（若 CLI 支持 `--smoke`）或启动检查无初始化错误；手动交互验收若无法自动完成则记 Uncovered。
+
+* 已知风险
+
+- `uv run --no-sync` 在无 `.venv` 的机器上失败，doctor 会返回错误；面板仍可运行（子进程首次会 sync）并把诊断错误显示出来。
+- 日志回调通过监督线程每 200ms 转发，不是逐行即时；足够看进度，错误仍以外层错误消息完整尾部为准。
+- 快捷键 `ctrl+shift+d` 可能与系统/其他应用冲突；可在 Settings 重绑。
+- 真实运行消耗 GPU/时间，只在环境空闲时执行。

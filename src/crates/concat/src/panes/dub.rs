@@ -17,19 +17,20 @@
 //! can be imported, or `publish.json` written, without running the pipeline
 //! again.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use concat_api::concat_dub::{
-    self, DubOutcome, DubRequest, DubStage, DubSummary, Preflight,
+    self, DoctorReport, DubOutcome, DubRequest, DubStage, DubSummary, Preflight,
 };
 use concat_doc::commands::Command;
 use concat_doc::model::MediaId;
 use concat_host::media::{self, MediaSummary};
 
 use crate::doc_view;
-use crate::host::{on_ui, spawn_in_project, spawn_long_in_project};
+use crate::host::{after_dialog, on_ui, spawn_in_project, spawn_long_in_project};
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::panes::captions::CaptionsMsg;
@@ -39,11 +40,21 @@ use crate::ui::DubData;
 
 /// The cover themes `dub.py run --cover-theme` accepts, in the Select's order.
 const COVER_THEMES: [&str; 4] = ["editorial-dark", "clean-light", "tech-grid", "warm-card"];
+/// The cover ratios `dub.py run --cover-ratios` accepts.
+const COVER_RATIOS: [&str; 4] = ["4:3", "3:4", "16:9", "9:16"];
+/// The stages `dub.py run --force-stage` accepts.
+const FORCE_STAGES: [&str; 9] = [
+    "fetch", "asr", "fix", "translate", "tts", "assemble", "mux", "trim", "materials",
+];
+/// The IndexTTS target language codes, in the Select's order.
+const LANGUAGES: [&str; 5] = ["ZH", "EN", "JA", "ES", "AR"];
+/// How many lines of live log tail the panel keeps.
+const LOG_LINES: usize = 6;
 
 /// The stages a run reports, in the order `concat-mcp` uses for its progress
 /// table. `burn`, `materials` and `covers` are conditional, so a run may skip
 /// them; the fraction is still measured against this whole ladder.
-const STAGES: [&str; 10] = [
+const STAGES: [&str; 11] = [
     "fetch",
     "asr",
     "fix",
@@ -51,6 +62,7 @@ const STAGES: [&str; 10] = [
     "tts",
     "assemble",
     "subtitles",
+    "trim",
     "burn",
     "materials",
     "covers",
@@ -77,6 +89,30 @@ pub enum DubMsg {
     KeepBgmChanged(bool),
     /// Ignore all cached stage outputs.
     ForceChanged(bool),
+    /// The work root field, as typed.
+    WorkRootEdited(String),
+    /// Pick the work root folder.
+    PickWorkRoot,
+    /// The resume directory field, as typed.
+    ResumeWorkdirEdited(String),
+    /// Pick an existing work directory to resume.
+    PickResume,
+    /// Row in [`LANGUAGES`].
+    LangChanged(i32),
+    SrcLangEdited(String),
+    AsrModelEdited(String),
+    CookiesEdited(String),
+    CoverRatiosEdited(String),
+    ForceStagesEdited(String),
+    MaxSegmentsEdited(String),
+    BgmGainEdited(String),
+    EmoAlphaEdited(String),
+    NoMaterialsChanged(bool),
+    NoSegmentFixChanged(bool),
+    TrimSilenceChanged(bool),
+    SilenceDbEdited(String),
+    SilenceMinEdited(String),
+    SilenceMarginEdited(String),
     /// Start a run on the form as it stands.
     Run,
     /// Ask the bridge to stop the run under way.
@@ -87,8 +123,12 @@ pub enum DubMsg {
         stage: String,
         fraction: f32,
     },
+    /// One stdout/stderr line from the bridge for `job`.
+    Log { job: String, line: String },
     /// The bridge's terminal outcome for `job`.
     Finished { job: String, outcome: DubOutcome },
+    /// The environment doctor finished for `token`.
+    DoctorFinished(u64, Result<DoctorReport, String>),
     /// Import the finished media into the project.
     ImportFinal,
     /// The media probe for [`DubMsg::ImportFinal`] came back.
@@ -120,6 +160,26 @@ pub struct DubPane {
     /// Inverse of the request's `no_bgm`.
     keep_bgm: bool,
     force: bool,
+    /// Editable working root; empty means `<AppDirs::data>/dubbing`.
+    work_root: String,
+    /// Existing work directory to resume; empty starts a fresh one.
+    resume_workdir: String,
+    /// Row in [`LANGUAGES`].
+    lang: usize,
+    src_lang: String,
+    asr_model: String,
+    cookies: String,
+    cover_ratios: String,
+    force_stages: String,
+    max_segments: String,
+    bgm_gain: String,
+    emo_alpha: String,
+    no_materials: bool,
+    no_segment_fix: bool,
+    trim_silence: bool,
+    silence_db: String,
+    silence_min: String,
+    silence_margin: String,
     /// The latest preflight result, repaired on opening and before starting.
     preflight: Option<Result<Preflight, String>>,
     running: Option<Running>,
@@ -131,6 +191,13 @@ pub struct DubPane {
     stage: String,
     /// Overall progress 0..1, folded from the stage table.
     fraction: f32,
+    /// The last few stdout/stderr lines of the current run.
+    log: VecDeque<String>,
+    /// The latest doctor report, or its failure, for the diagnostics area.
+    doctor: Option<Result<DoctorReport, String>>,
+    /// Which doctor request the panel is waiting for.
+    doctor_token: u64,
+    diagnosing: bool,
     /// Why the last action failed, in the bridge's or the form's words.
     message: String,
     /// What the last run did when it is not an error.
@@ -154,11 +221,32 @@ impl Default for DubPane {
             burn_sub: false,
             keep_bgm: true,
             force: false,
+            work_root: String::new(),
+            resume_workdir: String::new(),
+            lang: 0,
+            src_lang: String::new(),
+            asr_model: String::new(),
+            cookies: String::new(),
+            cover_ratios: "4:3,3:4".to_owned(),
+            force_stages: String::new(),
+            max_segments: String::new(),
+            bgm_gain: String::new(),
+            emo_alpha: String::new(),
+            no_materials: false,
+            no_segment_fix: false,
+            trim_silence: false,
+            silence_db: String::new(),
+            silence_min: String::new(),
+            silence_margin: String::new(),
             preflight: None,
             running: None,
             cancelling: false,
             stage: String::new(),
             fraction: 0.0,
+            log: VecDeque::new(),
+            doctor: None,
+            doctor_token: 0,
+            diagnosing: false,
             message: String::new(),
             note: String::new(),
             summary: None,
@@ -180,8 +268,10 @@ impl DubPane {
                     self.open = false;
                 } else if studio.session.is_some() {
                     self.open = true;
-                    if self.running.is_none() {
-                        self.refresh_preflight(studio);
+                    if self.running.is_none()
+                        && let Some(preflight) = self.refresh_preflight(studio)
+                    {
+                        self.start_diagnose(&preflight);
                     }
                     log::info!("dub: the panel is up");
                 }
@@ -209,6 +299,30 @@ impl DubPane {
             DubMsg::BurnSubChanged(on) => self.burn_sub = on,
             DubMsg::KeepBgmChanged(on) => self.keep_bgm = on,
             DubMsg::ForceChanged(on) => self.force = on,
+            DubMsg::WorkRootEdited(text) => self.work_root = text,
+            DubMsg::PickWorkRoot => pick_folder(false),
+            DubMsg::ResumeWorkdirEdited(text) => self.resume_workdir = text,
+            DubMsg::PickResume => pick_folder(true),
+            DubMsg::LangChanged(index) => {
+                self.lang = usize::try_from(index)
+                    .ok()
+                    .filter(|index| *index < LANGUAGES.len())
+                    .unwrap_or(0);
+            }
+            DubMsg::SrcLangEdited(text) => self.src_lang = text,
+            DubMsg::AsrModelEdited(text) => self.asr_model = text,
+            DubMsg::CookiesEdited(text) => self.cookies = text,
+            DubMsg::CoverRatiosEdited(text) => self.cover_ratios = text,
+            DubMsg::ForceStagesEdited(text) => self.force_stages = text,
+            DubMsg::MaxSegmentsEdited(text) => self.max_segments = text,
+            DubMsg::BgmGainEdited(text) => self.bgm_gain = text,
+            DubMsg::EmoAlphaEdited(text) => self.emo_alpha = text,
+            DubMsg::NoMaterialsChanged(on) => self.no_materials = on,
+            DubMsg::NoSegmentFixChanged(on) => self.no_segment_fix = on,
+            DubMsg::TrimSilenceChanged(on) => self.trim_silence = on,
+            DubMsg::SilenceDbEdited(text) => self.silence_db = text,
+            DubMsg::SilenceMinEdited(text) => self.silence_min = text,
+            DubMsg::SilenceMarginEdited(text) => self.silence_margin = text,
             DubMsg::Run => self.run(studio),
             DubMsg::Cancel => self.cancel(studio),
             DubMsg::Progress {
@@ -222,6 +336,7 @@ impl DubPane {
                 self.stage = stage;
                 self.fraction = overall_fraction(&self.stage, fraction);
             }
+            DubMsg::Log { job, line } => self.push_log(&job, line),
             DubMsg::Finished { job, outcome } => {
                 if !self.follows(&job) {
                     log::debug!("dub: dropped the outcome of {job}; the panel has moved on");
@@ -231,11 +346,7 @@ impl DubPane {
                 self.cancelling = false;
                 match outcome {
                     DubOutcome::Done(summary) => {
-                        log::info!(
-                            "dub: finished · {} · {}",
-                            summary.title,
-                            summary.output
-                        );
+                        log::info!("dub: finished · {} · {}", summary.title, summary.output);
                         self.stage.clear();
                         self.fraction = 1.0;
                         self.note = tf("dub.finished", &[&summary.title]);
@@ -255,6 +366,22 @@ impl DubPane {
                         self.fraction = 0.0;
                         self.message = error;
                         self.note.clear();
+                    }
+                }
+            }
+            DubMsg::DoctorFinished(token, result) => {
+                if token != self.doctor_token {
+                    return;
+                }
+                self.diagnosing = false;
+                match result {
+                    Ok(report) => {
+                        log::info!("dub: doctor ok={} ({} checks)", report.ok, report.checks.len());
+                        self.doctor = Some(Ok(report));
+                    }
+                    Err(error) => {
+                        log::warn!("dub: doctor failed: {error}");
+                        self.doctor = Some(Err(error));
                     }
                 }
             }
@@ -311,6 +438,10 @@ impl DubPane {
         let theme_labels: Vec<slint::SharedString> = (0..COVER_THEMES.len())
             .map(|index| cover_theme_label(index).into())
             .collect();
+        let languages: Vec<slint::SharedString> = LANGUAGES
+            .iter()
+            .map(|code| (*code).into())
+            .collect();
         DubData {
             open: self.open,
             source: self.source.as_str().into(),
@@ -319,11 +450,38 @@ impl DubPane {
             burn_sub: self.burn_sub,
             keep_bgm: self.keep_bgm,
             force: self.force,
+            work_root: self.work_root.as_str().into(),
+            resume_workdir: self.resume_workdir.as_str().into(),
+            lang: self.lang.min(LANGUAGES.len() - 1) as i32,
+            languages: Rc::new(slint::VecModel::from(languages)).into(),
+            src_lang: self.src_lang.as_str().into(),
+            asr_model: self.asr_model.as_str().into(),
+            cookies: self.cookies.as_str().into(),
+            cover_ratios: self.cover_ratios.as_str().into(),
+            force_stages: self.force_stages.as_str().into(),
+            max_segments: self.max_segments.as_str().into(),
+            bgm_gain: self.bgm_gain.as_str().into(),
+            emo_alpha: self.emo_alpha.as_str().into(),
+            no_materials: self.no_materials,
+            no_segment_fix: self.no_segment_fix,
+            trim_silence: self.trim_silence,
+            silence_db: self.silence_db.as_str().into(),
+            silence_min: self.silence_min.as_str().into(),
+            silence_margin: self.silence_margin.as_str().into(),
             running,
             cancelling: self.cancelling,
             progress: self.fraction.clamp(0.0, 1.0),
             stage: stage.into(),
             preflight: preflight_note.into(),
+            doctor: self.doctor_text().into(),
+            diagnosing: self.diagnosing,
+            log: self
+                .log
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
             message: self.message.as_str().into(),
             note: self.note.as_str().into(),
             ready: preflight_ok && !running,
@@ -358,6 +516,46 @@ impl DubPane {
             .is_some_and(|running| running.job == job)
     }
 
+    /// Keeps the last [`LOG_LINES`] lines of the current job's output.
+    fn push_log(&mut self, job: &str, line: String) {
+        if !self.follows(job) || line.trim().is_empty() {
+            return;
+        }
+        if self.log.len() == LOG_LINES {
+            self.log.pop_front();
+        }
+        self.log.push_back(line);
+    }
+
+    /// The environment line list under the preflight line: each check's
+    /// pass/missing word, its translated name and the detail from doctor.
+    fn doctor_text(&self) -> String {
+        if self.diagnosing {
+            return t("dub.diagnosing");
+        }
+        match &self.doctor {
+            None => String::new(),
+            Some(Err(error)) => tf("dub.doctorFailed", &[error]),
+            Some(Ok(report)) => report
+                .checks
+                .iter()
+                .map(|check| {
+                    let status = if check.ok {
+                        t("dub.checkOk")
+                    } else {
+                        t("dub.checkMissing")
+                    };
+                    format!(
+                        "{status} {}: {}",
+                        doctor_check_label(&check.name),
+                        check.detail
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
     /// Finds `uv` and `tools/videodub`, recording the result for the panel.
     /// On failure the message is set and `None` returned so no job starts.
     fn refresh_preflight(&mut self, studio: &Studio) -> Option<Preflight> {
@@ -382,6 +580,23 @@ impl DubPane {
         }
     }
 
+    /// Starts the environment doctor on the long lane; its result updates
+    /// the diagnostics area and never blocks a run.
+    fn start_diagnose(&mut self, preflight: &Preflight) {
+        self.doctor_token = self.doctor_token.wrapping_add(1);
+        let token = self.doctor_token;
+        self.diagnosing = true;
+        self.doctor = None;
+        let uv = preflight.uv_exe.clone();
+        let project = preflight.project_dir.clone();
+        spawn_long_in_project(
+            move || concat_dub::diagnose(&uv, &project),
+            move |studio, _, _, result| {
+                studio.handle(Msg::Dub(DubMsg::DoctorFinished(token, result)));
+            },
+        );
+    }
+
     /// Starts a run on the form as it stands.
     fn run(&mut self, studio: &mut Studio) {
         if self.running.is_some() {
@@ -397,12 +612,69 @@ impl DubPane {
         self.cancelling = false;
         self.fraction = 0.0;
         self.stage.clear();
+        self.log.clear();
 
         let source = self.source.trim().to_owned();
         if let Err(error) = validate_source(&source) {
             self.message = error;
             return;
         }
+        let cover_ratios = match parse_cover_ratios(&self.cover_ratios) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let force_stage = match parse_force_stages(&self.force_stages) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let max_segments = match parse_max_segments(&self.max_segments) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let bgm_gain = match parse_bgm_gain(&self.bgm_gain) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let emo_alpha = match parse_emo_alpha(&self.emo_alpha) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let silence_db = match parse_silence_db(&self.silence_db) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let silence_min = match parse_silence_min(&self.silence_min) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let silence_margin = match parse_silence_margin(&self.silence_margin) {
+            Ok(value) => value,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
         let Some(preflight) = self.refresh_preflight(studio) else {
             return;
         };
@@ -411,26 +683,42 @@ impl DubPane {
             .get(self.cover_theme.min(COVER_THEMES.len() - 1))
             .copied()
             .unwrap_or(COVER_THEMES[2]);
+        let lang = LANGUAGES
+            .get(self.lang.min(LANGUAGES.len() - 1))
+            .copied()
+            .unwrap_or("ZH");
+        let optional = |text: &str| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        };
+        let work_root = optional(&self.work_root)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| studio.host.dirs.data.join("dubbing"));
+        let resume_workdir = optional(&self.resume_workdir).map(PathBuf::from);
         let request = DubRequest {
             source: source.clone(),
-            work_root: studio.host.dirs.data.join("dubbing"),
-            resume_workdir: None,
-            lang: None,
-            src_lang: None,
-            asr_model: None,
-            emo_alpha: None,
-            bgm_gain: None,
+            work_root,
+            resume_workdir,
+            lang: Some(lang.to_owned()),
+            src_lang: optional(&self.src_lang),
+            asr_model: optional(&self.asr_model),
+            emo_alpha,
+            bgm_gain,
             no_bgm: (!self.keep_bgm).then_some(true),
             burn_sub: self.burn_sub.then_some(true),
-            cookies_from_browser: None,
+            cookies_from_browser: optional(&self.cookies),
             cover_time: None,
             cover_theme: Some(theme.to_owned()),
-            cover_ratios: None,
-            no_materials: None,
-            no_segment_fix: None,
-            force_stage: None,
+            cover_ratios,
+            no_materials: self.no_materials.then_some(true),
+            no_segment_fix: self.no_segment_fix.then_some(true),
+            force_stage,
             force: self.force.then_some(true),
-            max_segments: None,
+            trim_silence: self.trim_silence.then_some(true),
+            silence_db,
+            silence_min,
+            silence_margin,
+            max_segments,
             max_height: None,
         };
 
@@ -447,6 +735,15 @@ impl DubPane {
                 });
             }
         };
+        let on_log = {
+            let job = job.clone();
+            move |line: String| {
+                let job = job.clone();
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Dub(DubMsg::Log { job, line }));
+                });
+            }
+        };
         let done = {
             let job = job.clone();
             move |outcome: DubOutcome| {
@@ -456,15 +753,19 @@ impl DubPane {
                 });
             }
         };
-        match studio
-            .host
-            .dub
-            .spawn(job.clone(), preflight, request, progress, done)
-        {
+        match studio.host.dub.spawn_with_log(
+            job.clone(),
+            preflight,
+            request,
+            progress,
+            on_log,
+            done,
+        ) {
             Ok(()) => {
                 self.running = Some(Running { job: job.clone() });
                 self.stage.clear();
                 self.fraction = 0.0;
+                self.log.clear();
                 log::info!("dub: started · {job} · {source}");
             }
             Err(error) => {
@@ -519,8 +820,8 @@ impl DubPane {
         match result {
             Ok(summary) => {
                 let path = summary.path.clone();
-                let existing = doc_view::media_at_path(studio.committed(), &path)
-                    .map(|(id, _)| id);
+                let existing =
+                    doc_view::media_at_path(studio.committed(), &path).map(|(id, _)| id);
                 let media = match existing {
                     Some(id) => Some(id),
                     None => studio
@@ -537,7 +838,10 @@ impl DubPane {
                 studio.apply(Command::AddClipAtFirstFree { media, start });
                 self.imported = true;
                 studio.notify(&t("dub.importedFinal"), false);
-                log::info!("dub: imported final {path} at {:.3} s", studio.playhead.max(0.0));
+                log::info!(
+                    "dub: imported final {path} at {:.3} s",
+                    studio.playhead.max(0.0)
+                );
             }
             Err(error) => {
                 log::warn!("dub: probing the final media failed: {error}");
@@ -582,13 +886,7 @@ impl DubPane {
         self.message.clear();
         let workdir = PathBuf::from(workdir);
         spawn_long_in_project(
-            move || {
-                concat_dub::bundle(
-                    &preflight.uv_exe,
-                    &preflight.project_dir,
-                    &workdir,
-                )
-            },
+            move || concat_dub::bundle(&preflight.uv_exe, &preflight.project_dir, &workdir),
             |studio, _, _, result| studio.handle(Msg::Dub(DubMsg::BundleFinished(result))),
         );
     }
@@ -611,6 +909,27 @@ impl DubPane {
             }
         }
     }
+}
+
+/// Asks the system folder picker on its own turn and posts the answer back.
+fn pick_folder(resume: bool) {
+    let title = if resume {
+        t("dub.pickResume")
+    } else {
+        t("dub.pickWorkRoot")
+    };
+    after_dialog(
+        move || platform::pick_folder(&title, ""),
+        move |studio, _, _, folder| {
+            let path = folder.to_string_lossy().into_owned();
+            let msg = if resume {
+                DubMsg::ResumeWorkdirEdited(path)
+            } else {
+                DubMsg::WorkRootEdited(path)
+            };
+            studio.handle(Msg::Dub(msg));
+        },
+    );
 }
 
 /// The job id form the bridge accepts: ASCII letters, digits, `_` and `-`,
@@ -637,6 +956,128 @@ fn validate_source(source: &str) -> Result<(), String> {
     Err(tf("dub.sourceMissing", &[&source]))
 }
 
+/// Parses the comma-separated cover ratios. Empty means the tool's default.
+fn parse_cover_ratios(text: &str) -> Result<Option<Vec<String>>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut values: Vec<String> = Vec::new();
+    for part in trimmed.split(',') {
+        let value = part.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if !COVER_RATIOS.contains(&value) {
+            return Err(tf(
+                "dub.invalidCoverRatios",
+                &[&value, &COVER_RATIOS.join(", ")],
+            ));
+        }
+        if !values.iter().any(|held| held == value) {
+            values.push(value.to_owned());
+        }
+    }
+    Ok((!values.is_empty()).then_some(values))
+}
+
+/// Parses the comma-separated stage names to force. Empty means none.
+fn parse_force_stages(text: &str) -> Result<Option<Vec<String>>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut values: Vec<String> = Vec::new();
+    for part in trimmed.split(',') {
+        let value = part.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if !FORCE_STAGES.contains(&value) {
+            return Err(tf(
+                "dub.invalidForceStage",
+                &[&value, &FORCE_STAGES.join(", ")],
+            ));
+        }
+        if !values.iter().any(|held| held == value) {
+            values.push(value.to_owned());
+        }
+    }
+    Ok((!values.is_empty()).then_some(values))
+}
+
+/// Parses the optional `maxSegments` text; empty means all segments.
+fn parse_max_segments(text: &str) -> Result<Option<u32>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<u32>() {
+        Ok(value) if (1..=100_000).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidMaxSegments", &[&trimmed])),
+    }
+}
+
+/// Parses the optional background music gain (`0..1`).
+fn parse_bgm_gain(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidBgmGain", &[&trimmed])),
+    }
+}
+
+/// Parses the optional emotion prompt strength (`0..1`).
+fn parse_emo_alpha(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidEmoAlpha", &[&trimmed])),
+    }
+}
+
+/// Parses the optional silence threshold (`-80..0` dBFS).
+fn parse_silence_db(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && (-80.0..=0.0).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidSilenceDb", &[&trimmed])),
+    }
+}
+
+/// Parses the optional minimum silence length (`0.1..60` seconds).
+fn parse_silence_min(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && (0.1..=60.0).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidSilenceMin", &[&trimmed])),
+    }
+}
+
+/// Parses the optional margin kept around each cut (`0..5` seconds).
+fn parse_silence_margin(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && (0.0..=5.0).contains(&value) => Ok(Some(value)),
+        _ => Err(tf("dub.invalidSilenceMargin", &[&trimmed])),
+    }
+}
+
 /// Another stage report folded onto the whole pipeline's 0..1 bar.
 fn overall_fraction(stage: &str, fraction: f32) -> f32 {
     let place = STAGES
@@ -661,6 +1102,7 @@ fn stage_label(stage: &str) -> String {
         "tts" => t("dub.stage.tts"),
         "assemble" => t("dub.stage.assemble"),
         "subtitles" => t("dub.stage.subtitles"),
+        "trim" => t("dub.stage.trim"),
         "burn" => t("dub.stage.burn"),
         "materials" => t("dub.stage.materials"),
         "covers" => t("dub.stage.covers"),
@@ -675,6 +1117,20 @@ fn cover_theme_label(index: usize) -> String {
         1 => t("dub.themeCleanLight"),
         2 => t("dub.themeTechGrid"),
         _ => t("dub.themeWarmCard"),
+    }
+}
+
+/// What a doctor check is called in the interface.
+fn doctor_check_label(name: &str) -> String {
+    match name {
+        "uv" => t("dub.check.uv"),
+        "venv" => t("dub.check.venv"),
+        "indextts" => t("dub.check.indextts"),
+        "whisper" => t("dub.check.whisper"),
+        "llm" => t("dub.check.llm"),
+        "ffmpeg" => t("dub.check.ffmpeg"),
+        "ffprobe" => t("dub.check.ffprobe"),
+        other => other.to_owned(),
     }
 }
 
@@ -724,6 +1180,92 @@ mod tests {
     }
 
     #[test]
+    fn log_tail_keeps_only_the_current_job_and_a_bounded_tail() {
+        let mut pane = DubPane::default();
+        pane.running = Some(Running {
+            job: "dub-1".to_owned(),
+        });
+        for index in 0..10 {
+            pane.push_log("dub-1", format!("line {index}"));
+        }
+        assert_eq!(pane.log.len(), LOG_LINES);
+        assert_eq!(pane.log.front().map(String::as_str), Some("line 4"));
+        assert_eq!(pane.log.back().map(String::as_str), Some("line 9"));
+        pane.push_log("dub-2", "other".to_owned());
+        assert_eq!(pane.log.back().map(String::as_str), Some("line 9"));
+    }
+
+    #[test]
+    fn option_texts_validate_against_the_tool_contract() {
+        let _language = crate::i18n::language_lock();
+        assert_eq!(parse_cover_ratios("").unwrap(), None);
+        assert_eq!(
+            parse_cover_ratios(" 4:3, 3:4,4:3 ").unwrap(),
+            Some(vec!["4:3".to_owned(), "3:4".to_owned()])
+        );
+        let bad_ratio = parse_cover_ratios("4:3,2:1").unwrap_err();
+        assert!(bad_ratio.contains("2:1") && bad_ratio.contains("16:9"), "{bad_ratio}");
+
+        assert_eq!(parse_force_stages("").unwrap(), None);
+        assert_eq!(
+            parse_force_stages("fix, tts").unwrap(),
+            Some(vec!["fix".to_owned(), "tts".to_owned()])
+        );
+        let bad_stage = parse_force_stages("fix,nope").unwrap_err();
+        assert!(bad_stage.contains("nope") && bad_stage.contains("materials"), "{bad_stage}");
+
+        assert_eq!(parse_max_segments("").unwrap(), None);
+        assert_eq!(parse_max_segments("3").unwrap(), Some(3));
+        assert!(parse_max_segments("0").is_err());
+        assert!(parse_max_segments("abc").is_err());
+
+        assert_eq!(parse_bgm_gain("").unwrap(), None);
+        assert_eq!(parse_bgm_gain("0.45").unwrap(), Some(0.45));
+        assert!(parse_bgm_gain("1.5").is_err());
+        assert!(parse_bgm_gain("nan").is_err());
+
+        assert_eq!(parse_emo_alpha("").unwrap(), None);
+        assert_eq!(parse_emo_alpha("0").unwrap(), Some(0.0));
+        assert!(parse_emo_alpha("-0.1").is_err());
+
+        assert_eq!(parse_silence_db("").unwrap(), None);
+        assert_eq!(parse_silence_db("-40").unwrap(), Some(-40.0));
+        assert!(parse_silence_db("1").is_err());
+        assert!(parse_silence_db("bad").is_err());
+        assert_eq!(parse_silence_min("1").unwrap(), Some(1.0));
+        assert!(parse_silence_min("0").is_err());
+        assert_eq!(parse_silence_margin("0.15").unwrap(), Some(0.15));
+        assert!(parse_silence_margin("6").is_err());
+    }
+
+    #[test]
+    fn doctor_report_is_formatted_with_translated_check_names() {
+        let _language = crate::i18n::language_lock();
+        let mut pane = DubPane::default();
+        assert_eq!(pane.doctor_text(), "");
+        pane.doctor = Some(Ok(DoctorReport {
+            ok: false,
+            checks: vec![
+                concat_api::concat_dub::DoctorCheck {
+                    name: "indextts".to_owned(),
+                    ok: false,
+                    detail: "missing D:\\IndexTTS".to_owned(),
+                },
+                concat_api::concat_dub::DoctorCheck {
+                    name: "custom".to_owned(),
+                    ok: true,
+                    detail: "fine".to_owned(),
+                },
+            ],
+        }));
+        let text = pane.doctor_text();
+        assert!(text.contains("indextts") || text.contains("IndexTTS"), "{text}");
+        assert!(text.contains("missing D:\\IndexTTS"), "{text}");
+        assert!(text.contains("custom: fine"), "{text}");
+        assert!(text.lines().count() == 2, "{text}");
+    }
+
+    #[test]
     fn job_ids_are_unique_and_bridge_safe() {
         let a = next_job_id();
         let b = next_job_id();
@@ -745,10 +1287,7 @@ mod tests {
         assert!(validate_source("C:\\does\\not\\exist.mp4").is_err());
         assert!(validate_source(env!("CARGO_MANIFEST_DIR")).is_err());
         // `CARGO_MANIFEST_DIR` is a directory, not a media file.
-        let file = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/Cargo.toml"
-        );
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         assert!(validate_source(file).is_ok());
     }
 }

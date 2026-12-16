@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 
@@ -37,12 +38,28 @@ def main(argv=None):
     r.add_argument("--max-segments", type=int, default=None, help="only synthesize the first N segments")
     r.add_argument("--max-height", type=int, default=1080, help="max download height")
     r.add_argument("--no-segment-fix", action="store_true", help="skip the LLM segment repair stage (fix)")
+    r.add_argument("--trim-silence", action="store_true",
+                   help="cut long internal silences from the voice track and remap subtitles")
+    r.add_argument("--silence-db", type=float, default=-40.0, help="voice-track silence threshold in dBFS (default: -40)")
+    r.add_argument("--silence-min", type=float, default=1.0, help="minimum silence seconds to cut (default: 1.0)")
+    r.add_argument("--silence-margin", type=float, default=0.15, help="seconds kept around each cut (default: 0.15)")
     r.add_argument("--force", action="store_true", help="ignore all caches")
-    r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,fix,translate,tts,assemble,mux,materials")
+    r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,fix,translate,tts,assemble,mux,trim,materials")
 
     b = sub.add_parser("export-bundle", help="write publish.json for the ego-browser publish handoff")
     b.add_argument("workdir", help="work directory produced by `run`")
+    d = sub.add_parser("doctor", help="check external dependencies and configuration")
+    d.add_argument("--json", action="store_true", help="print the report as JSON")
     a = ap.parse_args(argv)
+
+    if a.cmd == "doctor":
+        from dubpipe import doctor
+        data = doctor.report()
+        if a.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print(doctor.format_text(data))
+        return 0
 
     if a.cmd == "export-bundle":
         try:
@@ -65,6 +82,13 @@ def main(argv=None):
             ap.error(f"invalid --cover-ratios value {ratio!r}; valid ratios: {', '.join(covers.COVER_RATIOS)}")
 
     fs = {s.strip(): True for s in a.force_stage.split(",") if s.strip()}
+    if a.trim_silence:
+        if not -80.0 <= a.silence_db <= 0.0:
+            ap.error(f"invalid --silence-db {a.silence_db!r}; must be between -80 and 0 dBFS")
+        if not 0.1 <= a.silence_min <= 60.0:
+            ap.error(f"invalid --silence-min {a.silence_min!r}; must be between 0.1 and 60 seconds")
+        if not 0.0 <= a.silence_margin <= 5.0:
+            ap.error(f"invalid --silence-margin {a.silence_margin!r}; must be between 0 and 5 seconds")
     try:
         pipeline.run(
             a.source, pathlib.Path(a.work_root),
@@ -77,6 +101,8 @@ def main(argv=None):
             segment_fix=not a.no_segment_fix,
             work_dir=pathlib.Path(a.work_dir) if a.work_dir else None,
             events_path=pathlib.Path(a.events) if a.events else None,
+            trim_silence=a.trim_silence, silence_db=a.silence_db,
+            silence_min=a.silence_min, silence_margin=a.silence_margin,
         )
     except KeyboardInterrupt:
         return 130

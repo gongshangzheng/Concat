@@ -19,7 +19,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf, absolute};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -91,6 +91,18 @@ pub struct DubRequest {
     /// Ignore all caches and force a complete rerun.
     #[serde(default)]
     pub force: Option<bool>,
+    /// Cut long internal silences from the voice track after assembly.
+    #[serde(default)]
+    pub trim_silence: Option<bool>,
+    /// Voice-track silence threshold in dBFS.
+    #[serde(default)]
+    pub silence_db: Option<f64>,
+    /// Minimum silence length in seconds to cut.
+    #[serde(default)]
+    pub silence_min: Option<f64>,
+    /// Seconds of speech kept around each cut.
+    #[serde(default)]
+    pub silence_margin: Option<f64>,
     /// Only synthesize the first N speech segments.
     #[serde(default)]
     pub max_segments: Option<u32>,
@@ -176,6 +188,75 @@ pub fn parse_event(line: &str) -> Option<PipelineEvent> {
         return None;
     }
     serde_json::from_str::<PipelineEvent>(trimmed).ok()
+}
+
+/// Machine-readable environment checks from `dub.py doctor --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    /// Stable check name (e.g. `uv`, `indextts`, `llm`).
+    pub name: String,
+    /// Whether the check passed.
+    pub ok: bool,
+    /// Paths, model name or the missing piece in words.
+    pub detail: String,
+}
+
+/// The whole doctor report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorReport {
+    /// True when every required dependency passed.
+    pub ok: bool,
+    /// One entry per check.
+    pub checks: Vec<DoctorCheck>,
+}
+
+/// Runs `dub.py doctor --json` for the project and parses its report. A
+/// direct `.venv` interpreter is used when present; otherwise `uv run
+/// --no-sync` is tried so opening the panel never starts a first sync.
+pub fn diagnose(uv_exe: &Path, project: &Path) -> Result<DoctorReport, String> {
+    let direct = [
+        project.join(".venv").join("Scripts").join("python.exe"),
+        project.join(".venv").join("bin").join("python"),
+    ];
+    let mut cmd = if let Some(python) = direct.iter().find(|path| path.is_file()) {
+        let mut cmd = quiet_command(argv_path(python));
+        cmd.arg("dub.py");
+        cmd
+    } else {
+        let mut cmd = quiet_command(argv_path(uv_exe));
+        cmd.args(["run", "--no-sync", "--directory"])
+            .arg(argv_path(project))
+            .args(["python", "dub.py"]);
+        cmd
+    };
+    let output = cmd
+        .args(["doctor", "--json"])
+        .current_dir(argv_path(project))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("failed to run videodub doctor: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match serde_json::from_str::<DoctorReport>(stdout.trim()) {
+        Ok(report) => Ok(report),
+        Err(parse_error) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = stderr
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or_default();
+            if output.status.success() {
+                Err(format!("invalid videodub doctor report: {parse_error}"))
+            } else {
+                Err(format!(
+                    "videodub doctor exited with {}: {detail}",
+                    output.status
+                ))
+            }
+        }
+    }
 }
 
 /// Converts a pipeline event into a consumer-facing stage progress update.
@@ -365,6 +446,21 @@ pub fn build_run_args(req: &DubRequest, events_file: &Path) -> Vec<String> {
     }
     if req.force == Some(true) {
         args.push("--force".to_string());
+    }
+    if req.trim_silence == Some(true) {
+        args.push("--trim-silence".to_string());
+    }
+    if let Some(silence_db) = req.silence_db {
+        args.push("--silence-db".to_string());
+        args.push(format!("{silence_db}"));
+    }
+    if let Some(silence_min) = req.silence_min {
+        args.push("--silence-min".to_string());
+        args.push(format!("{silence_min}"));
+    }
+    if let Some(silence_margin) = req.silence_margin {
+        args.push("--silence-margin".to_string());
+        args.push(format!("{silence_margin}"));
     }
     if let Some(max_segments) = req.max_segments {
         args.push("--max-segments".to_string());
@@ -828,7 +924,11 @@ impl Tail {
     }
 }
 
-fn drain_log(pipe: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>) -> JoinHandle<()> {
+fn drain_log(
+    pipe: impl Read + Send + 'static,
+    tail: Arc<Mutex<Tail>>,
+    send: mpsc::Sender<String>,
+) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut reader = BufReader::new(pipe);
         let mut line = Vec::new();
@@ -848,6 +948,7 @@ fn drain_log(pipe: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>) -> JoinHa
             line.clear();
             if !text.is_empty() {
                 log::info!("[videodub] {text}");
+                let _ = send.send(text.clone());
                 tail.lock().unwrap().record(text);
             }
         }
@@ -929,13 +1030,33 @@ impl Dub {
         self: &Arc<Self>,
         job_id: String,
         preflight: Preflight,
-        mut req: DubRequest,
+        req: DubRequest,
         on_progress: F,
         on_done: G,
     ) -> Result<(), String>
     where
         F: FnMut(DubStage) + Send + 'static,
         G: FnOnce(DubOutcome) + Send + 'static,
+    {
+        self.spawn_with_log(job_id, preflight, req, on_progress, |_| {}, on_done)
+    }
+
+    /// [`Dub::spawn`] with a callback for every non-empty stdout/stderr line
+    /// as it is read. The lines are forwarded from the supervisor loop (about
+    /// every 200 ms) and never replace the stderr tail kept for failures.
+    pub fn spawn_with_log<F, G, L>(
+        self: &Arc<Self>,
+        job_id: String,
+        preflight: Preflight,
+        mut req: DubRequest,
+        on_progress: F,
+        on_log: L,
+        on_done: G,
+    ) -> Result<(), String>
+    where
+        F: FnMut(DubStage) + Send + 'static,
+        G: FnOnce(DubOutcome) + Send + 'static,
+        L: FnMut(String) + Send + 'static,
     {
         let mut running = self.running.lock().unwrap();
         let job_claim = self.flight.begin("dubbing")?;
@@ -989,6 +1110,7 @@ impl Dub {
                 &events_file,
                 &workdir,
                 on_progress,
+                on_log,
                 #[cfg(windows)]
                 |_| job.terminate(),
                 #[cfg(not(windows))]
@@ -1015,17 +1137,20 @@ impl Dub {
         events_file: &Path,
         workdir: &Path,
         mut on_progress: impl FnMut(DubStage),
+        mut on_log: impl FnMut(String),
         kill_tree: impl FnOnce(u32) -> Result<(), String>,
         tree_empty: impl Fn() -> Result<bool, String>,
     ) -> DubOutcome {
         let tail = Arc::new(Mutex::new(Tail::default()));
+        let (log_tx, log_rx) = mpsc::channel::<String>();
         let mut logs = Vec::new();
         if let Some(pipe) = child.stdout.take() {
-            logs.push(drain_log(pipe, Arc::clone(&tail)));
+            logs.push(drain_log(pipe, Arc::clone(&tail), log_tx.clone()));
         }
         if let Some(pipe) = child.stderr.take() {
-            logs.push(drain_log(pipe, Arc::clone(&tail)));
+            logs.push(drain_log(pipe, Arc::clone(&tail), log_tx.clone()));
         }
+        drop(log_tx);
         let mut events = Events::default();
         let mut events_error = None;
         let mut exited = None;
@@ -1079,6 +1204,16 @@ impl Dub {
                     }
                 }
             }
+            let logs_drained = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                while let Ok(line) = log_rx.try_recv() {
+                    on_log(line);
+                }
+            }));
+            if logs_drained.is_err() {
+                let pid = self.running.lock().unwrap().take().unwrap().pid;
+                let stopped = stop_child(&mut child, pid, kill_tree);
+                return DubOutcome::Failed(format!("log callback panicked; cleanup: {stopped:?}"));
+            }
             thread::sleep(Duration::from_millis(200));
         };
 
@@ -1089,6 +1224,14 @@ impl Dub {
         }
         for log in logs.into_iter().filter(JoinHandle::is_finished) {
             let _ = log.join();
+        }
+        let logs_drained = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            while let Ok(line) = log_rx.try_recv() {
+                on_log(line);
+            }
+        }));
+        if logs_drained.is_err() {
+            return DubOutcome::Failed("log callback panicked".into());
         }
         let final_error = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| events.drain(events_file, &mut on_progress))) {
             Ok(result) => result.err(),
@@ -1175,6 +1318,10 @@ mod tests {
             no_segment_fix: Some(true),
             force_stage: Some(vec!["fix".to_string(), "tts".to_string()]),
             force: Some(true),
+            trim_silence: Some(true),
+            silence_db: Some(-38.0),
+            silence_min: Some(1.2),
+            silence_margin: Some(0.2),
             max_segments: Some(5),
             max_height: Some(720),
         };
@@ -1206,6 +1353,14 @@ mod tests {
         assert!(args.contains(&"--force-stage".to_string()));
         assert!(args.contains(&"fix,tts".to_string()));
         assert!(args.contains(&"--force".to_string()));
+        assert!(args.contains(&"--trim-silence".to_string()));
+        for pair in [
+            ["--silence-db", "-38"],
+            ["--silence-min", "1.2"],
+            ["--silence-margin", "0.2"],
+        ] {
+            assert!(args.windows(2).any(|args| args == pair), "missing {pair:?}");
+        }
         assert!(args.contains(&"--max-segments".to_string()));
         assert!(args.contains(&"5".to_string()));
         assert!(args.contains(&"--max-height".to_string()));
@@ -1420,6 +1575,9 @@ mod tests {
                 eprintln!("detail {i}");
             }
             std::process::exit(7);
+        } else if mode == "logs" {
+            println!("log stdout line");
+            eprintln!("log stderr line");
         } else if mode == "cancel" {
             thread::sleep(Duration::from_millis(200));
         }
@@ -1468,6 +1626,7 @@ mod tests {
             &event_file,
             &fs::canonicalize(&work).unwrap(),
             |stage| stages.push(stage),
+            |_| {},
             |_| panic!("unexpected process kill"),
             || Ok(true),
         );
@@ -1489,6 +1648,7 @@ mod tests {
             &event_file,
             &fs::canonicalize(&work).unwrap(),
             |stage| stages.push(stage),
+            |_| {},
             |_| panic!("unexpected process kill"),
             || Ok(true),
         );
@@ -1907,6 +2067,7 @@ exit 0
             &event_file,
             &dir.0,
             |stage| stages.push(stage),
+            |_| {},
             |pid| {
                 killed.push(pid);
                 Ok(())
@@ -1919,5 +2080,93 @@ exit 0
         assert!(!dub.cancel("j1"));
         drop(claim);
         assert!(!dub.flight.is_busy());
+    }
+
+    #[test]
+    fn test_supervisor_forwards_stdout_and_stderr_lines() {
+        let dub = Dub::new();
+        let dir = TestDir::new();
+        let claim = dub.flight.begin("dubbing").unwrap();
+        let (events, fields) = summary_fixture(&dir.0);
+        let work = events.workdir.unwrap();
+        fs::write(work.join("summary.json"), fields.to_string()).unwrap();
+        let event_file = new_events_file(&dir.0, "j1").unwrap();
+        fs::write(
+            &event_file,
+            format!(
+                "{}\n{}\n{}\n",
+                serde_json::json!({"event":"work", "path": work}),
+                serde_json::json!({"event":"stage", "name":"fetch", "state":"start"}),
+                serde_json::json!({"event":"done", "path": events.done}),
+            ),
+        )
+        .unwrap();
+        let mut lines = Vec::new();
+        let outcome = dub.supervise(
+            fake_child(&dub, "logs", &claim),
+            &dir.0,
+            &event_file,
+            &fs::canonicalize(&work).unwrap(),
+            |_| {},
+            |line| lines.push(line),
+            |_| panic!("unexpected process kill"),
+            || Ok(true),
+        );
+        assert!(matches!(outcome, DubOutcome::Done(_)), "{outcome:?}");
+        assert!(lines.iter().any(|line| line == "log stdout line"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "log stderr line"), "{lines:?}");
+        drop(claim);
+    }
+
+    #[test]
+    fn test_diagnose_parses_doctor_json() {
+        let dir = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let project = root.join("project");
+        fs::create_dir(&project).unwrap();
+        let report = r#"{"ok":true,"checks":[{"name":"uv","ok":true,"detail":"uv 1"}]}"#;
+        #[cfg(windows)]
+        let (launcher, failure) = {
+            let script = root.join("doctor.ps1");
+            fs::write(&script, format!("Write-Output '{report}'\n")).unwrap();
+            let launcher = root.join("fake_uv.cmd");
+            fs::write(
+                &launcher,
+                format!("@pwsh -NoProfile -File \"{}\"\r\n", script.display()),
+            )
+            .unwrap();
+            let bad_script = root.join("bad.ps1");
+            fs::write(&bad_script, "Write-Error 'no doctor'\nexit 3\n").unwrap();
+            let bad = root.join("bad_uv.cmd");
+            fs::write(
+                &bad,
+                format!("@pwsh -NoProfile -File \"{}\"\r\n", bad_script.display()),
+            )
+            .unwrap();
+            (launcher, bad)
+        };
+        #[cfg(unix)]
+        let (launcher, failure) = {
+            use std::os::unix::fs::PermissionsExt;
+            let launcher = root.join("fake_uv.sh");
+            fs::write(
+                &launcher,
+                format!("#!/bin/sh\nprintf '%s\\n' '{report}'\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+            let bad = root.join("bad_uv.sh");
+            fs::write(&bad, "#!/bin/sh\necho 'no doctor' >&2\nexit 3\n").unwrap();
+            fs::set_permissions(&bad, fs::Permissions::from_mode(0o755)).unwrap();
+            (launcher, bad)
+        };
+        #[cfg(not(any(windows, unix)))]
+        let (launcher, failure) = return;
+        let parsed = diagnose(&launcher, &project).unwrap();
+        assert!(parsed.ok);
+        assert_eq!(parsed.checks.len(), 1);
+        assert_eq!(parsed.checks[0].name, "uv");
+        let error = diagnose(&failure, &project).unwrap_err();
+        assert!(error.contains("exited with"), "{error}");
     }
 }

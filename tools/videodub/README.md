@@ -43,7 +43,7 @@ uv run --directory tools/videodub python dub.py run <url|file> [选项]
 | 阶段完成 | `{"event":"stage","name":"<name>","state":"done","seconds":<float>}` | 阶段结束后一行 |
 | 完成 | `{"event":"done","path":"<绝对 final 路径>"}` | 成功收尾的末行，`final` 为成片路径 |
 
-阶段名沿用现有管线：`fetch, asr, fix, translate, tts, assemble, subtitles, burn, materials, covers`（`burn`/`materials`/`covers` 按选项与输入条件出现）。`tts_failed` 非空而失败的运行只写已发生的阶段事件，不写 `done` 末行（由退出码表达失败）；不传 `--events` 时不创建任何事件文件，stdout 与产物不变。
+阶段名沿用现有管线：`fetch, asr, fix, translate, tts, assemble, subtitles, trim, burn, materials, covers`（`trim` 仅在 `--trim-silence` 时出现，`burn`/`materials`/`covers` 按选项与输入条件出现）。`tts_failed` 非空而失败的运行只写已发生的阶段事件，不写 `done` 末行（由退出码表达失败）；不传 `--events` 时不创建任何事件文件，stdout 与产物不变。
 
 ### 导出投稿包
 
@@ -52,6 +52,14 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 ```
 
 检查工作目录里的成片与横竖封面，结合 `06_materials.json` 写出 `publish.json`（只含相对文件名，供发布流程审阅使用）；缺成片、封面或物料时非零退出并指明缺失文件。
+
+### 环境诊断（`doctor`）
+
+```powershell
+uv run --directory tools/videodub python dub.py doctor [--json]
+```
+
+检查 `uv`、项目 `.venv`、IndexTTS 目录与 checkpoint（`config.yaml`/`gpt.pth`/`s2mel.pth`）、whisper 模型缓存目录、LLM 网关（对 `{base_url}/models` 做 2 秒探测）、`ffmpeg` 与 `ffprobe`。`--json` 输出 `{"ok": bool, "checks": [{"name", "ok", "detail"}]}`；人类模式逐行打印 `[ok]/[missing] name: detail`。无论缺失项多少，命令都以退出码 0 输出报告，由调用方决定是否继续；Concat 的 Dubbing 面板在预检通过后后台调用它逐项显示。
 
 ## 选项（`run`）
 
@@ -71,7 +79,11 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 | `--cover-theme` | `tech-grid` | 封面主题，见下节合法值 |
 | `--cover-ratios` | `4:3,3:4` | 逗号分隔的封面比例，可选 `4:3`/`3:4`/`16:9`/`9:16` |
 | `--no-segment-fix` | 关 | 跳过分段修复的 LLM 调用，`02_segments.json` 写原分段直拷贝（`fixed=false`） |
-| `--force-stage` | 空 | 逗号分隔的要重跑阶段：`fetch,asr,fix,translate,tts,assemble,mux,materials`（如 `--force-stage fix` 重跑分段修复） |
+| `--trim-silence` | 关 | 用纯人声轨 `05_dub.wav` 检测并裁掉内部长静音（保留首尾与边距），重编码成片并重映射两份 SRT |
+| `--silence-db` | `-40` | `--trim-silence` 的人声静音阈值（dBFS，-80..0） |
+| `--silence-min` | `1.0` | 裁切的最小静音秒数（0.1..60） |
+| `--silence-margin` | `0.15` | 每次裁切两端保留的秒数（0..5） |
+| `--force-stage` | 空 | 逗号分隔的要重跑阶段：`fetch,asr,fix,translate,tts,assemble,mux,trim,materials`（如 `--force-stage fix` 重跑分段修复） |
 | `--force` | 关 | 忽略全部缓存重跑 |
 | `--max-segments` | 不限 | 只合成前 N 句（快速试听） |
 | `--no-materials` | 关 | 跳过文案与封面生成 |
@@ -94,6 +106,8 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 | `subs/zh.srt` | 中文字幕 |
 | `subs/bilingual.srt` | 中英双语字幕 |
 | `05_mix.wav` | 混音后的纯音频成品（立体声 44.1k，loudnorm） |
+| `05_dub.wav` | 纯配音轨（峰值归一到 0.9，供 `--trim-silence` 做静音检测） |
+| `07_trim.json` | 启用 `--trim-silence` 时记录裁切参数、被裁区间与时长统计；`summary.json` 的 `trim` 为同类摘要 |
 | `04_tts/seg_*.wav` | 每句的克隆配音（可单独替换/重录） |
 | `06_materials.json` | 5 个候选标题、B 站/抖音结构化文案、标签、`covers`、`cover_frames`、来源与参考来源 |
 | `cover_4x3.png` | 横版封面 1200×900 |
@@ -107,6 +121,7 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 ## 失败语义
 
 - 源路径不存在且不是受支持 URL：明确报错并非零退出。
+- `--trim-silence` 只检测 `05_dub.wav` 的内部静音（首尾静音不动，避免裁掉片头/片尾音乐），两端各留 `--silence-margin`；按 `ffprobe` 得到的成片时长生成保留区间，裁完后按裁切映射重写 `subs/zh.srt` 与 `subs/bilingual.srt`。缓存命中时复用 `07_trim.json` 的裁切区间但每次仍从新鲜生成的 SRT 重新映射；`--force` 或 `--force-stage trim` 重新检测与裁切。不启用 `--trim-silence` 时默认产物与阶段事件完全不变（若工作目录里留有上次的 `07_trim.json`，会从混音重新 mux 未裁剪的 `final` 并移除该标记）。
 - 某句配音没有可用 wav（`04_tts/index.json` 中 `exists` 为假或带 `error`）：仍跑完装配/字幕/封面/物料并写出 `summary.json` 保留诊断产物，`summary.json` 的 `tts_failed` 列出失败句子 id，随后 `pipeline.run` 抛 `RuntimeError`，`dub.py run` 以退出码 `1` 结束，输出包含失败 id。有失败句子的运行不会呈现为完整成品。
 - fetch / asr / translate 异常直接抛出，不吞错。
 - `fix`（分段修复）例外：LLM 调用失败、返回非 JSON 或操作全部非法时不抛异常，写出原分段直拷贝的 `02_segments.json`（`fixed=false`、`operations_applied=0`）并记录 warning，管线继续。
@@ -135,3 +150,4 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 - **翻译与文案依赖 OpenAI 兼容网关**：无可用网关/密钥时翻译阶段会失败；文案 LLM 失败时会自动走本地回退文本（仍满足字数与「原视频：<链接>」约束），但翻译本身不静默回退。
 - **首次权重下载**：IndexTTS 辅助模型与 ASR 模型首次加载需要网络（可用镜像）；不要同时启动两个 IndexTTS 进程下载同一缓存。
 - **封面渲染离线**：仅依赖本地 Pillow/numpy 与本地字体，不调用网络服务；真实端到端（下载→识别→配音→混音）需要 GPU 与网络，不在离线测试覆盖内。
+- **Concat 面板不随带依赖**：Concat 的 Dubbing 面板只是薄桥，Python/`uv`/IndexTTS 权重/ASR 模型/LLM 网关都需本机配置；`doctor` 只做存在性与短探测，不代替真实运行。IndexTTS 权重为非商用许可，不得随安装包分发。

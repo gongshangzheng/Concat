@@ -60,6 +60,7 @@ const DUB_STAGES: &[&str] = &[
     "tts",
     "assemble",
     "subtitles",
+    "trim",
     "burn",
     "materials",
     "covers",
@@ -590,14 +591,14 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "dub_start",
             "Start a dubbing run",
-            "Runs the videodub pipeline on a local media file or an http(s) URL (`source`) as a job, returning at once with a `job` id; follow it with `dub_wait` or `dub_status`. Every option is optional and defaults to `dub.py run`'s own: `workRoot` (the app data `dubbing` folder when absent), `resumeWorkdir` (an existing run directory under `workRoot` to resume; a new one is made each run when absent), `lang` (`ZH`, `EN`, `JA`, `ES` or `AR`; `ZH`), `srcLang` (force the ASR language), `asrModel`, `emoAlpha` (0-1), `bgmGain` (0-1; 0.45), `noBgm`, `burnSub`, `cookiesFromBrowser`, `coverTime`, `coverTheme` (`editorial-dark`, `clean-light`, `tech-grid` or `warm-card`; `tech-grid`), `coverRatios` (from `4:3`, `3:4`, `16:9`, `9:16`), `noMaterials`, `noSegmentFix`, `forceStage` (from `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `mux`, `materials`), `force`, `maxSegments`, `maxHeight` (1080). One dub runs at a time; a second is refused as busy. Progress arrives as `dub.progress` and the run ends with `dub.done` or `dub.failed`.",
+            "Runs the videodub pipeline on a local media file or an http(s) URL (`source`) as a job, returning at once with a `job` id; follow it with `dub_wait` or `dub_status`. Every option is optional and defaults to `dub.py run`'s own: `workRoot` (the app data `dubbing` folder when absent), `resumeWorkdir` (an existing run directory under `workRoot` to resume; a new one is made each run when absent), `lang` (`ZH`, `EN`, `JA`, `ES` or `AR`; `ZH`), `srcLang` (force the ASR language), `asrModel`, `emoAlpha` (0-1), `bgmGain` (0-1; 0.45), `noBgm`, `burnSub`, `cookiesFromBrowser`, `coverTime`, `coverTheme` (`editorial-dark`, `clean-light`, `tech-grid` or `warm-card`; `tech-grid`), `coverRatios` (from `4:3`, `3:4`, `16:9`, `9:16`), `noMaterials`, `noSegmentFix`, `forceStage` (from `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `mux`, `trim`, `materials`), `force`, `trimSilence` (cut long internal silences and remap subtitles), `silenceDb` (-80..0; -40), `silenceMin` (0.1..60; 1.0), `silenceMargin` (0..5; 0.15), `maxSegments`, `maxHeight` (1080). One dub runs at a time; a second is refused as busy. Progress arrives as `dub.progress` and the run ends with `dub.done` or `dub.failed`.",
             "dub.run",
             Raw,
         ),
         method(
             "dub_status",
             "Dubbing status",
-            "How a dubbing job stands, at once: `state` (\"running\", \"done\", \"cancelled\" or \"failed\"), `stage` (the pipeline stage: `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `subtitles`, `burn`, `materials` or `covers`), `fraction` of the stage (0-1), and once done the output file, or the error.",
+            "How a dubbing job stands, at once: `state` (\"running\", \"done\", \"cancelled\" or \"failed\"), `stage` (the pipeline stage: `fetch`, `asr`, `fix`, `translate`, `tts`, `assemble`, `subtitles`, `trim`, `burn`, `materials` or `covers`), `fraction` of the stage (0-1), and once done the output file, or the error.",
             "export.status",
             Raw,
         )
@@ -1701,7 +1702,7 @@ mod tests {
         assert!(!outcome.is_error);
         assert_eq!(
             *seen.borrow(),
-            vec![(5.0, 100.0), (15.0, 100.0), (45.0, 100.0), (100.0, 100.0)]
+            vec![(4.5, 100.0), (13.6, 100.0), (40.9, 100.0), (100.0, 100.0)]
         );
     }
 

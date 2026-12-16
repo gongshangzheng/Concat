@@ -1,0 +1,49 @@
+#+TITLE: extend-dub-panel delta
+
+* ADDED Requirements
+
+** Requirement: videodub 环境诊断（doctor）
+
+`dub.py doctor [--json]` SHALL 输出包含 `ok` 与 `checks[{name,ok,detail}]` 的环境诊断报告，检查 `uv`、`.venv`、IndexTTS 目录与 checkpoint、whisper 缓存、LLM 网关 `/models`（短超时探测）、`ffmpeg`/`ffprobe`；缺失项 MUST 在 detail 点名（含缺失路径或原因），命令 MUST 以退出码 0 输出报告（不抛异常）。`concat_dub::diagnose` SHALL 解析该 JSON 报告并优先使用项目 `.venv` 解释器，缺失时以 `uv run --no-sync` 运行且不触发首次 sync。
+
+*** Scenario: doctor 报告缺失项
+- *GIVEN* `INDEXTTS_DIR` 指向不存在的目录且 LLM 网关不可达
+- *WHEN* 运行 `dub.py doctor --json`
+- *THEN* JSON 的 `ok` 为 false，`checks` 含 `indextts`/`llm` 的 `ok=false` 与点名路径/原因的 detail，命令退出码为 0
+
+** Requirement: Dubbing 面板高级选项与恢复
+
+Dubbing 面板 SHALL 提供工作根、恢复工作目录、目标语言、源语言、ASR 模型、浏览器 cookies、封面比例、强制重跑阶段、最大试听句数、背景音乐增益、情绪强度、跳过文案/跳过段修开关，并 SHALL 以 `<AppDirs::data>/dubbing` 为默认工作根。运行前 MUST 校验封面比例只含 `4:3`/`3:4`/`16:9`/`9:16`、强制阶段只含 `fetch`/`asr`/`fix`/`translate`/`tts`/`assemble`/`mux`/`materials`、数字范围（`maxSegments>=1`、增益/情绪 `0..1`）；非法值 MUST 在 spawn 前以具名错误拒绝。面板 SHALL 把上述值映射进 `DubRequest` 并通过同一个 `concat_dub::Dub` 运行；恢复目录 MUST 原样交给桥的跨进程锁与链接拒绝校验，失败时显示桥的错误。
+
+*** Scenario: 非法比例提前拒绝
+- *GIVEN* 封面比例填 `4:3,2:1`
+- *WHEN* 点 Run
+- *THEN* 面板显示列出合法比例的具名错误，不调用 `Dub::spawn`
+
+*** Scenario: 高级选项传入桥
+- *GIVEN* 目标语言选 `JA`、最大试听句数填 `3`、恢复目录填已有工作目录
+- *WHEN* 点 Run
+- *THEN* `DubRequest` 带 `lang=JA`、`max_segments=3`、`resume_workdir=该目录`，任务从该目录恢复且桥的锁/链接校验生效
+
+** Requirement: Dubbing 环境诊断与实时日志
+
+面板 SHALL 在预检通过后后台运行 `concat_dub::diagnose`，显示每项检查的通过/缺失与 detail（诊断失败不阻塞运行，只显示原因），并在运行中显示来自桥的最近 stderr/stdout 日志尾（按 job id 过滤、新运行清空、最多保留最近若干行）。`concat_dub` SHALL 提供 `diagnose(uv_exe, project)` 与 `Dub::spawn_with_log(...)`，`Dub::spawn` MUST 保持既有签名并等价于空日志回调；日志回调 panic 或失败 MUST 仍终止并清理子进程树。
+
+*** Scenario: 诊断在面板显示
+- *GIVEN* `uv`、`tools/videodub` 可用而 IndexTTS 目录缺失
+- *WHEN* 打开 Dubbing 面板
+- *THEN* 诊断区显示 `indextts` 为缺失并点名路径，运行按钮仍可用
+
+*** Scenario: 进度之外收到日志尾
+- *GIVEN* 一次 dub 正在运行并写 stderr
+- *WHEN* 桥回调转发日志行
+- *THEN* 面板只保留当前 job 最近几行日志，完成后仍显示；新一次运行开始时清空
+
+** Requirement: Dubbing 入口快捷键
+
+窗口 SHALL 在 keymap 中注册 action `dub`（默认 `ctrl+shift+d`），File › Dubbing 行 SHALL 显示其当前绑定，`Settings › Shortcuts` SHALL 列出并可重绑；触发该 action SHALL 打开或关闭 Dubbing 面板（无项目时不打开）。
+
+*** Scenario: 快捷键切换面板
+- *GIVEN* 一个已打开的项目且面板关闭
+- *WHEN* 按下 `ctrl+shift+d`
+- *THEN* Dubbing 面板打开；再按一次关闭，运行中的任务继续

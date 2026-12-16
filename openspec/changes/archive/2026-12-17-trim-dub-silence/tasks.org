@@ -1,0 +1,33 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE 实现可选的内部长静音裁剪（trim）并接入 CLI/API/MCP/面板
+:PROPERTIES:
+:ID: 4608db37-5bf6-4aca-bcad-634104c201ce
+:FILES: tools/videodub/**,src/crates/concat-dub/src/lib.rs,src/crates/concat-api/src/message.rs,src/crates/concat-api/src/lib.rs,src/crates/concat-mcp/src/tools.rs,src/crates/concat/src/panes/dub.rs,src/crates/concat/ui/dialogs/dub.slint,src/crates/concat/src/lib.rs,src/crates/concat/locales/en.json,src/crates/concat/locales/zh-Hans.json,openspec/changes/trim-dub-silence/**,openspec/specs/concat-dub-toolchain/spec.org
+:END:
+
+按 `openspec/changes/trim-dub-silence/design.org` 实现：
+
+1. `assemble.py` 写 `05_dub.wav`、`mux` 支持 `output_name`；`dubpipe/trim.py`（检测/裁切/SRT 重映射/缓存）；`pipeline.py` trim 阶段与切换清理；`dub.py` 选项与校验；`bundle.py` 优先 summary final；README 更新。
+2. `concat-dub` `DubRequest` trim 字段与 argv 映射；`concat-api` `message.rs`/`lib.rs` 字段、透传、范围校验、FORCE_STAGES 加 trim；`concat-mcp` DUB_STAGES/描述/测试期望。
+3. 面板 `panes/dub.rs`、`dub.slint`、`lib.rs`、locales：裁剪开关与阈值/最小时长/边距字段及校验。
+4. 测试：`tests/test_trim_silence.py`、`tests/test_pipeline_events.py` 更新；运行 `uv run --directory tools/videodub pytest -q`、真实 ffmpeg trim 集成冒烟、Rust 相关测试与 `cargo check --locked --profile quick -p concat`。
+5. 不触碰主工作树既有未提交文件；OpenSpec validate 并归档，合并规格。
+
+** Acceptance Criteria
+
+`--trim-silence` 默认关闭且默认行为/产物不变；启用时只切内部长静音并保留 margin，成品音画时长一致，SRT 被正确重映射，summary/`07_trim.json` 写出，缓存与 force 行为正确；CLI/API/MCP/面板/README 一致且校验非法参数；所有离线测试通过；OpenSpec 归档校验通过。
+
+** Evidence
+*** [PASS] 2026-12-16T16:30:00Z trim 阶段、字幕重映射与参数接入完成
+:PROPERTIES:
+:RESULT: pass
+:END:
+- 离线测试：`uv run --directory tools/videodub pytest -q` → 75 passed（含 test_trim_silence 6 项、pipeline trim 阶段、bundle summary-final）；Rust 测试同扩展面板 change 全部通过（`concat-dub` 19、`concat-api` 84、`concat-mcp` 14+3、`concat panes::dub` 7、`keymap` 15）。
+- 真实 ffmpeg 整合（`test_trim_e2e.py`）：10s 320×180 视频 + 合成 `05_dub.wav`（两段内部静音），阈值 -40dB/最小 1s/边距 0.15s → 输出 5.12s `final.mp4`（H.264 + AAC 齐全），裁切区间 `[2.15,4.85]`/`[6.15,8.35]`，SRT 3 条按新时长重映射并保持顺序。
+- 真实 API 恢复运行：`dub.run` 带 `resumeWorkdir` 与 `trimSilence=true,silenceMin=0.8` → 1.2s 完成，事件出现 `trim` start/done，`summary.trim` 写出 `07_trim.json` 路径与统计；缓存命中路径经过单测验证。
+- 文档：`tools/videodub/README.md` 补选项/产物/阶段/缓存语义；`git diff --check` 无问题；OpenSpec validate 通过。
+- Uncovered：未用整段长视频实跑 trim（仅 10s 合成 + 12.8s 短 API run 无内部间隙）；音频-only 源的实际 ffmpeg 裁切分支未实测（仅 filter 图与单测覆盖）；`--trim-silence` 与 `--burn-sub` 同时在真实长片上的产物未真实验证（`bundle.py` 已优先 `summary.final` 并有单测）。

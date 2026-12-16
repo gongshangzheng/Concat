@@ -2054,9 +2054,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Focus>()
         .on_release(|| Shell::with(|_, app| app.invoke_blur()));
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
-        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "start" | "end"
-        | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan" | "preview-axis"
-        | "preview-full" => {
+        "import" | "export" | "dub" | "settings" | "zoom-in" | "zoom-out" | "start"
+        | "end" | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan"
+        | "preview-axis" | "preview-full" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
         }
         _ => Shell::with(|shell, app| {
@@ -2209,7 +2209,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 // The chords that are also menu rows go through the
                 // menu's own handler, so the key and the row cannot come
                 // apart — the same door on_shortcut keeps open.
-                "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
+                "save" | "undo" | "redo" | "import" | "export" | "dub" | "settings" | "zoom-in"
                 | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap" | "pan"
                 | "preview-axis" | "preview-full" | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
@@ -2654,6 +2654,63 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     dub.on_force_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Dub(DubMsg::ForceChanged(on)));
+    }));
+    dub.on_work_root_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::WorkRootEdited(text.to_string())));
+    }));
+    dub.on_pick_work_root(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::PickWorkRoot));
+    }));
+    dub.on_resume_workdir_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::ResumeWorkdirEdited(text.to_string())));
+    }));
+    dub.on_pick_resume(on_window!(|state| {
+        state.handle(Msg::Dub(DubMsg::PickResume));
+    }));
+    dub.on_lang_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Dub(DubMsg::LangChanged(index)));
+    }));
+    dub.on_src_lang_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::SrcLangEdited(text.to_string())));
+    }));
+    dub.on_asr_model_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::AsrModelEdited(text.to_string())));
+    }));
+    dub.on_cookies_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::CookiesEdited(text.to_string())));
+    }));
+    dub.on_cover_ratios_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::CoverRatiosEdited(text.to_string())));
+    }));
+    dub.on_force_stages_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::ForceStagesEdited(text.to_string())));
+    }));
+    dub.on_max_segments_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::MaxSegmentsEdited(text.to_string())));
+    }));
+    dub.on_bgm_gain_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::BgmGainEdited(text.to_string())));
+    }));
+    dub.on_emo_alpha_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::EmoAlphaEdited(text.to_string())));
+    }));
+    dub.on_no_materials_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::NoMaterialsChanged(on)));
+    }));
+    dub.on_no_segment_fix_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::NoSegmentFixChanged(on)));
+    }));
+    dub.on_trim_silence_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Dub(DubMsg::TrimSilenceChanged(on)));
+    }));
+    dub.on_silence_db_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::SilenceDbEdited(text.to_string())));
+    }));
+    dub.on_silence_min_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::SilenceMinEdited(text.to_string())));
+    }));
+    dub.on_silence_margin_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Dub(DubMsg::SilenceMarginEdited(text.to_string())));
     }));
     dub.on_run(on_window!(|state| {
         state.handle(Msg::Dub(DubMsg::Run));

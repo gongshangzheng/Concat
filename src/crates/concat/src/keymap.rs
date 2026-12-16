@@ -60,6 +60,10 @@ pub const ACTIONS: &[Action] = &[
         defaults: &["ctrl+e"],
     },
     Action {
+        id: "dub",
+        defaults: &["ctrl+shift+d"],
+    },
+    Action {
         id: "settings",
         defaults: &["ctrl+,"],
     },
@@ -220,6 +224,7 @@ pub fn name(id: &str) -> String {
         "save" => i18n::t("studio.save"),
         "import" => i18n::t("studio.importMedia"),
         "export" => i18n::t("studio.export"),
+        "dub" => i18n::t("dub.title"),
         "settings" => i18n::t("common.settings"),
         "undo" => i18n::t("studio.undo"),
         "redo" => i18n::t("studio.redo"),
