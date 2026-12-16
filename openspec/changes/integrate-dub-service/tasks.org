@@ -59,7 +59,7 @@ worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pi
 :END:
 隔离分支 integrate-dub-service/2 最终提交 882e7f5c（前置 c2212467、acc090ed、2f18dc9c、a3e2a43f），合并入 vedit-zh 为 fca2d9d5。父会话独立运行 Windows cargo test --locked --profile quick -p concat-dub --lib -> 17 passed；覆盖 Windows Job Object 绑定与真实父子进程取消/回调 panic 清理、根进程先退出后代清理、每次独立目录、显式恢复跨进程锁与链接拒绝、事件 JSONL 与 summary 匹配、\?\ 路径参数处理。src/Cargo.lock 中用户既有未提交修改已备份并原样叠加保留，仅提交 concat-dub 新条目。Uncovered：真实 uv/python/IndexTTS 进程树与录制流程未端到端测试；Job 嵌套环境下拒绝行为需在集成环境实测。
 
-* TODO 在 concat-api 注册 dub.run / dub.cancel / dub.bundle 与三个事件
+* DONE 在 concat-api 注册 dub.run / dub.cancel / dub.bundle 与三个事件
 :PROPERTIES:
 :ID: 832111a6-c381-4bfa-912a-b2734793223e
 :FILES: src/crates/concat-api/Cargo.toml,src/crates/concat-api/src/message.rs,src/crates/concat-api/src/lib.rs,src/crates/concat-api/src/job.rs,src/crates/concat-api/src/contract.rs
@@ -80,6 +80,14 @@ worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pi
 ** Acceptance Criteria
 
 `Request`/`Event`/`Event::job`/`Book::record`/`API::run`/`contract.rs reply_schema`/`CAPABILITIES` 全部接线；`dub.run` 非法参数与 `dub.cancel` 未知 job 单测通过；`concat-api` 合约测试（每方法有 reply）通过或 cargo 不可用时报告 Uncovered。
+** Evidence
+*** [PASS] 2026-12-16T15:07:12.131Z concat-api dub.run/cancel/bundle 与事件契约接线，cargo check 与 84 项 schema feature 测试通过
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c1d6f36d5a60d44514ed59b348d12821d6a91d3a91622f39af76a0b56a231c6c
+:RECORDED_AT: 2026-12-16T15:07:12.131Z
+:END:
+隔离分支 integrate-dub-service/3 提交 a7f11f16，合并入 vedit-zh 为 0f1da4ce；修改 concat-api/Cargo.toml、message.rs、lib.rs、job.rs、contract.rs 与生成的 Cargo.lock 1 行。父会话复核 cargo check --locked --profile quick -p concat-api -> exit 0；修正新测试闭包 mut 后用 cargo test --locked --features schema --profile quick -p concat-api --lib -> 84 passed（现有契约/schema 测试覆盖新方法 reply）。主 checkout 原未提交 Cargo.lock 修改继续备份并原样叠回。Uncovered：未真实通过 API 启动 uv/videodub 端到端；MCP 工具与 UI 尚未接（后续叶子 4 / M2）。
 
 * TODO 在 concat-mcp 注册 5 个 dub 工具并补文档
 :PROPERTIES:
