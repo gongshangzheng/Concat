@@ -789,6 +789,10 @@ pub enum Request {
         /// Burn Chinese subtitles into the video; false when absent.
         #[serde(default)]
         burn_sub: Option<bool>,
+        /// Burned subtitle layout: `overlay` (default) or `bar` (a black bar
+        /// below the picture with single-line cues drawn inside it).
+        #[serde(default)]
+        subtitle_layout: Option<String>,
         /// Browser to load yt-dlp cookies from (e.g. `chrome`, `edge`).
         #[serde(default)]
         cookies_from_browser: Option<String>,

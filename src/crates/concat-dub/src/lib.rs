@@ -67,6 +67,9 @@ pub struct DubRequest {
     /// Burn Chinese subtitles into the final video.
     #[serde(default)]
     pub burn_sub: Option<bool>,
+    /// Layout for burned subtitles: `overlay` (default) or `bar` (bottom black bar).
+    #[serde(default)]
+    pub subtitle_layout: Option<String>,
     /// Browser name to load cookies from for yt-dlp (e.g. "chrome", "edge").
     #[serde(default)]
     pub cookies_from_browser: Option<String>,
@@ -413,6 +416,10 @@ pub fn build_run_args(req: &DubRequest, events_file: &Path) -> Vec<String> {
     }
     if req.burn_sub == Some(true) {
         args.push("--burn-sub".to_string());
+    }
+    if let Some(ref layout) = req.subtitle_layout {
+        args.push("--subtitle-layout".to_string());
+        args.push(layout.clone());
     }
     if let Some(ref cookies) = req.cookies_from_browser {
         args.push("--cookies-from-browser".to_string());
@@ -1310,6 +1317,7 @@ mod tests {
             bgm_gain: Some(0.5),
             no_bgm: Some(true),
             burn_sub: Some(true),
+            subtitle_layout: Some("bar".to_string()),
             cookies_from_browser: Some("chrome".to_string()),
             cover_time: Some(12.5),
             cover_theme: Some("tech-grid".to_string()),
@@ -1343,6 +1351,7 @@ mod tests {
         assert!(args.contains(&"large-v3".to_string()));
         assert!(args.contains(&"--no-bgm".to_string()));
         assert!(args.contains(&"--burn-sub".to_string()));
+        assert!(args.windows(2).any(|args| args == ["--subtitle-layout", "bar"]));
         assert!(args.contains(&"--cookies-from-browser".to_string()));
         assert!(args.contains(&"chrome".to_string()));
         assert!(args.contains(&"--cover-theme".to_string()));

@@ -289,7 +289,7 @@ def trim_media(
         write_json(info_path, info)
 
     if removals:
-        for name in ("zh.srt", "bilingual.srt"):
+        for name in ("zh.srt", "bilingual.srt", "zh.single.srt"):
             path = workdir / "subs" / name
             if path.is_file():
                 remap_srt(path, removals, new_duration)

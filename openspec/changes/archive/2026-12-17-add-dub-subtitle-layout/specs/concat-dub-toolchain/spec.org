@@ -1,0 +1,35 @@
+#+TITLE: concat-dub-toolchain Specification — add-dub-subtitle-layout delta
+
+* ADDED Requirements
+
+** Requirement: 单行烧录 cue 与 trim 重映射
+
+`make_subtitles` SHALL 在 `subs/zh.srt`、`subs/bilingual.srt`（均与翻译段逐条对应、条数一致）之外写出烧录专用 `subs/zh.single.srt`；每条 cue MUST 只有一行文本，按显示宽度上限 64 半宽单位（CJK 计 2、ASCII 计 1）。超过单行宽度的文本 SHALL 优先在标点或空格处拆成按时间顺序播放的多条 cue，按各段显示宽度比例分配原段 `[start,end]`，MUST 不丢字且任意 cue 首字符不能是中文标点。`trim_media` SHALL 重映射 `zh.srt`、`bilingual.srt` 与 `zh.single.srt`（存在时），缓存命中 MUST 仍使用新鲜 SRT 重映射。
+
+*** Scenario: 超宽翻译段拆成顺序单行 cue
+- *GIVEN* 一条翻译段的 `zh` 显示宽度超过 64 半宽单位
+- *WHEN* `make_subtitles` 生成字幕
+- *THEN* `subs/zh.srt`/`subs/bilingual.srt` 仍各一条且时间等于原段，`subs/zh.single.srt` 该段拆成多条单行 cue，文本不丢字、无行首标点、时间连续且合计等于原段
+
+*** Scenario: trim 后单行 cue 同步重映射
+- *GIVEN* 工作目录已有三份 SRT 并存在内部长静音
+- *WHEN* `trim_media` 裁剪成功或缓存命中
+- *THEN* `zh.srt`、`bilingual.srt`、`zh.single.srt` 都按裁切区间重写时间
+
+** Requirement: 字幕烧录布局
+
+`dub.py run` SHALL 支持 `--subtitle-layout overlay|bar`（默认 `overlay`），非法值 MUST 在运行前报错。启用 `--burn-sub` 时：`overlay` SHALL 用 `subs/zh.single.srt` 按原叠加样式烧录；`bar` SHALL 在画面底部补约 14% 高度的偶数像素黑边，用显式 PlayRes 的 ASS 把单行 cue 垂直居中烧在黑边内，输出尺寸 SHALL 为 `宽 × (高 + 黑边高)`，音轨 copy，成片仍为 `final_subbed.mp4`，`summary.json.final` 指向它且记录 `subtitle_layout`。无视频轨或无 `final.mp4` 时 `bar` MUST 失败。
+
+*** Scenario: bar 布局在黑边内烧录单行字幕
+- *GIVEN* 1920×1080 的 `final.mp4`、启用 `--burn-sub --subtitle-layout bar`
+- *WHEN* burn 阶段完成
+- *THEN* 生成 `subs/zh.bar.ass` 与 1920×1232 的 `final_subbed.mp4`（底部 152px 黑边），字幕垂直居中在黑边内且每条只有一行，summary 记录 `subtitle_layout: "bar"`
+
+** Requirement: 字幕布局参数接入
+
+`concat-dub::DubRequest`、API `dub.run` 与面板 SHALL 暴露可选 `subtitleLayout`（默认 `overlay`）；API MUST 启动前校验并返回列出合法值的 `Invalid` 错误；MCP `dub_start` SHALL 说明该选项；面板 Options SHALL 提供布局下拉，只写 en/zh-Hans 文案。
+
+*** Scenario: 非法 subtitleLayout 在启动前被拒绝
+- *GIVEN* API 请求 `dub.run` 带 `subtitleLayout: "side"`
+- *WHEN* 校验请求
+- *THEN* 返回 `Invalid` 错误，消息包含 `overlay` 与 `bar`，不启动任务

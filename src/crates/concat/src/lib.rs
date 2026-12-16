@@ -2645,6 +2645,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     dub.on_burn_sub_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Dub(DubMsg::BurnSubChanged(on)));
     }));
+    dub.on_subtitle_layout_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Dub(DubMsg::SubtitleLayoutChanged(index)));
+    }));
     dub.on_keep_bgm_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Dub(DubMsg::KeepBgmChanged(on)));
     }));

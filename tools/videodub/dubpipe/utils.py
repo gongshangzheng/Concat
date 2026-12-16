@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import subprocess
+import unicodedata
 from typing import Iterable
 
 from .config import FFMPEG, FFPROBE
@@ -103,4 +105,126 @@ def wrap_zh(text: str, width: int = 28) -> list[str]:
             p = p[1:].lstrip()
         if p:
             fixed.append(p)
+    return fixed
+
+
+# Width of one full-width CJK character in half-width units used for
+# burned single-line cues.
+SINGLE_LINE_WIDTH = 64
+_ASCII_WORD = re.compile(r"[A-Za-z0-9]+(?:[.,:/_-][A-Za-z0-9]+)*")
+_BREAK_PUNCT = "，,。；;、！!？?：: "
+_LEADING_PUNCT = "，,。；;、！!？?：:）)」』》”’"
+
+
+def char_width(ch: str) -> int:
+    """Display width of one character in half-width units (CJK is 2)."""
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") else 1
+
+
+def display_width(text: str) -> int:
+    """Display width of mixed CJK/Latin text in half-width units."""
+    return sum(char_width(ch) for ch in text)
+
+
+def _atoms(text: str) -> list[str]:
+    atoms: list[str] = []
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if ch == " ":
+            if atoms and atoms[-1] != " ":
+                atoms.append(ch)
+            index += 1
+            continue
+        match = _ASCII_WORD.match(text, index)
+        if match:
+            atoms.append(match.group(0))
+            index = match.end()
+            continue
+        atoms.append(ch)
+        index += 1
+    return atoms
+
+
+def _hard_split(atom: str, max_width: int) -> list[str]:
+    parts, cur, width = [], "", 0
+    for ch in atom:
+        w = char_width(ch)
+        if cur and width + w > max_width:
+            parts.append(cur)
+            cur, width = "", 0
+        cur += ch
+        width += w
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def split_single_line(text: str, max_width: int = SINGLE_LINE_WIDTH) -> list[str]:
+    """Split Chinese subtitle text into one-line cues no wider than ``max_width``
+    half-width units. Breaks prefer spaces and punctuation; punctuation never
+    starts a cue and no characters are dropped."""
+    text = " ".join(str(text).split())
+    if not text:
+        return []
+    atoms: list[str] = []
+    for atom in _atoms(text):
+        if display_width(atom) > max_width:
+            atoms.extend(_hard_split(atom, max_width))
+        else:
+            atoms.append(atom)
+    n = len(atoms)
+    inf = float("inf")
+    # Dynamic programming: fewest cues, then natural breaks near a comfortable
+    # fill width. Every candidate range keeps its text on one line.
+    best: list[tuple[int, float]] = [(10**9, inf)] * (n + 1)
+    prev = [-1] * (n + 1)
+    best[0] = (0, 0.0)
+    for end in range(1, n + 1):
+        for start in range(end - 1, -1, -1):
+            if best[start][0] > 10**8:
+                continue
+            raw = "".join(atoms[start:end])
+            chunk = " ".join(raw.split())
+            if not chunk:
+                continue
+            width = display_width(chunk)
+            if width > max_width:
+                continue
+            if chunk[0] in _LEADING_PUNCT:
+                continue
+            last = atoms[end - 1]
+            natural = (
+                end == n
+                or last == " "
+                or last[-1:] in _BREAK_PUNCT
+            )
+            penalty = 0.0 if natural else 500.0
+            balance = abs(width - max_width * 0.72)
+            candidate = (best[start][0] + 1, best[start][1] + penalty + balance)
+            if candidate < best[end]:
+                best[end] = candidate
+                prev[end] = start
+    chunks: list[str] = []
+    end = n
+    while end > 0:
+        start = prev[end]
+        if start < 0:
+            # Fallback for unbreakable input: emit the rest as one cue.
+            chunks.append(" ".join(text.split()))
+            break
+        chunks.append(" ".join("".join(atoms[start:end]).split()))
+        end = start
+    chunks.reverse()
+    # Safety net: never leave a leading punctuation mark on a cue.
+    fixed: list[str] = []
+    for chunk in chunks:
+        if fixed and chunk and chunk[0] in _LEADING_PUNCT:
+            mark = chunk[0]
+            rest = chunk[1:].lstrip()
+            fixed[-1] += mark
+            if rest:
+                fixed.append(rest)
+        else:
+            fixed.append(chunk)
     return fixed

@@ -23,6 +23,8 @@ UV = os.environ.get("UV", "uv")
 # Defaults for dubbing
 DEFAULT_LANG = "ZH"        # IndexTTS-2.5 target language code
 DEFAULT_EMO_ALPHA = 1.0    # how strongly the per-segment emotion prompt applies
+DEFAULT_SUBTITLE_LAYOUT = "overlay"
+SUBTITLE_LAYOUTS = ("overlay", "bar")
 MAX_REF_SECONDS = 12.0     # IndexTTS cuts speaker prompt at 15s; stay under
 MAX_SEG_SECONDS = 11.0     # ASR segments longer than this get split before TTS
 MAX_SEG_CHARS = 110

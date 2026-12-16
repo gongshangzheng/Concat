@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import pathlib
 
+import pytest
+
 import dub
 import dubpipe.assemble as assemble_mod
 import dubpipe.asr as asr_mod
@@ -228,3 +230,43 @@ def test_trim_stage_runs_after_subtitles_and_summarizes(tmp_path, monkeypatch):
     assert summary["trim"]["silence_min"] == 1.5
     assert summary["trim"]["file"].endswith("07_trim.json")
     assert (work_dir / "final.mp4").read_bytes() == b"trimmed"
+
+
+def test_pipeline_burns_single_line_cues_with_selected_layout(tmp_path, monkeypatch):
+    _install_stubs(monkeypatch)
+    seen = {}
+
+    def fake_make_subtitles(workdir):
+        subs = workdir / "subs"
+        subs.mkdir(parents=True, exist_ok=True)
+        zh = subs / "zh.srt"
+        bi = subs / "bilingual.srt"
+        single = subs / "zh.single.srt"
+        zh.write_text("1\n00:00:00,000 --> 00:00:02,000\n大家好\n", encoding="utf-8")
+        bi.write_text("1\n00:00:00,000 --> 00:00:02,000\nHello\n大家好\n", encoding="utf-8")
+        single.write_text("1\n00:00:00,000 --> 00:00:02,000\n大家好\n", encoding="utf-8")
+        return {"zh": str(zh), "bilingual": str(bi), "single": str(single)}
+
+    def fake_burn(workdir, srt, *, layout="overlay"):
+        seen["srt"] = pathlib.Path(srt)
+        seen["layout"] = layout
+        out = workdir / "final_subbed.mp4"
+        out.write_bytes(b"burnt")
+        return out
+
+    monkeypatch.setattr(subtitle_mod, "make_subtitles", fake_make_subtitles)
+    monkeypatch.setattr(subtitle_mod, "burn_subtitles", fake_burn)
+    work_dir = tmp_path / "work"
+    summary = pipeline.run(
+        "source.mp4", tmp_path / "work-root", no_materials=True,
+        burn_sub=True, subtitle_layout="bar", work_dir=work_dir,
+    )
+    assert seen["srt"] == work_dir / "subs" / "zh.single.srt"
+    assert seen["layout"] == "bar"
+    assert summary["subtitle_layout"] == "bar"
+    assert summary["final"] == str(work_dir / "final_subbed.mp4")
+    with pytest.raises(ValueError):
+        pipeline.run("source.mp4", tmp_path / "work-root", no_materials=True,
+                     subtitle_layout="side")
+    with pytest.raises(SystemExit):
+        dub.main(["run", "source.mp4", "--subtitle-layout", "side"])

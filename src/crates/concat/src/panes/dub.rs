@@ -48,6 +48,8 @@ const FORCE_STAGES: [&str; 9] = [
 ];
 /// The IndexTTS target language codes, in the Select's order.
 const LANGUAGES: [&str; 5] = ["ZH", "EN", "JA", "ES", "AR"];
+/// Burned subtitle layouts, in the Select's order.
+const SUBTITLE_LAYOUTS: [&str; 2] = ["overlay", "bar"];
 /// How many lines of live log tail the panel keeps.
 const LOG_LINES: usize = 6;
 
@@ -85,6 +87,8 @@ pub enum DubMsg {
     CoverThemeChanged(i32),
     /// Burn the Chinese subtitles into the final video.
     BurnSubChanged(bool),
+    /// Row in [`SUBTITLE_LAYOUTS`].
+    SubtitleLayoutChanged(i32),
     /// Keep the separated background music in the mix.
     KeepBgmChanged(bool),
     /// Ignore all cached stage outputs.
@@ -157,6 +161,8 @@ pub struct DubPane {
     /// Row in [`COVER_THEMES`].
     cover_theme: usize,
     burn_sub: bool,
+    /// Burned subtitle layout row.
+    subtitle_layout: usize,
     /// Inverse of the request's `no_bgm`.
     keep_bgm: bool,
     force: bool,
@@ -219,6 +225,7 @@ impl Default for DubPane {
             // `tech-grid` is videodub's own default theme.
             cover_theme: 2,
             burn_sub: false,
+            subtitle_layout: 0,
             keep_bgm: true,
             force: false,
             work_root: String::new(),
@@ -297,6 +304,12 @@ impl DubPane {
                     .unwrap_or(0);
             }
             DubMsg::BurnSubChanged(on) => self.burn_sub = on,
+            DubMsg::SubtitleLayoutChanged(index) => {
+                self.subtitle_layout = usize::try_from(index)
+                    .ok()
+                    .filter(|index| *index < SUBTITLE_LAYOUTS.len())
+                    .unwrap_or(0);
+            }
             DubMsg::KeepBgmChanged(on) => self.keep_bgm = on,
             DubMsg::ForceChanged(on) => self.force = on,
             DubMsg::WorkRootEdited(text) => self.work_root = text,
@@ -442,12 +455,17 @@ impl DubPane {
             .iter()
             .map(|code| (*code).into())
             .collect();
+        let subtitle_layouts: Vec<slint::SharedString> = (0..SUBTITLE_LAYOUTS.len())
+            .map(|index| subtitle_layout_label(index).into())
+            .collect();
         DubData {
             open: self.open,
             source: self.source.as_str().into(),
             cover_theme: self.cover_theme.min(COVER_THEMES.len() - 1) as i32,
             cover_themes: Rc::new(slint::VecModel::from(theme_labels)).into(),
             burn_sub: self.burn_sub,
+            subtitle_layout: self.subtitle_layout.min(SUBTITLE_LAYOUTS.len() - 1) as i32,
+            subtitle_layouts: Rc::new(slint::VecModel::from(subtitle_layouts)).into(),
             keep_bgm: self.keep_bgm,
             force: self.force,
             work_root: self.work_root.as_str().into(),
@@ -683,6 +701,10 @@ impl DubPane {
             .get(self.cover_theme.min(COVER_THEMES.len() - 1))
             .copied()
             .unwrap_or(COVER_THEMES[2]);
+        let subtitle_layout = SUBTITLE_LAYOUTS
+            .get(self.subtitle_layout.min(SUBTITLE_LAYOUTS.len() - 1))
+            .copied()
+            .unwrap_or(SUBTITLE_LAYOUTS[0]);
         let lang = LANGUAGES
             .get(self.lang.min(LANGUAGES.len() - 1))
             .copied()
@@ -706,6 +728,7 @@ impl DubPane {
             bgm_gain,
             no_bgm: (!self.keep_bgm).then_some(true),
             burn_sub: self.burn_sub.then_some(true),
+            subtitle_layout: Some(subtitle_layout.to_owned()),
             cookies_from_browser: optional(&self.cookies),
             cover_time: None,
             cover_theme: Some(theme.to_owned()),
@@ -1120,6 +1143,14 @@ fn cover_theme_label(index: usize) -> String {
     }
 }
 
+/// What a [`SUBTITLE_LAYOUTS`] row is called in the interface.
+fn subtitle_layout_label(index: usize) -> String {
+    match index {
+        0 => t("dub.subtitleLayoutOverlay"),
+        _ => t("dub.subtitleLayoutBar"),
+    }
+}
+
 /// What a doctor check is called in the interface.
 fn doctor_check_label(name: &str) -> String {
     match name {
@@ -1236,6 +1267,9 @@ mod tests {
         assert!(parse_silence_min("0").is_err());
         assert_eq!(parse_silence_margin("0.15").unwrap(), Some(0.15));
         assert!(parse_silence_margin("6").is_err());
+
+        assert_eq!(subtitle_layout_label(0), t("dub.subtitleLayoutOverlay"));
+        assert_eq!(subtitle_layout_label(1), t("dub.subtitleLayoutBar"));
     }
 
     #[test]

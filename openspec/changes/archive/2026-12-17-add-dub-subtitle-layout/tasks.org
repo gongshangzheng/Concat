@@ -1,0 +1,36 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+FILETAGS: :concat-dub-toolchain:
+
+* DONE 实现字幕单行烧录 cue 与底部黑边布局（CLI/API/MCP/面板）并验证
+:PROPERTIES:
+:ID: 3d0d9a9c-6e9f-4a3d-9a4c-8a0d1e2f3c4b
+:FILES: tools/videodub/**,src/crates/concat-dub/src/lib.rs,src/crates/concat-api/src/{message,lib}.rs,src/crates/concat-mcp/src/tools.rs,src/crates/concat/src/panes/dub.rs,src/crates/concat/ui/dialogs/dub.slint,src/crates/concat/src/lib.rs,src/crates/concat/locales/{en,zh-Hans}.json,openspec/changes/add-dub-subtitle-layout/**,openspec/specs/concat-dub-toolchain/spec.org
+:END:
+
+按 `openspec/changes/add-dub-subtitle-layout/design.org` 实现：
+
+1. Python：`SUBTITLE_LAYOUTS`/默认值；`display_width`/`split_single_line`/`_single_line_cues`；`make_subtitles` 写 `zh.single.srt`；`trim` 重映射三份 SRT；`burn_subtitles(layout=...)` 支持 overlay/bar（bar 几何、ASS、pad+ass）、`pipeline`/`dub.py` 接 `--subtitle-layout` 并写 `summary.subtitle_layout`。
+2. Rust/UI：`DubRequest`/API/`Request::DubRun`/MCP/`DubPane`/`dub.slint`/`lib.rs`/en+zh-Hans 文案。
+3. 测试：Python 单测（split/时长/make_subtitles/bar geometry/ASS/burn 滤镜/pipeline/CLI/trim）；Rust 相关测试与 `cargo check`；`scripts/locales.py --check`；`git diff --check`。
+4. 真实长片重跑 `trimSilence=true,burnSub=true,subtitleLayout=bar` 并检查 1920×1232、黑边居中单行字幕；对照 overlay；窗口面板下拉验收。
+5. README 与 OpenSpec 归档合并；提交、推送并同步 Mac；不触碰主工作树既有未提交文件。
+
+** Acceptance Criteria
+
+默认 overlay 行为保持；`subtitleLayout=bar` 输出底部黑边且字幕单行居中不遮挡画面；超宽文本拆成顺序 cue 而非两行；trim 同步重映射；CLI/API/MCP/面板一致且校验非法值；单测/Rust 检查/真实长片验证通过；OpenSpec 校验并归档。
+
+** Evidence
+*** [PASS] 2026-12-17T02:58:00Z 三层字幕链路、bar 布局与真实长片验证完成
+:PROPERTIES:
+:RESULT: pass
+:END:
+- Python 单测：`uv run --directory tools/videodub pytest -q` → 83 passed（新增 split DP/显示宽度与时间分配、make_subtitles 三份 SRT、bar_geometry/ASS、overlay+bar burn 滤镜、pipeline 布局与 `--subtitle-layout` 透传/非法值、trim 重映射 `zh.single.srt`）。
+- Rust：`concat-dub` 19 passed（build_run_args 含 `--subtitle-layout bar`）；`concat-api --features schema` 84 passed（`subtitleLayout` 非法值返回 Invalid）；`concat-mcp` 14 + e2e 3 passed；`concat --lib panes::dub` 7 passed；`cargo check --locked --profile quick -p concat` 通过；`scripts/locales.py --check` exit 0（新键仅 en/zh-Hans，其余英文回退）。
+- 真实长片（`D:\Temp\dub-long\work\sw_VAk0h5_k`，189 段缓存恢复，trim 缓存命中）：
+  - `subtitleLayout=overlay` → 1920×1080、burn 71s、15s 抽帧确认整句“不是 CD…而是 16000。”为单行叠加且不再两行；summary `subtitle_layout: "overlay"`。
+  - `subtitleLayout=bar` → 1920×1232 H.264+AAC 551.667s、burn 80.8s，底部 152px 黑边，15s/60s 抽帧确认字幕单行居中在黑边内、画面无遮挡；summary `subtitle_layout: "bar"`、`subtitles.single` 指向 `subs/zh.single.srt`（193 cues = 189 段，4 段超宽拆成 2 条）。
+- 窗口面板（`concat.exe --project D:\Temp\ui-project\UiTest`）：File → Dubbing 打开面板，Options 出现 `Subtitle layout`，默认显示 `Overlay on picture`；点击下拉展示 `Overlay on picture` / `Bottom black bar`，选择 `Bottom black bar` 后窗口树显示当前值已切换。
+- 未覆盖：未在面板内实际点击 Start dubbing 跑 bar 任务（面板与 API 共用 `concat_dub::Dub`；API 路径已真实验证）。

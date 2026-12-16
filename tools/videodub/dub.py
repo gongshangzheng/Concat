@@ -9,7 +9,8 @@ import sys
 
 from dubpipe import bundle, covers, pipeline
 from dubpipe.config import (COVER_THEME_CHOICES, DEFAULT_COVER_RATIOS, DEFAULT_COVER_THEME,
-                            DEFAULT_EMO_ALPHA, DEFAULT_LANG, WORK, WHISPER_MODEL)
+                            DEFAULT_EMO_ALPHA, DEFAULT_LANG, DEFAULT_SUBTITLE_LAYOUT,
+                            SUBTITLE_LAYOUTS, WORK, WHISPER_MODEL)
 
 
 def main(argv=None):
@@ -28,6 +29,8 @@ def main(argv=None):
     r.add_argument("--bgm-gain", type=float, default=0.45, help="background music gain 0..1")
     r.add_argument("--no-bgm", action="store_true", help="skip Demucs separation, voice only")
     r.add_argument("--burn-sub", action="store_true", help="burn Chinese subtitles into the video")
+    r.add_argument("--subtitle-layout", default=DEFAULT_SUBTITLE_LAYOUT,
+                   help=f"burned subtitle layout: {', '.join(SUBTITLE_LAYOUTS)} (default: {DEFAULT_SUBTITLE_LAYOUT})")
     r.add_argument("--cookies-from-browser", default=None, help="yt-dlp cookies, e.g. chrome / edge")
     r.add_argument("--cover-time", type=float, default=None, help="seconds of frame used for cover")
     r.add_argument("--cover-theme", default=DEFAULT_COVER_THEME,
@@ -74,6 +77,8 @@ def main(argv=None):
 
     if a.cover_theme not in COVER_THEME_CHOICES:
         ap.error(f"invalid --cover-theme {a.cover_theme!r}; valid themes: {', '.join(COVER_THEME_CHOICES)}")
+    if a.subtitle_layout not in SUBTITLE_LAYOUTS:
+        ap.error(f"invalid --subtitle-layout {a.subtitle_layout!r}; valid layouts: {', '.join(SUBTITLE_LAYOUTS)}")
     cover_ratios = tuple(s.strip() for s in a.cover_ratios.split(",") if s.strip())
     if not cover_ratios:
         ap.error(f"invalid --cover-ratios {a.cover_ratios!r}; valid ratios: {', '.join(covers.COVER_RATIOS)}")
@@ -103,6 +108,7 @@ def main(argv=None):
             events_path=pathlib.Path(a.events) if a.events else None,
             trim_silence=a.trim_silence, silence_db=a.silence_db,
             silence_min=a.silence_min, silence_margin=a.silence_margin,
+            subtitle_layout=a.subtitle_layout,
         )
     except KeyboardInterrupt:
         return 130

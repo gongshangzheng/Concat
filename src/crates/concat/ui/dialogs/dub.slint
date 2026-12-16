@@ -28,6 +28,9 @@ export struct DubData {
     cover-theme: int,
     cover-themes: [string],
     burn-sub: bool,
+    /// Row in `subtitle-layouts`.
+    subtitle-layout: int,
+    subtitle-layouts: [string],
     /// Keep the separated background music in the mix (inverse of `no_bgm`).
     keep-bgm: bool,
     /// Ignore cached stage outputs and run everything again.
@@ -93,6 +96,7 @@ export global Dub {
     callback browse();
     callback cover-theme-changed(index: int);
     callback burn-sub-changed(on: bool);
+    callback subtitle-layout-changed(index: int);
     callback keep-bgm-changed(on: bool);
     callback force-changed(on: bool);
     callback work-root-edited(text: string);
@@ -243,6 +247,15 @@ export component DubDialog inherits Modal {
                         toggled(on) => { Dub.burn-sub-changed(on); }
                     }
                 }
+            }
+        }
+
+        DialogRow {
+            label: I18n.t("dub.subtitleLayout");
+            Select {
+                options: Dub.data.subtitle-layouts;
+                current: Dub.data.subtitle-layout;
+                changed(index) => { Dub.subtitle-layout-changed(index); }
             }
         }
 

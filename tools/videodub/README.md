@@ -74,7 +74,8 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 | `--emo-alpha` | `1.0` | 原句情绪对配音的影响强度 0~1 |
 | `--bgm-gain` | `0.45` | 背景乐增益（说话时再 ducking） |
 | `--no-bgm` | 关 | 跳过 Demucs 人声分离，只保留配音 |
-| `--burn-sub` | 关 | 把中文字幕烧进画面（重编码） |
+| `--burn-sub` | 关 | 按 `--subtitle-layout` 烧录单行中文字幕（重编码） |
+| `--subtitle-layout` | `overlay` | 烧录字幕布局：`overlay` 直接叠加画面；`bar` 在画面底部加黑边并把字幕居中打在黑边内 |
 | `--cookies-from-browser` | 无 | yt-dlp 浏览器 cookies，如 `chrome` / `edge` |
 | `--cover-theme` | `tech-grid` | 封面主题，见下节合法值 |
 | `--cover-ratios` | `4:3,3:4` | 逗号分隔的封面比例，可选 `4:3`/`3:4`/`16:9`/`9:16` |
@@ -105,6 +106,8 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 | `final.mp3` | 纯音频源的配音成片 |
 | `subs/zh.srt` | 中文字幕（中文按 28 字/行换行，标点达到行宽 80% 时才优先断） |
 | `subs/bilingual.srt` | 中英双语字幕 |
+| `subs/zh.single.srt` | 烧录用单行字幕：按显示宽度上限 64 半宽单位（约 32 汉字）生成；超过时优先按标点拆成多段顺序 cue，按显示宽度比例分配原段时间；`trim` 时随其余两份 SRT 一起重映射 |
+| `subs/zh.bar.ass` | `--subtitle-layout bar` 烧录时生成的 ASS 文档（显式 PlayRes 与黑边内居中样式） |
 | `05_mix.wav` | 混音后的纯音频成品（立体声 44.1k，loudnorm） |
 | `05_dub.wav` | 纯配音轨（峰值归一到 0.9，供 `--trim-silence` 做静音检测） |
 | `07_trim.json` | 启用 `--trim-silence` 时记录裁切参数、被裁区间与时长统计；`summary.json` 的 `trim` 为同类摘要 |
@@ -113,7 +116,7 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 | `cover_4x3.png` | 横版封面 1200×900 |
 | `cover_3x4.png` | 竖版封面 1200×1600 |
 | `publish.json` | `export-bundle` 导出的投稿包清单（相对文件名） |
-| `summary.json` | 各阶段耗时、最终路径、封面、`tts_failed`、`segment_fix` 摘要等诊断信息 |
+| `summary.json` | 各阶段耗时、最终路径、`subtitle_layout`、封面、`tts_failed`、`segment_fix` 摘要等诊断信息 |
 | `00_meta.json` / `02_asr.json` / `02_segments.json` / `03_translate.json` / `04_tts/index.json` | 中间元数据、转写（含词级时间）、分段修复结果（`fixed`/`operations_applied`/`warnings`）、翻译与 TTS 索引 |
 
 请求额外比例 `16:9` / `9:16` 时还会产出 `cover_16x9.png`（1920×1080）与 `cover_9x16.png`（1080×1920）。纯音频（无视频轨）输入跳过封面阶段并记录 warning，不产出 PNG。
@@ -121,7 +124,8 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 ## 失败语义
 
 - 源路径不存在且不是受支持 URL：明确报错并非零退出。
-- `--trim-silence` 只检测 `05_dub.wav` 的内部静音（首尾静音不动，避免裁掉片头/片尾音乐），两端各留 `--silence-margin`；按 `ffprobe` 得到的成片时长生成保留区间，裁完后按裁切映射重写 `subs/zh.srt` 与 `subs/bilingual.srt`。缓存命中时复用 `07_trim.json` 的裁切区间但每次仍从新鲜生成的 SRT 重新映射；`--force` 或 `--force-stage trim` 重新检测与裁切。不启用 `--trim-silence` 时默认产物与阶段事件完全不变（若工作目录里留有上次的 `07_trim.json`，会从混音重新 mux 未裁剪的 `final` 并移除该标记）。
+- 烧录布局：`--burn-sub` 默认 `--subtitle-layout overlay`，使用 `subs/zh.single.srt` 的单行 cue 叠在画面上（超过行宽的字幕已在字幕阶段拆成顺序 cue，不再出现两行叠加）。`bar` 用 ffmpeg 在画面底部补黑边（高约画面高度 14%，取偶像素，1080p 约 152px），输出尺寸变为 `宽 × (高 + 黑边高)`，并用 `subs/zh.bar.ass` 把同一单行 cue 垂直居中烧在黑边内；音轨 copy，成片仍名 `final_subbed.mp4`，`summary.json.final` 照旧指向它。纯音频输入不适用 `bar`。
+- `--trim-silence` 只检测 `05_dub.wav` 的内部静音（首尾静音不动，避免裁掉片头/片尾音乐），两端各留 `--silence-margin`；按 `ffprobe` 得到的成片时长生成保留区间，裁完后按裁切映射重写 `subs/zh.srt`、`subs/bilingual.srt` 与 `subs/zh.single.srt`。缓存命中时复用 `07_trim.json` 的裁切区间但每次仍从新鲜生成的 SRT 重新映射；`--force` 或 `--force-stage trim` 重新检测与裁切。不启用 `--trim-silence` 时默认产物与阶段事件完全不变（若工作目录里留有上次的 `07_trim.json`，会从混音重新 mux 未裁剪的 `final` 并移除该标记）。
 - 某句配音没有可用 wav（`04_tts/index.json` 中 `exists` 为假或带 `error`）：仍跑完装配/字幕/封面/物料并写出 `summary.json` 保留诊断产物，`summary.json` 的 `tts_failed` 列出失败句子 id，随后 `pipeline.run` 抛 `RuntimeError`，`dub.py run` 以退出码 `1` 结束，输出包含失败 id。有失败句子的运行不会呈现为完整成品。
 - fetch / asr / translate 异常直接抛出，不吞错。
 - `fix`（分段修复）例外：LLM 调用失败、返回非 JSON 或操作全部非法时不抛异常，写出原分段直拷贝的 `02_segments.json`（`fixed=false`、`operations_applied=0`）并记录 warning，管线继续。

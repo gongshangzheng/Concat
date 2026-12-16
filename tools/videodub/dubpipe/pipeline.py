@@ -18,7 +18,7 @@ from . import subtitle as S
 from . import translate as T
 from . import tts as TTS
 from .config import (DEFAULT_COVER_RATIOS, DEFAULT_COVER_THEME, DEFAULT_EMO_ALPHA, DEFAULT_LANG,
-                     WHISPER_MODEL, WORK)
+                     DEFAULT_SUBTITLE_LAYOUT, SUBTITLE_LAYOUTS, WHISPER_MODEL, WORK)
 from .utils import read_json, write_json
 
 
@@ -45,7 +45,10 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         segment_fix: bool = True, work_dir: pathlib.Path | None = None,
         events_path: pathlib.Path | None = None,
         trim_silence: bool = False, silence_db: float = -40.0,
-        silence_min: float = 1.0, silence_margin: float = 0.15) -> dict:
+        silence_min: float = 1.0, silence_margin: float = 0.15,
+        subtitle_layout: str = DEFAULT_SUBTITLE_LAYOUT) -> dict:
+    if subtitle_layout not in SUBTITLE_LAYOUTS:
+        raise ValueError(f"invalid subtitle layout {subtitle_layout!r}; valid layouts: {', '.join(SUBTITLE_LAYOUTS)}")
     work_root = work_root or WORK
     workdir = pathlib.Path(work_dir) if work_dir else workdir_for(source, work_root)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -129,7 +132,11 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
             ),
         )
     if burn_sub:
-        final = step("burn", lambda: S.burn_subtitles(workdir, pathlib.Path(subs["zh"])))
+        burn_cues = pathlib.Path(subs.get("single") or subs["zh"])
+        final = step(
+            "burn",
+            lambda: S.burn_subtitles(workdir, burn_cues, layout=subtitle_layout),
+        )
 
     mats = {}
     covers_info: list[dict] = []
@@ -178,6 +185,7 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         "final": str(final),
         "mix": str(workdir / "05_mix.wav"),
         "subtitles": subs,
+        "subtitle_layout": subtitle_layout,
         "materials": mats,
         "covers": summary_covers,
         "cover_frames": cover_frames,

@@ -114,7 +114,7 @@ def test_trim_media_caches_cut_and_always_remaps_fresh_subs(tmp_path, monkeypatc
             ]
         ),
     )
-    for name in ("zh.srt", "bilingual.srt"):
+    for name in ("zh.srt", "bilingual.srt", "zh.single.srt"):
         write_srt(
             workdir / "subs" / name,
             [(0.0, 1.5, "A"), (4.0, 5.5, "B")],
@@ -139,15 +139,20 @@ def test_trim_media_caches_cut_and_always_remaps_fresh_subs(tmp_path, monkeypatc
     remapped = trim.parse_srt((workdir / "subs" / "zh.srt").read_text(encoding="utf-8"))
     assert remapped[1]["start"] == pytest.approx(1.7)
     assert remapped[1]["end"] == pytest.approx(2.9)
+    single = trim.parse_srt((workdir / "subs" / "zh.single.srt").read_text(encoding="utf-8"))
+    assert single[1]["start"] == pytest.approx(1.7)
+    assert single[1]["end"] == pytest.approx(2.9)
 
     # Fresh subtitles from the next run are remapped again, while the cut is reused.
-    for name in ("zh.srt", "bilingual.srt"):
+    for name in ("zh.srt", "bilingual.srt", "zh.single.srt"):
         write_srt(workdir / "subs" / name, [(0.0, 1.5, "A"), (4.0, 5.5, "B")])
     out2, info2 = trim.trim_media(workdir, {"has_video": True}, margin=0.2)
     assert out2 == out and info2 == info
     assert len(calls) == 1, "cached trim must not cut again"
     again = trim.parse_srt((workdir / "subs" / "zh.srt").read_text(encoding="utf-8"))
     assert again[1]["start"] == pytest.approx(1.7)
+    again_single = trim.parse_srt((workdir / "subs" / "zh.single.srt").read_text(encoding="utf-8"))
+    assert again_single[1]["start"] == pytest.approx(1.7)
 
     # A changed setting or force recomputes the cut.
     trim.trim_media(workdir, {"has_video": True}, margin=0.2, force=True)

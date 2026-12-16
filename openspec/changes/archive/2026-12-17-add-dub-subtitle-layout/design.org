@@ -1,0 +1,67 @@
+#+TITLE: Design — add-dub-subtitle-layout（三层字幕链路与底部黑边）
+
+* 数据流
+
+```
+03_translate.json
+  ├─ subs/zh.srt          交付/导入：每翻译段一条，28 字换行（保持）
+  ├─ subs/bilingual.srt   交付/导入：每翻译段一条双语（保持）
+  └─ subs/zh.single.srt   烧录：单行 cue（超宽拆成多段、按时间顺序）
+         │
+         ├─ trim  → 三份 SRT 一起重映射，缓存命中复用切点
+         └─ burn  → overlay：画面叠加（默认）
+                    bar：pad 底部黑边 + ASS 居中黑边内
+```
+
+* 决策
+
+** D1 单行 cue 生成
+
+- 显示宽度：`char_width` 以 Unicode `east_asian_width` 的 `W/F/A` 计 2，其余 1；`display_width` 求和，上限 `SINGLE_LINE_WIDTH = 64`（约 32 个汉字）。
+- `split_single_line(text, max_width)`：
+  - 归一空白后切 atom：ASCII 连续字母数字（含 `.,:/_-` 连接）为一个 atom，CJK/标点逐字，空格独立；超过上限的长 atom 用 `_hard_split` 按字符硬切。
+  - DP 在所有 atom 边界上分区：第一目标 cue 数最少，第二目标最小化「非自然断点罚分 + 行宽偏离 0.72×上限」；自然断点 = 行尾为空格或标点或整段结尾；candidate 不得超宽、不得以中文标点开头。
+  - 重建后做安全网：若仍有行首标点则前移合并。
+- `_single_line_cues(segs)`：每条翻译段生成 1+ 个单行 cue；多段时按 `display_width` 占比切分 `[start,end]`，最后一段收在 `end`；写 `subs/zh.single.srt`。
+- `make_subtitles` 返回 `{"zh","bilingual","single"}`；`zh.srt`/`bilingual.srt` 逻辑不变。
+
+** D2 Trim 重映射
+
+- `trim_media` 循环重映射 `zh.srt`、`bilingual.srt`、`zh.single.srt`（存在才处理）；裁切区间与缓存逻辑不变。
+- 拆分在 trim 前基于翻译段生成；trim 后单行 cue 的时间同步缩短/移位。
+
+** D3 Burn 两种布局
+
+- `burn_subtitles(workdir, srt, *, layout="overlay")`，校验 `SUBTITLE_LAYOUTS`。
+- `overlay`：沿用原 `subtitles=<rel>:force_style='FontName=Microsoft YaHei,FontSize=15,...'` 与 libx264/copy audio 参数；字幕源改为 `zh.single.srt`，因此不再双行叠加。
+- `bar`：
+  - `_video_size` 用 `ffprobe` 取 `width×height`；`bar_geometry`：
+    - `font_px = round(height * 15/288)`（与 overlay 的视觉字号一致；1080p=56）
+    - `bar_h = max(round(height*0.14), round(font_px*2.1))`，取偶数（1080p=152；out_h=1232）
+    - `margin_v = round((bar_h - font_px*1.2)/2)`（1080p=42），左右边距 `round(width*0.04)`（1920=77），描边 `round(font_px*1.2/15,1)`（1080p=4.5）
+  - 写 `subs/zh.bar.ass`：显式 `PlayResX/PlayResY=out_h`、`WrapStyle: 2`、`Alignment=2`（底部居中）、单行 dialogue；文本转义花括号。
+  - ffmpeg：`-vf "pad=iw:ih+{bar_h}:0:0:black,ass=subs/zh.bar.ass"`，libx264 medium crf20 yuv420p，音轨 copy，faststart，输出 `final_subbed.mp4`；缺失 `final.mp4` 报错。
+- 无视频轨源没有 `final.mp4`，bar 报错不产出；overlay 行为同前（原实现也要求 final.mp4）。
+
+** D4 Pipeline / CLI / API / Panel
+
+- `pipeline.run(..., subtitle_layout="overlay")` 先校验，`burn` 传 `layout=subtitle_layout` 和 `subs["single"]`；summary 写 `subtitle_layout`。
+- `dub.py run --subtitle-layout overlay|bar`，非法值 `ap.error`。
+- `concat-dub::DubRequest.subtitle_layout: Option<String>` → argv `--subtitle-layout <mode>`。
+- `concat-api Request::DubRun.subtitle_layout: Option<String>` camelCase `subtitleLayout`，dispatch 前校验 `overlay|bar`，错误包含合法值。
+- `concat-mcp dub_start` 描述加 `subtitleLayout`。
+- 面板：`SUBTITLE_LAYOUTS`/`SubtitleLayoutChanged`/默认 0；`DubData.subtitle_layout` + `subtitle_layouts`；Options 下 `dub.subtitleLayout` Select；`lib.rs` 接 `on_subtitle_layout_changed`；en/zh-Hans 三键。
+- README 补选项、`subs/zh.single.srt`、`subs/zh.bar.ass`、summary 字段与行为说明。
+
+* 风险
+
+- `bar` 改变输出分辨率高度；下游只读 `summary.final` 的地方自动获知。`publish.json` 使用相对文件名，不依赖分辨率。
+- ASS `MarginV` 在不同字体度量下可能有几像素偏差；真实抽帧验收后按需微调。
+- DP 拆分对超长无标点文本会均衡切分；所有行宽不超过 64 半宽单位。`zh.single.srt` 在默认未启用 burn 时也生成（字幕阶段产物），但 `overlay` 已改用单行 cue，属既定统一链路变化。
+- 旧测试的 fake `make_subtitles` 未返回 `single` 时 pipeline 以 `subs.get("single") or subs["zh"]` 回退，保持测试 stub 兼容。
+
+* 验证
+
+- `uv run --directory tools/videodub pytest -q`：新增 split/DP、时长分配、make_subtitles 三份 SRT、bar geometry/ASS、burn overlay/bar 滤镜、pipeline 布局透传、CLI 非法值、trim 重映射 single 单测。
+- Rust：`concat-dub`（build_run_args 含 layout）、`concat-api --features schema`（subtitleLayout 校验）、`concat-mcp`、`concat --lib panes::dub`、`cargo check --locked --profile quick -p concat`、`scripts/locales.py --check`、`git diff --check`。
+- 真实长片：`D:\Temp\dub-long\work\sw_VAk0h5_k` 重跑 `trimSilence=true,burnSub=true,subtitleLayout=bar`，验证 `ffprobe` 1920×1232、551.7s、底部黑边和单行字幕居中；再跑 overlay 确认 1920×1080；抽帧与窗口面板下拉验收。

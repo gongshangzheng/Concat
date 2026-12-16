@@ -757,6 +757,7 @@ impl Api {
                 bgm_gain,
                 no_bgm,
                 burn_sub,
+                subtitle_layout,
                 cookies_from_browser,
                 cover_time,
                 cover_theme,
@@ -783,6 +784,7 @@ impl Api {
                     bgm_gain,
                     no_bgm,
                     burn_sub,
+                    subtitle_layout,
                     cookies_from_browser,
                     cover_time,
                     cover_theme,
@@ -1857,6 +1859,7 @@ impl Api {
     ) -> Result<Started, ApiError> {
         const COVER_THEMES: &[&str] = &["editorial-dark", "clean-light", "tech-grid", "warm-card"];
         const COVER_RATIOS: &[&str] = &["4:3", "3:4", "16:9", "9:16"];
+        const SUBTITLE_LAYOUTS: &[&str] = &["overlay", "bar"];
         const FORCE_STAGES: &[&str] = &[
             "fetch", "asr", "fix", "translate", "tts", "assemble", "mux", "trim",
             "materials",
@@ -1903,6 +1906,14 @@ impl Api {
             return Err(ApiError::invalid(format!(
                 "invalid forceStage value {stage:?}; valid stages: {}",
                 FORCE_STAGES.join(", ")
+            )));
+        }
+        if let Some(layout) = &request.subtitle_layout
+            && !SUBTITLE_LAYOUTS.contains(&layout.as_str())
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid subtitleLayout {layout:?}; valid layouts: {}",
+                SUBTITLE_LAYOUTS.join(", ")
             )));
         }
         if let Some(threshold) = request.silence_db
@@ -5622,7 +5633,8 @@ mod tests {
     #[test]
     fn dub_run_refuses_invalid_arguments_before_starting_a_job() {
         let (mut api, _scratch, _events) = api();
-        let mut run = |source: &str, cover_theme: Option<&str>, ratios: Option<Vec<String>>, stages: Option<Vec<String>>| {
+        let mut run = |source: &str, cover_theme: Option<&str>, ratios: Option<Vec<String>>,
+                       stages: Option<Vec<String>>, subtitle_layout: Option<&str>| {
             api.dispatch(Request::DubRun {
                 source: source.to_owned(),
                 work_root: None,
@@ -5634,6 +5646,7 @@ mod tests {
                 bgm_gain: None,
                 no_bgm: None,
                 burn_sub: None,
+                subtitle_layout: subtitle_layout.map(str::to_owned),
                 cookies_from_browser: None,
                 cover_time: None,
                 cover_theme: cover_theme.map(str::to_owned),
@@ -5651,25 +5664,29 @@ mod tests {
             })
         };
 
-        let empty = err(run("   ", None, None, None));
+        let empty = err(run("   ", None, None, None, None));
         assert_eq!(empty.code, ErrorCode::Invalid);
         assert!(empty.message.contains("source"), "{}", empty.message);
 
-        let theme = err(run("https://example.com/v", Some("neon"), None, None));
+        let theme = err(run("https://example.com/v", Some("neon"), None, None, None));
         assert_eq!(theme.code, ErrorCode::Invalid);
         for valid in ["editorial-dark", "clean-light", "tech-grid", "warm-card"] {
             assert!(theme.message.contains(valid), "{}", theme.message);
         }
 
-        let ratio = err(run("https://example.com/v", None, Some(vec!["1:1".to_owned()]), None));
+        let ratio = err(run("https://example.com/v", None, Some(vec!["1:1".to_owned()]), None, None));
         assert_eq!(ratio.code, ErrorCode::Invalid);
         assert!(ratio.message.contains("16:9"), "{}", ratio.message);
 
-        let stage = err(run("https://example.com/v", None, None, Some(vec!["nope".to_owned()])));
+        let stage = err(run("https://example.com/v", None, None, Some(vec!["nope".to_owned()]), None));
         assert_eq!(stage.code, ErrorCode::Invalid);
         assert!(stage.message.contains("translate"), "{}", stage.message);
 
-        let missing = err(run("C:/definitely/missing.mp4", None, None, None));
+        let layout = err(run("https://example.com/v", None, None, None, Some("side")));
+        assert_eq!(layout.code, ErrorCode::Invalid);
+        assert!(layout.message.contains("overlay") && layout.message.contains("bar"), "{}", layout.message);
+
+        let missing = err(run("C:/definitely/missing.mp4", None, None, None, None));
         assert_eq!(missing.code, ErrorCode::Invalid);
         assert_eq!(api.running(), 0, "no job was started");
     }

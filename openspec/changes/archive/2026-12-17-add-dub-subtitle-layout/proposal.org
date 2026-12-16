@@ -1,0 +1,28 @@
+#+TITLE: Proposal — Dubbing 字幕第二种布局（底部黑边）与单行拆分链路
+
+* Why
+
+现在 `--burn-sub` 直接把中文字幕叠在画面上（`overlay`），对本集信息密度高的画面有遮挡。用户需要第二种可选方案：在视频下方加黑边，把字幕打在黑边内；同时烧录字幕尽量保持一行，超宽时拆成按时间顺序播放的多段单行 cue，而不是在一条字幕里折成两行。为避免字幕生成、裁剪重映射和烧录各自处理换行，重新梳理成「交付字幕 / 烧录用单行 cue / 布局渲染」三层。
+
+* What Changes
+
+1. **字幕阶段**：`make_subtitles` 除 `subs/zh.srt`、`subs/bilingual.srt`（仍按翻译段一条 cue）外，生成 `subs/zh.single.srt` 烧录专用单行 cue；按显示宽度（中文 2、ASCII 1）上限 64 半宽单位拆分长句，优先标点/空格断行，不丢字、行首无标点，多段按显示宽度比例分配原段时间。
+2. **Trim 阶段**：`trim_media` 重映射 `zh.srt`、`bilingual.srt` 与 `zh.single.srt`；缓存命中仍对新鲜生成的三份字幕重映射。
+3. **Burn 阶段**：新增 `--subtitle-layout overlay|bar`（默认 `overlay`）。`overlay` 用单行 cue 按原样式叠在画面；`bar` 探测成片分辨率，底部补约 14% 高度的偶数像素黑边，生成显式 PlayRes 的 `subs/zh.bar.ass` 将单行 cue 垂直居中烧在黑边内，输出 `W × (H + bar_h)`，音轨 copy，`final` 仍为 `final_subbed.mp4` 且写入 `summary.subtitle_layout`。
+4. **接入**：CLI/`concat-dub`/`concat-api`（`subtitleLayout` 校验）/`concat-mcp` 描述/面板 Options 下拉与 en、zh-Hans 文案；README 补齐产物与行为；测试与真实长片 bar 渲染验证。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- `specs/concat-dub-toolchain/spec.org`：ADDED「字幕单行烧录 cue 与布局选项」。
+
+* Impact
+
+- 修改 `tools/videodub/{dub.py,README.md}`、`dubpipe/{config,utils,subtitle,pipeline,trim}.py`、`tests/*`；`src/crates/concat-dub/src/lib.rs`、`concat-api/src/{message,lib}.rs`、`concat-mcp/src/tools.rs`、`concat/src/panes/dub.rs`、`ui/dialogs/dub.slint`、`src/lib.rs`、`locales/{en,zh-Hans}.json`。
+- 默认仍为 `overlay`，`zh.srt`/`bilingual.srt` 与翻译段条数保持一一对应不变；新增可选 `bar` 布局会改变输出视频高度并在底部增加黑边。
+- 不触碰主工作树既有未提交文件；不改 `models/`、`assets/**`、`Cargo.toml`/`Cargo.lock`。
