@@ -1,0 +1,4 @@
+schema: spec-driven-org
+created: 2026-12-16
+goal: 把翻译配音外部工具链（videodub：翻译配音 + 双语字幕 + 横竖双封面 + 双平台投稿文案）收进 concat 仓
+  tools/videodub，封面按设计 skill 原则重做，文案引入社区 skill

@@ -1,0 +1,148 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO 建立 tools/videodub 脚手架并迁入现有管线代码
+:PROPERTIES:
+:ID: 66daf157-180a-4964-8a3f-5d22bc221453
+:FILES: tools/videodub/**
+:RESOURCES: worktree/videodub
+:END:
+
+在 concat 仓（工作目录就是你自己的 worktree，分支从 `vedit-zh` 切出）新建 `tools/videodub/` 这个独立 Python 3.12 + `uv` 项目，把本机现有管线 `D:\code\VideoDub` 的**源码**迁入（只读源目录，不要修改或删除它）。先读 `openspec/changes/add-dub-toolchain/design.org` 的 D1 文件清单与 D7 测试约定，按其中路径与命名落盘。
+
+要做的事：
+
+一是写 `tools/videodub/pyproject.toml`：`name = "videodub"`、`version = "0.1.0"`、`requires-python = ">=3.12,<3.13"`；`dependencies` 与 `D:\code\VideoDub\pyproject.toml` 对齐（`yt-dlp>=2025.1.1`、`faster-whisper>=1.1.0`、`openai>=1.40`、`pillow>=10.0`、`numpy>=1.26`、`soundfile>=0.12`、`requests>=2.31`）；`[project.optional-dependencies] bgm = ["demucs>=4.0.1"]`；`[dependency-groups] dev = ["pytest>=8"]`。
+
+二是从 `D:\code\VideoDub` 复制以下源码到 `tools/videodub/` 相同相对路径，保持内容可用（修正为仓库内相对导入即可，不做重构）：`dub.py`、`dubpipe/__init__.py`、`dubpipe/config.py`、`dubpipe/utils.py`、`dubpipe/fetch.py`、`dubpipe/asr.py`、`dubpipe/translate.py`、`dubpipe/tts.py`、`dubpipe/tts_worker.py`、`dubpipe/assemble.py`、`dubpipe/subtitle.py`、`dubpipe/materials.py`、`dubpipe/pipeline.py`。`pyproject.toml` 里的 `name`/`description` 可直接沿用或改成 videodub；`dub.py` 与模板里 `ROOT = Path(__file__).resolve().parent.parent` 这类相对路径逻辑要确保在 `tools/videodub/` 下仍指向 `tools/videodub/`（检查 `dubpipe/config.py` 的 `ROOT`/`WORK` 与新位置一致）。复制 `README.md` 并改掉其中只属于旧目录的路径（产物、IndexTTS 位置可保留为 `D:\code\IndexTTS` 默认，后续任务还会重写 README）。
+
+三是写 `tools/videodub/.gitignore`：忽略 `work/`、`.venv/`、`__pycache__/`、`*.pyc`；**不要**忽略 `tests/`、`dubpipe/` 任何源码或 `.venv` 以外的运行产物。
+
+四是写 `tools/videodub/tests/test_imports.py`：用 `subprocess` 调 `[sys.executable, "dub.py", "--help"]`（cwd 为 `tools/videodub`）断言返回码 0 且输出包含 `run`；再直接 `import dubpipe.config, dubpipe.utils, dubpipe.subtitle, dubpipe.pipeline` 断言模块可导入且 `dubpipe.config.ROOT.name == "videodub"`。
+
+交付约束：只改 `:FILES:` 里的文件；不碰 `src/**`、`models/manifest.toml`、`assets/**`、其他 `openspec/**`；不运行任何 `openspec` 命令，不碰 `openspec/changes/add-dub-toolchain/tasks.org`。完成后在本 worktree 执行 `git add tools/videodub && git commit -s -m "tools/videodub: scaffold and migrate dubbing pipeline"`，保持 tracked 工作树干净（untracked 的 `.venv` 已被 .gitignore 忽略）。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_imports.py` 通过；`tools/videodub` 下存在 design.org D1 清单列出的全部迁入源码（`dub.py`、`dubpipe/` 的 11 个模块、`pyproject.toml`、`.gitignore`、`README.md`、`tests/test_imports.py`）。
+
+* TODO 实现多比例主题封面子系统 dubpipe/covers.py
+:PROPERTIES:
+:ID: d6510a74-9f28-4cae-a7c9-56cbc28ba4dc
+:FILES: tools/videodub/dubpipe/covers.py,tools/videodub/tests/test_covers.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 66daf157-180a-4964-8a3f-5d22bc221453
+:END:
+
+新建 `tools/videodub/dubpipe/covers.py`：纯 Pillow + numpy 的离线封面渲染器，接口与规则以 `openspec/changes/add-dub-toolchain/design.org` 的 D2 为准，用 `tools/videodub/tests/test_covers.py` 逐条钉住。
+
+要交的公开接口（关键字参数化，调用方按这些名字用）：
+
+=COVER_RATIOS = {"4:3": (1200, 900), "3:4": (1200, 1600), "16:9": (1920, 1080), "9:16": (1080, 1920)}=，=COVER_THEMES = ("editorial-dark", "clean-light", "tech-grid", "warm-card")=，非法 theme/ratio 抛 `ValueError` 且消息里列出合法值。
+
+=select_cover_frame(video_path, duration, *, sample_fractions=(0.12, 0.28, 0.45, 0.65, 0.82), workdir=None, ffmpeg="ffmpeg") -> (frame_path, meta)=：按 fraction 用 `ffmpeg -ss <t> -i <video_path> -frames:v 1` 抽 PNG 候选帧到临时目录；用 Pillow/numpy 算平均亮度（灰度均值）与清晰度（相邻像素灰度差的绝对均值）；跳过黑帧（亮度 < 16）和模糊帧（清晰度低于候选阈值：取各候选清晰度中位数的 0.6 倍，且有绝对下限 2.0，避免全模糊时阈值过低），采用第一张通过的帧并返回其路径与 `{"frame_time": 秒, "luminance": float, "sharpness": float}`；全部不通过时回退取清晰度最高的一帧（不静默丢）；`workdir` 非空时把选中的帧另存 `<workdir>/cover_frame.png`。
+
+=render_cover(frame_path, out_path, *, title, theme="tech-grid", ratio="4:3", subtitle=None, badge="中文配音", focus=(0.5, 0.35), accent=None) -> dict=：按 `COVER_RATIOS[ratio]` 尺寸做 cover-crop 底图（用 `focus` 控制 object-position 中心偏移），叠加主题底板/渐变/网格、标题文本（中文按字、英文按词自动换行，≤3 行，逐级缩字号直到宽高都进安全区；4:3 与 16:9 左对齐标题块+底部渐变，3:4 与 9:16 上 55% 留给画面、下 45% 标题块且底部 12% 不放字）、右上或左上「中文配音」角标圆角块；主题配色与观感按 design.org D2 四种（editorial-dark 深色胶片压暗+白字+琥珀 accent；clean-light 浅色卡片+深墨字+细边线；tech-grid 暗底细网格+青色 accent；warm-card 暖米色底板+深棕字+圆角相框感）；默认 `accent` 与各主题主色一致，传自定义 hex 则覆盖。返回 `{"ratio","path","width","height","theme","title","focus"}`。中文字体探测顺序：`C:\Windows\Fonts\msyhbd.ttc`、`C:\Windows\Fonts\msyh.ttc`、`/System/Library/Fonts/PingFang.ttc`、`/usr/share/fonts/**/NotoSansCJK*`，都没有回退 `ImageFont.load_default()`。渲染不做任何网络请求、不读写 `D:\code\VideoDub`。
+
+=render_covers(frame_path, workdir, *, title, ratios=("4:3", "3:4"), theme="tech-grid", badge="中文配音", subtitle=None, focus=(0.5, 0.35), accent=None) -> list[dict]=：输出文件名固定 `cover_4x3.png`、`cover_3x4.png`、`cover_16x9.png`、`cover_9x16.png`（把 `:` 换成 `x`），写到 `workdir` 并逐个返回 `render_cover` 的 dict（外加文件写入成功断言）。
+
+测试 `tools/videodub/tests/test_covers.py`（全部离线、用 Pillow 合成图像在 `tmp_path` 里进行，不依赖 ffmpeg 真视频）：(1) 四个主题 × 4:3 与 3:4 都能 `render_cover` 成功、输出 PNG 的实际像素尺寸严格等于 `COVER_RATIOS`、文件非空；(2) `render_covers` 默认产出 `cover_4x3.png` 与 `cover_3x4.png`，传 `("4:3","3:4","16:9","9:16")` 出四张；(3) 非法 theme / ratio 抛 `ValueError` 且消息含合法值；(4) `render_cover` 返回 dict 含 `frame_time` 以外的键（`ratio/path/width/height/theme/title`），`--focus` 外传不崩；(5) 抽帧挑选逻辑：用 monkeypatch 注入伪造 `_extract_frame(video, t, out)` 产生「t=1 纯黑、t=2 高斯模糊、t=3 高对比条纹清晰」三张图，断言 `select_cover_frame` 选中 t=3 的帧并返回其时间；再造「全部黑」场景断言回退到清晰度最高的帧而不是抛错；(6) 标题超长（如 40 个汉字）时仍成功且不越界（可断言输出图尺寸不变与函数返回值 `title` 完整）；(7) `render_cover` 的 `badge` 与标题都实际绘制（例如输出图在对应区域不是纯底图色，可用像素方差或与无标题渲染的字节差异断言）。
+
+约束：只写 `:FILES:` 两个文件；不 import 任何需要 GPU/模型/网络的东西（只允许 pillow、numpy、标准库与 `dubpipe` 内已有纯函数）；不改其他 `dubpipe/*.py`。完成后 `git add` 并 `git commit -s -m "tools/videodub: multi-ratio themed cover renderer"`，保持 tracked 树干净。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_covers.py` 全绿；该测试覆盖黑帧/模糊帧拒绝与全黑回退、四主题、4:3/3:4/16:9/9:16 尺寸、非法参数 `ValueError`、超长标题。
+
+* TODO 文案 prompts 与双平台结构化物料 materials.py
+:PROPERTIES:
+:ID: 39cd8d7a-60de-4eb9-9abd-0d0846a707fd
+:FILES: tools/videodub/dubpipe/materials.py,tools/videodub/dubpipe/prompts/**,tools/videodub/tests/test_materials.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: d6510a74-9f28-4cae-a7c9-56cbc28ba4dc
+:END:
+
+改造 `tools/videodub/dubpipe/materials.py` 并新增 `tools/videodub/dubpipe/prompts/` 三个中文 markdown 文件，把投稿文案做成双平台结构化字段；规则以 `openspec/changes/add-dub-toolchain/design.org` 的 D3 与 `specs/concat-dub-toolchain/spec.org` 的「双平台投稿文案字段」为准（先读它们）。
+
+`dubpipe/prompts/bilibili_copy.md`、`douyin_copy.md`、`cover_design.md`：自写中文原则摘要，不整段复制他人原文；每个文件开头注明参考来源 URL（`https://skills.sh/coreyhaines31/marketingskills/social-content`、`https://skills.sh/illyism/seo-skills/youtube-seo`、`https://skills.sh/social-media-skills/skills/thumbnail-design`、`https://skills.sh/thecraighewitt/skills/description-seo`）。内容要点：B 站简介分点、信息密度、话题标签、原视频链接；抖音标题 ≤30 字、正文首句抓人 ≤1000 字且写「原视频：<原链接>」、话题 3–5 个；封面设计原则（标题与缩略图是一体不重复、移动端大字号高对比、承诺而非海报、主体聚焦与安全区）。
+
+`materials.py` 提供 `prompt_sources() -> list[dict]`（返回 `[{"name","url"}]`）与 `generate_materials(workdir, cover_time=None, force=False) -> dict`：读 `00_meta.json` 与 `03_translate.json`，调用 LLM（沿用现有 OpenAI 兼容 `llm_config()` 与 `_chat_json`）一次产出并落盘 `06_materials.json`，结构为：顶层 `titles`（5 个候选标题）、`title`（= `titles[0]`）、`bilibili: {title, description, tags}`、`douyin: {title, body, tags}`、`tags`（合并去重列表）、`source_link`、`copy_sources`（= `prompt_sources()`）、`description`（兼容旧字段 = bilibili.description）；`bilibili.description` 与 `douyin.body` 必须包含 `原视频：<source_link>`（LLM 返回里没有就由代码补齐）；`douyin.title` 截断到 ≤30 字、`douyin.body` 截断到 ≤1000 字、`douyin.tags` 截断到 ≤5 个（超出部分只留在顶层 `tags`）；`source_link` 取 `meta["webpage_url"]`（本地文件无链接时用 `source` 文本）。LLM 调用抛错时必须走本地回退：`douyin.title` 用 `meta["title"]` 截断 ≤30、body 用 `meta["description"]` 或 `"原视频：<link>"` 且保证含原链、`bilibili.description` 含原链且非空、tags 取默认不超过 5 个；不得抛异常导致流程中断。本任务**不要**动封面渲染（`cover`/`cover.jpg` 相关逻辑可暂时保留原样，后续任务会替换）。
+
+`tools/videodub/tests/test_materials.py`（离线，monkeypatch 掉网络/LLM，不调用真实 API）：(1) 用 monkeypatch 让 `_chat_json` 返回完整 fixture（含 12 个抖音候选 tags、含超长 title），调用 `generate_materials(tmp_workdir)`，断言落盘的 `06_materials.json` 字段齐全、`douyin.tags` ≤5 且其余在顶层 `tags`、`douyin.title` ≤30、`douyin.body` ≤1000、body 与 bilibili.description 都含 `原视频：<url>`、`copy_sources` 非空且含 skills.sh 链接；(2) 让 `_chat_json` 抛异常，断言回退结果仍满足上述全部约束且链接保留；(3) 断言三个 prompt 文件存在、非空、包含来源 URL 关键词（`skills.sh`、`social-content`、`youtube-seo`、`thumbnail-design`）；(4) `prompt_sources()` 返回 4 个来源；(5) 再次调用能读缓存不重复调用 LLM（用计数 monkeypatch 验证）。测试里造一个最小的 `00_meta.json` 与 `03_translate.json` 到 `tmp_path`。
+
+约束：只写 `:FILES:` 里的路径；不碰 `covers.py`、`pipeline.py`、`dub.py`、`pyproject.toml`；不发起真实网络请求。完成后 `git add` 并 `git commit -s -m "tools/videodub: dual-platform copy prompts and structured materials"`，保持 tracked 树干净。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_materials.py` 全绿，覆盖正常结构化输出、超限截断、LLM 失败回退、prompt 来源与缓存复用。
+
+* TODO 封面渲染接入管线与 CLI 参数
+:PROPERTIES:
+:ID: 2d0b0f6c-0f01-450d-b77c-cc89ab0f13b9
+:FILES: tools/videodub/dub.py,tools/videodub/dubpipe/pipeline.py,tools/videodub/dubpipe/materials.py,tools/videodub/dubpipe/config.py,tools/videodub/tests/test_pipeline_cover_wiring.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 39cd8d7a-60de-4eb9-9abd-0d0846a707fd
+:END:
+
+把 `dubpipe/covers.py` 接进管线，并按 `openspec/changes/add-dub-toolchain/design.org` 的 D4 加 CLI/配置（先读 design.org D2/D4 与 specs 的「横竖双比例封面」）。
+
+`dubpipe/config.py`：新增常量 `DEFAULT_COVER_THEME = "tech-grid"`、`DEFAULT_COVER_RATIOS = ("4:3", "3:4")`、`COVER_THEME_CHOICES = ("editorial-dark", "clean-light", "tech-grid", "warm-card")`（与 covers.py 的值保持一致，别重复写死两份不一致的元组——可从 covers 导入或两边共用常量）。
+
+`dubpipe/pipeline.py`：`run(...)` 新增关键字参数 `cover_theme: str = DEFAULT_COVER_THEME`、`cover_ratios: tuple[str, ...] | list[str] = DEFAULT_COVER_RATIOS`。在 `materials` 阶段之后：读 `06_materials.json` 拿到 `title`（缺失时回退 `meta["title"]`）；若 `meta.get("has_video")` 为真则对 `meta["media"]` 抽帧（调用 `covers.select_cover_frame` 与 `covers.render_covers`）产出 PNG；把返回的封面列表写进 `06_materials.json` 的 `covers` 字段与 `summary.json` 的 `covers` 字段，并把 `cover_frames`（`{"frame_time", "luminance", "sharpness"}`）写进 `06_materials.json`；纯音频（`has_video` 假）时跳过并 `print` 一条 warning，不产出 PNG。旧 `materials.py` 的 `cover.jpg` 静态模板若仍被调用则移除其调用点（`materials.generate_materials` 里旧的 `_render_cover` 逻辑改为不再默认渲染 `cover.jpg`，保留函数可不调；`06_materials.json` 里不再要求 `cover` 字段，可保留为第一张封面路径以兼容旧字段，值取 4:3 封面 `cover_4x3.png`）。
+
+`dub.py`：`run` 子命令新增 `--cover-theme`（默认 `DEFAULT_COVER_THEME`；解析后校验在 `COVER_THEME_CHOICES` 内，否则 argparse 报错并列出合法值）与 `--cover-ratios`（逗号分隔字符串，默认 `"4:3,3:4"`；逐个校验在 `covers.COVER_RATIOS` 内，非法时报错并列出合法比例；解析为 tuple 传给 `pipeline.run`）。
+
+`tools/videodub/tests/test_pipeline_cover_wiring.py`（离线、不跑真实模型/ffmpeg）：(1) 用 monkeypatch 替换 `dubpipe.pipeline` 的 `fetch.fetch`、`asr.transcribe`、`translate.translate`、`tts.synthesize`、`assemble.assemble`、`assemble.mux`、`subtitle.make_subtitles`、`materials.generate_materials` 为轻量 stub（返回满足契约的小数据，并在 tmp workdir 里创建必要的 `final.mp4`/`06_materials.json` 等占位文件）；再 monkeypatch `covers.select_cover_frame` 与 `covers.render_covers` 记录调用参数并写入假的 PNG 文件返回 dict 列表，断言：管线把 `cover_theme="warm-card"` 与 `cover_ratios=("4:3","3:4")` 传给 `render_covers`、`06_materials.json` 与 `summary.json` 中出现 `covers` 列表、`06_materials.json` 含 `cover_frames`；`has_video=False` 时 `render_covers` 未被调用且 summary 有 warning/空 covers。(2) CLI 解析：`dub.main(["run", "x.mp4", "--cover-theme", "neon", ...])` 以 SystemExit 非 0 退出并输出含合法主题；合法 `--cover-theme warm-card --cover-ratios 4:3,3:4` 能进入 `pipeline.run`（monkeypatch `pipeline.run` 捕获 kwargs 断言 `cover_theme` 与 tuple）。(3) 读 `06_materials.json` 的 `cover` 字段等于 `cover_4x3.png` 相对/绝对路径存在（stub 写的）。
+
+约束：只改 `:FILES:` 的 5 个文件；不碰 `covers.py`、`materials` 的 copy prompt 文案、不新增依赖；不改 `openspec/**`。完成后 `git add` 并 `git commit -s -m "tools/videodub: wire themed covers into pipeline and CLI"`，保持 tracked 树干净。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_pipeline_cover_wiring.py` 全绿；CLI 非法主题/比例报错并列出合法值；`--cover-theme`/`--cover-ratios` 透传到 `render_covers` 与 `06_materials.json`/`summary.json` 的 `covers`。
+
+* TODO 配音失败语义、契约测试与 README
+:PROPERTIES:
+:ID: bf480620-29fc-492a-9796-44efd61be43e
+:FILES: tools/videodub/dubpipe/pipeline.py,tools/videodub/dub.py,tools/videodub/README.md,tools/videodub/tests/test_contract.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: 2d0b0f6c-0f01-450d-b77c-cc89ab0f13b9
+:END:
+
+按 `openspec/changes/add-dub-toolchain/design.org` D6 与 `specs/concat-dub-toolchain/spec.org` 的「配音失败不得静默」改失败语义，补齐 README（`tools/videodub/README.md`）与契约测试 `tools/videodub/tests/test_contract.py`。
+
+`dubpipe/pipeline.py`：`run(...)` 在 `tts` 后已能拿到 `index`（`TTS.synthesize` 返回的列表，每项含 `exists`/`error`）；计算 `failed = [i["id"] for i in index if not i.get("exists") or i.get("error")]`；把 `tts_failed: failed` 写进 `summary.json`（已有字段保持）；即使 `failed` 非空也继续跑完 assemble/subtitles/封面/物料并写出 `summary.json`（保留诊断产物），但在函数末尾 `raise RuntimeError("TTS failed for segments: " + ",".join(map(str, failed)))`（或先写 summary 再抛）；`dub.py main()` 现有 `except Exception` 打印 `ERROR: ...` 返回 1 的逻辑保持，确保 `dub.py run` 进程退出码为 1。
+
+`tools/videodub/README.md` 重写为当前工具的真实说明书（中文即可）：项目定位（Concat 外部工具链，不侵入 Rust 核心）、依赖与首次 `uv sync --extra bgm`、命令 `uv run python dub.py run <url|file>`、`export-bundle`、全部选项表（`--work-root`/`--lang`/`--src-lang`/`--asr-model`/`--emo-alpha`/`--bgm-gain`/`--no-bgm`/`--burn-sub`/`--cookies-from-browser`/`--cover-theme`/`--cover-ratios`/`--force-stage`/`--force`/`--max-segments`/`--no-materials`）、产物清单（必须点名 `final.mp4`、`final.mp3`、`subs/zh.srt`、`subs/bilingual.srt`、`05_mix.wav`、`04_tts/seg_*.wav`、`06_materials.json`、`cover_4x3.png`、`cover_3x4.png`、`publish.json`、`summary.json`）、四种封面主题名（`editorial-dark`、`clean-light`、`tech-grid`、`warm-card`）、环境变量（`INDEXTTS_DIR`、`INDEXTTS_CKPT`、`VDUB_WORK`、`VDUB_WHISPER_DIR`、`VDUB_ASR_MODEL`、`VDUB_ASR_DEVICE`、`VDUB_LLM_BASE_URL`、`VDUB_LLM_API_KEY`、`VDUB_LLM_MODEL`）、不足与限制（单音色、IndexTTS 非商用许可、IndexTTS 显存约 7.5 GB 独占、翻译依赖 OpenAI 兼容网关）；不要提任何本机绝对路径之外不存在的脚本或旧技能名。
+
+`tools/videodub/tests/test_contract.py`（离线、用 monkeypatch/stub 不走真实模型）：(1) 失败语义：monkeypatch 各阶段如 `test_pipeline_cover_wiring.py` 的 stub，但让 `tts.synthesize` 返回 `[{"id":0,"exists":False,"error":"boom","start":0,"end":1,"zh":"x","out":"missing.wav"}, {"id":1,"exists":True,"error":None,...}]`，断言 `pipeline.run(...)` 抛 `RuntimeError` 且消息含 `0`，并且 `workdir/summary.json` 已写出且 `tts_failed == [0]`；用 `dub.main([...])` 调用时进程内返回码为 1（`main` 返回 1）。(2) 正常路径 `tts_failed == []` 不抛。(3) README 契约：读 `tools/videodub/README.md` 断言包含上述产物名（`cover_4x3.png`、`cover_3x4.png`、`publish.json`、`subs/zh.srt`）、四个主题名、`VDUB_LLM_BASE_URL`、`INDEXTTS_DIR` 与 `uv sync`。(4) `.gitignore` 契约：读 `tools/videodub/.gitignore` 断言含 `work/` 与 `.venv/`。
+
+约束：只改 `:FILES:` 的 4 个文件；不碰 `covers.py`、`materials.py`、`fetch/asr/translate/tts/assemble/subtitle` 等；不新增依赖、不改 `openspec/**`。完成后 `git add` 并 `git commit -s -m "tools/videodub: fail loudly on missing TTS, contract tests, README"`，保持 tracked 树干净。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_contract.py` 全绿；README 列出产物、四主题、环境变量与限制；TTS 失败时 `pipeline.run` 抛错且 `summary.json.tts_failed` 非空、`dub.main` 返回非零。
+
+* TODO 投稿包导出 dub.py export-bundle 与 publish.json
+:PROPERTIES:
+:ID: 15881e7e-744a-46ad-bb7b-239ebb9d1ed0
+:FILES: tools/videodub/dub.py,tools/videodub/dubpipe/bundle.py,tools/videodub/tests/test_export_bundle.py
+:RESOURCES: worktree/videodub
+:DEPENDS_ON: bf480620-29fc-492a-9796-44efd61be43e
+:END:
+
+按 `openspec/changes/add-dub-toolchain/design.org` D5 与 `specs/concat-dub-toolchain/spec.org` 的「投稿包导出」实现 `dubpipe/bundle.py` 与 `dub.py export-bundle <workdir>` 子命令。
+
+`dubpipe/bundle.py`：`export_bundle(workdir) -> Path`。读 `<workdir>/06_materials.json`；成片文件按顺序找 `final.mp4`、`final.mp3`（都无则抛 `FileNotFoundError` 并在消息里写 `missing video` 与 `final.mp4`）；必须存在 `cover_4x3.png` 与 `cover_3x4.png`（缺哪个在 `FileNotFoundError` 消息里点名哪个）；写 `<workdir>/publish.json`：
+=schema_version: 1=、=media_type: "video"=、=assets: {"video": <成片文件名，相对>, "images": [], "cover": "cover_4x3.png"}=、=common: {"title": douyin.title, "body": douyin.body, "tags": douyin.tags 至多 5 个} =、=platforms: {"douyin": {"enabled": True, "action": "review", "title": douyin.title, "body": douyin.body, "tags": douyin.tags 至多 5 个, "cover": "cover_4x3.png", "coverVertical": "cover_3x4.png"}}=。全部用相对文件名（不写绝对路径）。返回写出的 `publish.json` 路径。若缺 `06_materials.json` 抛 `FileNotFoundError` 并点名文件。
+
+`dub.py`：新增子命令 `export-bundle`（argparse）带位置参数 `workdir`；调用 `export_bundle`，成功 print 退出 0；`FileNotFoundError`/`ValueError` 时打印 `ERROR: ...` 返回 1（复用现有 try/except 风格）。`dub main(argv)` 现有结构要同时支持 `run` 与 `export-bundle`。
+
+`tools/videodub/tests/test_export_bundle.py`（离线）：用 `tmp_path` 造 `final.mp4`、`final.mp3`（或只造其一）、`cover_4x3.png`、`cover_3x4.png`、`06_materials.json`（含 `douyin: {title, body, tags:[6 个], ...}`、`bilibili: {...}`），调 `export_bundle(tmpdir)` 断言返回路径存在、JSON 内容逐项等于预期：`schema_version == 1`、`media_type == "video"`、`assets.video == "final.mp4"`、`assets.cover == "cover_4x3.png"`、`platforms["douyin"]["action"] == "review"`、`platforms["douyin"]["cover"] == "cover_4x3.png"`、`platforms["douyin"]["coverVertical"] == "cover_3x4.png"`、`platforms["douyin"]["tags"]` 长度 ≤5 且等于 `douyin.tags[:5]`、`common["title"]`/`common["body"]` 与 `douyin.title`/`douyin.body` 一致；再造缺 `final.mp4`/`final.mp3` 的目录断言 `FileNotFoundError` 消息含 `final.mp4` 且未写出 `publish.json`；缺 `cover_3x4.png` 断言消息点名 `cover_3x4.png`；缺 `06_materials.json` 断言点名它。再测 CLI：`dub.main(["export-bundle", str(tmpdir)]) == 0` 且 stdout 含 `publish.json`；对缺文件目录 `dub.main(...) == 1`。
+
+约束：只写 `:FILES:` 的 3 个文件；不碰 `pipeline.py`、`materials.py`、`covers.py`；不新增依赖、不改 `openspec/**`。完成后 `git add` 并 `git commit -s -m "tools/videodub: export-bundle for ego-browser publish handoff"`，保持 tracked 树干净。报告按 `Conclusion / Evidence / Uncovered` 三段。
+
+** Acceptance Criteria
+
+`uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_export_bundle.py` 全绿；`export-bundle` 产出的 `publish.json` 字段与 D5 逐项一致，缺成片/缺封面/缺物料时非零退出并点名缺的文件。

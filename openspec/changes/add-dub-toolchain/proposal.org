@@ -1,0 +1,40 @@
+#+TITLE: Proposal — 把翻译配音外部工具链收进 concat（tools/videodub）
+
+* Why
+
+我们已经有一条能端到端跑通的 Python 管线（现在散在 `D:\code\VideoDub`）：`yt-dlp` 取源 → `faster-whisper` 转写 → LLM 逐句翻译 → IndexTTS-2.5 克隆原音色并按原句情绪逐句配音 → Demucs 提取背景乐并混音 → 中/英字幕 → 标题简介标签与封面 → 上传抖音。2026-12-16 在一段 13 分 16 秒的英文视频上真跑通过一次（识别 25 s、翻译 61 s、配音 10.7 min、背景乐 4.6 min），并在抖音创作者后台完成了一次带 5 个话题、横 4:3 + 竖 3:4 双封面、自主声明「内容为转载信息」的投稿。
+
+但它目前有三个缺口，让它不能成为 fork 可交付能力的一部分：
+
+1. **没有版本控制与契约**：代码只在一台机器的个人目录里，换人/换机器就复现不了，也没有任何一条测试能证明它没退化。
+2. **封面只有一版且不好看**：写死的一块 Pillow 小模板只出 1146×717 一版，构图上没有标题与画面的一体设计、没有主题、没有安全区/聚焦点，也产不出抖音需要的横 4:3 与竖 3:4 两版。
+3. **投稿文案是临时拼的**：`description` 来自一段一次性 prompt，抖音与 B 站的字段上限（抖音标题 ≤30 字、简介 ≤1000 字且须含原视频链接、话题 ≤5 个）只靠手工修，没有固化成规则与测试。
+
+Concat fork 已有 `concat-external-toolchain` 能力并明确：交付体检、多比例封面、NLE 交接这类周边能力**不进 Rust 核心**，以外部工具形式消费 Concat 的产物。翻译配音与它同属外部工具链，因此本变更把整条管线按同一模式收进 concat 仓的 `tools/videodub/`，不动 `src/**`。
+
+* What Changes
+
+1. **落点**：在 concat 仓新增顶层目录 `tools/videodub/`（Python 3.12 + `uv`），迁入现有 `dub.py` 与 `dubpipe/` 模块（`fetch`/`asr`/`translate`/`tts`/`tts_worker`/`assemble`/`subtitle`/`materials`/`pipeline`/`config`/`utils`），CLI `dub.py run <url|file>` 与阶段缓存语义保持不变；`work/`、`.venv/` 不进仓库。
+2. **封面**：新增 `dubpipe/covers.py`（纯 Pillow + numpy，不依赖 Node/Chromium/网络），从成片抽帧时拒绝黑帧与模糊帧并记录最终帧时间；按 4 套主题（`editorial-dark` / `clean-light` / `tech-grid` / `warm-card`，视觉语言取自 vedit `multi-ratio-cover`）并吸收社区设计 skill 的构图原则（标题与画面一体、移动端大字号、高对比、安全区避让、承诺而非海报）渲染；输出 `cover_4x3.png`（1200×900，抖音横封面）与 `cover_3x4.png`（1200×1600，抖音竖封面），可选再出 16:9（1920×1080）与 9:16（1080×1920）。
+3. **投稿文案**：引入社区文案 skill 的公开原则（skills.sh 的 `coreyhaines31/marketingskills@social-content`、`illyism/seo-skills@youtube-seo`、`social-media-skills/skills@thumbnail-design`，改写为仓库内中文 prompt，不整段复制原文）到 `dubpipe/prompts/`；`06_materials.json` 改为结构化双平台字段：`bilibili`（标题、分点简介、标签）与 `douyin`（标题 ≤30 字、简介 ≤1000 字且含原视频链接、话题 ≤5 个），候选标题 5 个保留。
+4. **发布交接**：新增 `dub.py export-bundle <workdir>` 生成 `publish.json`（`schema_version: 1`、`media_type: video`、抖音 `cover` 指横封面、`coverVertical` 指竖封面、`action: review`），与 ego-browser 的 `social-publish` 校验器/脚本契约对齐。
+5. **失败语义与契约测试**：任何一句配音缺失都不再只是 warning——`summary.tts_failed` 非空时 `dub.py run` 必须非零退出并说明；每条 spec 要求都有对应测试与 README 说明。
+
+* Capabilities
+
+** New Capabilities
+
+- `specs/concat-dub-toolchain/spec.org` — 翻译配音外部工具链：CLI 行为与产物矩阵、配音失败语义、双语字幕时间轴、横竖双封面渲染、双平台投稿文案字段、投稿包导出、以及「不侵入 Concat 核心」的边界。
+
+** Modified Capabilities
+
+无。`concat-external-toolchain` 的多比例封面要求由本工具作为其中一个实现方满足，但其规格文字不变。
+
+* Impact
+
+- **新增文件**：`tools/videodub/**`（含 `pyproject.toml`、`dub.py`、`dubpipe/**`、`dubpipe/prompts/**`、`tests/**`、`README.md`、`.gitignore`），总量约为原 `D:\code\VideoDub` 的源码部分，不含 `work/` 产物。
+- **明确不碰**：`src/**`（含 `src/Cargo.toml`、`src/Cargo.lock`、`src/crates/**`）、`models/manifest.toml`、`assets/**`、`experiments/**`；不改 `concat-api` / `concat-mcp` / 面板注册点，不新增 Rust 依赖。
+- **运行依赖（不在仓库内）**：Python 3.12 + `uv`；ASR 模型缓存（`D:\models\whisper`，可用 `VDUB_WHISPER_DIR` 覆盖）；IndexTTS-2.5 官方 checkout（默认 `D:\code\IndexTTS`，`INDEXTTS_DIR` 覆盖）及其 GPU 显存（bf16 约 7.5 GB，独占时 RTF ≈ 0.9）；翻译走 OpenAI 兼容网关（`VDUB_LLM_BASE_URL` / `VDUB_LLM_API_KEY` / `VDUB_LLM_MODEL`，默认读本机 `~/.pi/agent/models.json`）。
+- **许可**：IndexTTS 权重为 bilibili Model Use License（非商用）；社区 skill 只吸收改写后的原则并注明来源链接；Concat 仓 AGPL-3.0（本工具为独立 Python 外部工具，不进二进制）。
+- **验证方式**：`tools/videodub` 内的 pytest 套件（纯 CPU、离线、用合成图像与小 fixture，不依赖模型与网络）逐条覆盖 spec 场景；`uv run python dub.py --help` 与 `export-bundle` 的产物在临时目录断言。
+- **风险**：封面抽帧/主题依赖 Pillow 字体（中文用 `msyhbd.ttc` 缺失时回退可用字体），跨平台字体缺失已在测试里用 fallback 路径覆盖；迁移后的 `D:\code\VideoDub` 保持原样作为回退，不删除。

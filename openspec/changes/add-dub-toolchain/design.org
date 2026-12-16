@@ -1,0 +1,135 @@
+#+TITLE: Design — tools/videodub 的文件落点、封面子系统与文案契约
+
+* 目标与约束
+
+把 `D:\code\VideoDub` 这条已验证能跑的翻译配音管线收进 concat 仓，成为 `concat-external-toolchain` 家族的新成员；完全不动 Rust 核心（`src/**`、`models/manifest.toml`、`assets/**`），不引入 Concat 构建依赖，在一台只装了 Python 3.12 + `uv` 的机器上也能独立运行。
+
+已核实的现状（2026-12-16）：
+
+- 现有代码在 `D:\code\VideoDub`：`dub.py`（约 60 行 CLI）、`dubpipe/`（`config`/`utils`/`fetch`/`asr`/`translate`/`tts`/`tts_worker`/`assemble`/`subtitle`/`materials`/`pipeline` 共 11 个模块）、`pyproject.toml`（`requires-python >=3.12,<3.13`；依赖 `yt-dlp`、`faster-whisper`、`openai`、`pillow`、`numpy`、`soundfile`、`requests`；可选 extra `bgm = demucs>=4.0.1`）。`work/` 是运行产物目录，不进仓库。
+- `materials.py` 现在只出一张 `cover.jpg`（1146×717，写死的 Pillow 模板：底部渐变 + 白字 + 黄色「中文配音」角标），`06_materials.json` 只有 `title`/`titles`/`description`/`tags`/`cover`；简介是一段非结构化的自由文本。
+- vedit 仓的 `multi-ratio-cover` skill（`D:\code\vedit\.agents\skills\multi-ratio-cover`）有 4 套主题（`editorial-dark`、`clean-light`、`tech-grid`、`warm-card`）与 16:9/3:4/4:3/9:16 四比例，但它的脚本是 Node + openfilm host 渲染，**不能**直接搬进 concat 的 Python 工具里。
+- skills.sh 上查到的可用社区 skill：`social-media-skills/skills@thumbnail-design`（2.8K installs，核心观点「承诺而非海报」「缩略图和标题是一体、不重复」「移动端优先、简单对比」）、`vivy-yi/xiaohongshu-skills@cover-design`（封面是 feed 里第一张图，A/B 与可读性）、`coreyhaines31/marketingskills@social-content`（67K installs）、`illyism/seo-skills@youtube-seo`（1.2K installs）、`thecraighewitt/skills@description-seo`。
+- 用户 2026-12-16 的选择：外部工具链接入 concat；封面复用 vedit 4 主题并按 skill 原则重做（4:3 1200×900 与 3:4 1200×1600 两版必出）；文案引入社区 skill 的原则（改写为仓内中文 prompt，不整段复制）。
+
+* 决策
+
+** D1 落点与目录结构
+
+新增顶层目录 `tools/videodub/`（用户已确认这是本轮唯一新增的顶层目录；v1 不放进 `scripts/` 是因为 `scripts/` 是构建/CI 脚本而这里是一个带自己 `pyproject.toml` 与测试的独立 Python 工具）。文件清单：
+
+#+BEGIN_SRC text
+tools/videodub/
+├── .gitignore                 # work/ .venv/ __pycache__/ *.pyc
+├── pyproject.toml             # name=videodub, requires-python>=3.12,<3.13, 依赖同现有；bgm extra; dev group pytest>=8
+├── dub.py                     # CLI: run / export-bundle
+├── README.md                  # 用法、产物、环境变量、外部依赖、局限
+├── dubpipe/
+│   ├── __init__.py
+│   ├── config.py              # WORK/路径/LLM 默认值（读 ~/.pi/agent/models.json）
+│   ├── utils.py               # run/ffprobe/srt 时间/wrap_zh 等
+│   ├── fetch.py               # yt-dlp 下载或本地文件（含 node js-runtime 探测）
+│   ├── asr.py                 # faster-whisper 转写（CUDA/CPU 可切）与切句
+│   ├── translate.py           # LLM 逐块 JSON 翻译
+│   ├── tts.py                 # 编排 IndexTTS worker（参考音/情绪切片/两遍节奏）
+│   ├── tts_worker.py          # 在 IndexTTS uv env 里执行（uv run --project INDEXTTS_DIR --no-sync）
+│   ├── assemble.py            # 时间轴拼接、Demucs 背景乐、ducking、loudnorm、mux
+│   ├── subtitle.py            # zh.srt / bilingual.srt、烧字幕
+│   ├── covers.py              # 新增：多比例主题封面（Pillow+numpy）
+│   ├── materials.py           # 改造：双平台结构化文案 + 调用 covers
+│   ├── bundle.py              # 新增：export-bundle → publish.json
+│   ├── pipeline.py            # 编排 + 失败语义
+│   └── prompts/
+│       ├── bilibili_copy.md   # 社区文案原则改写的 B 站文案 prompt
+│       ├── douyin_copy.md     # 抖音文案 prompt
+│       └── cover_design.md    # 封面设计原则（供人读/供 prompt 引用，渲染不依赖它）
+└── tests/
+    ├── test_imports.py
+    ├── test_covers.py
+    ├── test_materials.py
+    ├── test_pipeline_cover_wiring.py
+    ├── test_contract.py
+    └── test_export_bundle.py
+#+END_SRC
+
+** D2 封面渲染器 `covers.py`
+
+纯 Pillow + numpy、离线、可单测。公开接口（供 `materials`/`pipeline` 调用，参数关键字化）：
+
+- `COVER_RATIOS: dict[str, tuple[int, int]] = {"4:3": (1200, 900), "3:4": (1200, 1600), "16:9": (1920, 1080), "9:16": (1080, 1920)}`
+- `COVER_THEMES = ("editorial-dark", "clean-light", "tech-grid", "warm-card")`
+- `select_cover_frame(video_path, duration, *, sample_fractions=(0.12, 0.28, 0.45, 0.65, 0.82), workdir=None, ffmpeg="ffmpeg") -> (frame_path, frame_time)`：用 ffmpeg 抽候选帧到临时 PNG；对每帧用 Pillow/numpy 计算平均亮度与清晰度（灰度梯度绝对值均值）；命中黑帧（mean < 16）或模糊帧（sharpness < 阈值，阈值取候选帧中位数的比例，并保证绝对下限）就跳过，采用第一帧通过者并返回；全部不合格时回退到最清晰的一帧（不静默丢掉）。`workdir` 给定时把选中帧存为 `<workdir>/cover_frame.png` 便于复核。
+- `render_cover(frame_path, out_path, *, title, theme="tech-grid", ratio="4:3", subtitle=None, badge="中文配音", focus=(0.5, 0.35), accent=None) -> dict`：返回 `{ratio, path, width, height, theme, focus, title}`。非法 theme/ratio 抛 `ValueError` 并列出合法值。
+- `render_covers(frame_path, workdir, *, title, ratios=("4:3", "3:4"), theme="tech-grid", ...) -> list[dict]`：文件名固定 `cover_4x3.png`、`cover_3x4.png`、`cover_16x9.png`、`cover_9x16.png`。
+- 构图规则（按 skill 原则）：标题与画面是一体（封面只出现主标题短句，不重复简介）；4:3 / 16:9 用左对齐大标题 + 底部渐变衬底 + 左侧 accent 短杠；3:4 / 9:16 上 55% 留给画面主体、下 45% 为标题块并避开底部 12% 平台 UI 安全区；标题自动换行（中文按字、英文按词，≤3 行），逐级缩字号直到放进安全区；角标「中文配音」固定右上/左上小圆角块；正文与底图之间对比度靠实色渐变/卡片保证 ≥ 4.5:1（`clean-light` 用浅色卡片深墨字）。
+- 4 主题视觉：`editorial-dark`（深色胶片渐变压暗 + 左对齐刊头排印 + 白字/琥珀 accent）、`clean-light`（浅色留白卡片 + 深墨字 + 细边线）、`tech-grid`（暗底细网格纹理 + 青色 accent + 大字）、`warm-card`（暖米色底板 + 深棕字 + 圆角相框感）。
+- 字体：优先 `C:\Windows\Fonts\msyhbd.ttc`，其次 `msyh.ttc`、`/System/Library/Fonts/PingFang.ttc`、`/usr/share/fonts/**/NotoSansCJK*`，都没有则回退 `ImageFont.load_default()`（测试用 fallback 也可通过）。
+
+** D3 文案 prompt 与双平台结构化字段
+
+- `dubpipe/prompts/*.md` 为自写中文原则摘要，并在文首注明参考来源 URL（skills.sh 的 social-content、youtube-seo、thumbnail-design、description-seo）；不复制其原文正文。`prompt_sources()` 返回来源列表写入 `06_materials.json.copy_sources`。
+- `materials.py` 调用 LLM 一次产出 JSON：`{"titles":[…5…], "bilibili": {"title","description","tags"}, "douyin": {"title","body","tags"}, "source_link"}`；`description`/`body` 必须含 `原视频：<source_link>`；`douyin.title` ≤30 字、`douyin.body` ≤1000 字、`douyin.tags` ≤5（超出截断到前 5，其余保留在顶层 `tags`）；LLM 抛错时本地回退：标题用原标题截断到 30 字，body 用原简介摘要 + `原视频：<link>`，tags 取默认 5 个以内。
+- `06_materials.json` 兼容保留顶层 `title`、`titles`、`description`、`tags`、`copy_sources` 与新增的 `covers`（由 D4 写入）、`cover_frame` 记录。
+
+** D4 封面接入点与 CLI
+
+- `pipeline.py` 的 `materials` 阶段先生成文案（D3），再由 `covers.render_covers` 产出封面（替代旧的 `_render_cover`/`cover.jpg` 逻辑；`cover.jpg` 不再产出）。`06_materials.json` 增加 `covers: [{ratio,path,width,height,theme}]` 与 `cover_frames: {frame_time, sharpness, luminance}`；`summary.json` 同步 `covers`。
+- CLI `dub.py run` 新增 `--cover-theme`（choices = 4 主题，默认 `tech-grid`）与 `--cover-ratios`（逗号列表，默认 `4:3,3:4`，可选加 `16:9`,`9:16`；非法比例报错并列出合法值）。`pipeline.run(..., cover_theme=..., cover_ratios=...)` 透传。
+- 无视频输入的纯音频工作目录：封面阶段跳过并记 warning，不产出 PNG，其余产物照常。
+
+** D5 export-bundle 契约
+
+`dubpipe/bundle.py`：`export_bundle(workdir) -> Path`。读 `06_materials.json` 与工作目录；检查成片（`final.mp4` 或 `final.mp3`）、`cover_4x3.png`、`cover_3x4.png` 存在，缺任一抛 `FileNotFoundError` 并指明文件；写 `publish.json`：
+
+#+BEGIN_SRC json
+{
+  "schema_version": 1,
+  "media_type": "video",
+  "assets": {"video": "final.mp4", "images": [], "cover": "cover_4x3.png"},
+  "common": {"title": "<douyin.title>", "body": "<douyin.body>", "tags": ["...至多 5 个..."]},
+  "platforms": {
+    "douyin": {
+      "enabled": true, "action": "review",
+      "title": "<douyin.title>", "body": "<douyin.body>", "tags": ["...至多 5 个..."],
+      "cover": "cover_4x3.png", "coverVertical": "cover_3x4.png"
+    }
+  }
+}
+#+END_SRC
+
+（只用相对文件名，与 ego-browser `validate_bundle.py` 的相对路径约定一致；纯音频成片用 `final.mp3` 填 `assets.video` 亦允许。）
+
+** D6 失败语义
+
+`pipeline.run` 在 `tts` 阶段之后检查 `index`：`tts_failed = [id for ... not exists or error]`；非空时仍完成装配/字幕/物料以保留可诊断产物，但最终打印明确错误并 `raise RuntimeError`，CLI 返回非 0。`summary.json` 始终写 `tts_failed`。对 `fetch`/`asr`/`translate` 的异常保持直接抛出（不吞）。
+
+** D7 测试与环境
+
+- 所有测试在 `tools/videodub` 下用 `uv run --directory tools/videodub pytest -q`；测试不触发网络、不加载 ASR/TTS 模型、不读写 `D:\code\IndexTTS`：用 Pillow 合成图像（纯黑、纯白、高对比条纹清晰帧、高斯模糊帧）、临时目录、monkeypatch LLM/TTS。
+- dev 依赖放 `[dependency-groups] dev = ["pytest>=8"]`；`bgm` extra 保持 `demucs>=4.0.1` 不设为必选（接受命令只跑 pytest，不会下载 demucs 的 torch）。
+- 每轮 worker 的验收命令：`uv run --directory tools/videodub pytest -q`（离线可过；首次 sync 用 uv 缓存）。注意 `uv` 在 Windows 上从仓库根调用用 `--directory` 参数最稳。
+
+** D8 并行与独占文件归属
+
+本变更 6 条叶子任务全部**串行**（编号顺序即执行顺序，不加并行标注）：它们共用 `tools/videodub/pyproject.toml`/`dub.py`/`pipeline.py`/`materials.py` 等文件，且后一条依赖前一条的接口与 fixture；并行会在合并时冲突且接口未冻结。各条独占写域如下表，`torcho graph` 的 `:FILES:` 与之一致：
+
+| 任务 | 独占 :FILES: |
+| --- | --- |
+| 1 脚手架与迁入 | `tools/videodub/pyproject.toml`,`tools/videodub/.gitignore`,`tools/videodub/dub.py`,`tools/videodub/README.md`,`tools/videodub/dubpipe/config.py`,`utils.py`,`fetch.py`,`asr.py`,`translate.py`,`tts.py`,`tts_worker.py`,`assemble.py`,`subtitle.py`,`materials.py`,`pipeline.py`,`__init__.py`,`tests/test_imports.py` |
+| 2 封面子系统 | `tools/videodub/dubpipe/covers.py`,`tools/videodub/tests/test_covers.py` |
+| 3 文案 prompts 与双平台物料 | `tools/videodub/dubpipe/materials.py`,`tools/videodub/dubpipe/prompts/**`,`tools/videodub/tests/test_materials.py` |
+| 4 封面接入管线与 CLI | `tools/videodub/dub.py`,`tools/videodub/dubpipe/pipeline.py`,`tools/videodub/dubpipe/materials.py`,`tools/videodub/dubpipe/config.py`,`tools/videodub/tests/test_pipeline_cover_wiring.py` |
+| 5 失败语义 + 契约测试 + README | `tools/videodub/dubpipe/pipeline.py`,`tools/videodub/dub.py`,`tools/videodub/README.md`,`tools/videodub/tests/test_contract.py` |
+| 6 export-bundle | `tools/videodub/dub.py`,`tools/videodub/dubpipe/bundle.py`,`tools/videodub/tests/test_export_bundle.py` |
+
+* 风险与取舍
+
+- 迁移源 `D:\code\VideoDub` 在本机存在且已验证可跑；迁入后原目录保留不删，作为回退。worker 可直接读取源文件复制（只读），不改源目录。
+- Pillow 渲染与 vedit 的 HTML 渲染不会像素级一致；本变更只要求视觉语言与主题名对齐，验收看尺寸、字不溢出、离线、四主题四比例可出图。
+- 真实端到端（下载→识别→配音→混音）不在本次自动验收里：它需要 GPU、IndexTTS 与网络；由 D:\code\VideoDub 的既有运行与人工抽查 `work/w2kAh3pO5Tk` 作为证据，本变更的验收止于测试与 CLI/契约。
+- `titles` 5 个候选是沿用现有 `06_materials.json` 的字段名；`douyin`/`bilibili` 嵌套结构为新增，旧字段继续兼容。
+
+* Open Questions
+
+- B 站是否需要额外的「分区/活动」字段：本轮不做，留给后续 change。
+- 是否把封面主题做成用户目录可扩展的声明式数据（类似 Concat 效果包）：本轮 4 主题写死在 `covers.py`，不做扩展位。

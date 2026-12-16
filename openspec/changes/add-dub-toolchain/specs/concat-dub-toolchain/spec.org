@@ -1,0 +1,89 @@
+#+TITLE: concat-dub-toolchain Specification
+
+* Purpose
+
+Concat fork 的翻译配音外部工具链：把一段外文视频或音频变成中文配音成片、双语字幕、横竖双比例封面与面向抖音 / B 站的投稿文案。它是独立于 Concat Rust 核心的 Python 工具，放在 `tools/videodub/`，以 CLI 方式运行并消费任意本地媒体或 URL。本能力定义它能被观察到的行为与输出契约。
+
+* ADDED Requirements
+
+** Requirement: 翻译配音 CLI 与阶段产物
+
+工具 SHALL 提供 `tools/videodub/dub.py run <source>`，接受本地视频/音频文件或 YouTube/B 站 URL，按固定阶段产出至少这些文件到对应的工作目录：`final.mp4` 或 `final.mp3`（中文配音成片）、`subs/zh.srt`、`subs/bilingual.srt`、`05_mix.wav`、`04_tts/seg_*.wav`、`06_materials.json`、`cover_4x3.png`、`cover_3x4.png`、`summary.json`。`<source>` 既不是存在的本地文件也不是受支持的 URL 时 MUST 以明确错误失败，MUST NOT 把缺文件或空产物的运行当作成功；已有阶段产物 SHALL 可被缓存复用，`--force-stage` 指定的阶段 MUST 重新执行。
+
+*** Scenario: 本地音频走完流程
+- *GIVEN* 一个存在的英文音频文件与一个空的工作根目录
+- *WHEN* 用户运行 `dub.py run <file> --work-root <dir>`
+- *THEN* 工作目录下生成配音成片、双语字幕、素材 JSON、`cover_4x3.png` 与 `cover_3x4.png`，`summary.json` 列出各阶段路径与耗时
+
+*** Scenario: 源不存在
+- *GIVEN* 一个不存在的路径且不是受支持 URL 的输入
+- *WHEN* 用户运行 `dub.py run`
+- *THEN* 命令非零退出并在 stderr 指明源不可用，不留下被标记为成功的 `summary.json`
+
+** Requirement: 配音失败不得静默
+
+当某一句配音没有产出可用音频（`04_tts/index.json` 中 `exists` 为假或带 `error`）时，`dub.py run` MUST 以非零退出码结束并在输出里指明失败句子的 id 列表；`summary.json` MUST 保留 `tts_failed` 列表。有失败句子的运行 MUST NOT 被呈现为完整成品。
+
+*** Scenario: 单句 TTS 失败
+- *GIVEN* 合成阶段有一句因异常未产出 wav
+- *WHEN* 管线继续到装配与汇总
+- *THEN* 命令以非零退出码结束，错误信息包含该句 id，`summary.json` 的 `tts_failed` 非空
+
+** Requirement: 字幕时间轴与换行
+
+`subs/zh.srt` 与 `subs/bilingual.srt` SHALL 与翻译段的起止时间逐条对应、条数一致；中文换行 MUST NOT 让任意一行以中文标点开头，英文换行 MUST NOT 丢失单词。双语字幕每条 SHALL 包含完整英文与中文两种文本。
+
+*** Scenario: 英文长句双语字幕
+- *GIVEN* 一条英文 94 字符、中文 28 字的翻译段
+- *WHEN* 生成 `subs/bilingual.srt`
+- *THEN* 该条字幕英文换行后每个单词都还在，中文各行的首字符不是 `，。；、：` 等标点，时间与源段一致
+
+** Requirement: 横竖双比例封面
+
+工具 SHALL 从成片抽取帧渲染封面 PNG：默认至少产出 `cover_4x3.png`（宽高 1200×900）与 `cover_3x4.png`（宽高 1200×1600），并可按请求额外产出 16:9（1920×1080）与 9:16（1080×1920）。选帧 MUST 拒绝纯黑帧（平均亮度低于阈值）与模糊帧（清晰度低于阈值）并换帧重试，最终采用的帧时间 MUST 写入 `06_materials.json` 与 `summary.json` 的封面记录。渲染 MUST 完全离线、仅依赖本地 Pillow/numpy 与本地字体，不调用网络服务。封面 MUST 叠加标题文本与「中文配音」角标；主题由 `--cover-theme` 选择，合法值为 `editorial-dark`、`clean-light`、`tech-grid`、`warm-card`，默认 `tech-grid`。
+
+*** Scenario: 黑色与模糊帧被拒绝
+- *GIVEN* 一段前几处取样时间点分别为纯黑帧、模糊帧，后面才有清晰帧的成片
+- *WHEN* 请求渲染封面
+- *THEN* 选帧跳过黑帧与模糊帧并采用清晰帧，返回的记录包含被采用帧的时间与主题，产物是 1200×900 与 1200×1600 的 PNG
+
+*** Scenario: 非法主题
+- *GIVEN* 用户传入 `--cover-theme neon`
+- *WHEN* 命令解析参数
+- *THEN* 命令非零退出并列出四个合法主题名，不渲染任何封面
+
+** Requirement: 双平台投稿文案字段
+
+`06_materials.json` SHALL 包含 5 个候选标题与按平台结构化的字段：`bilibili` 含 `title`、分点 `description` 与 `tags`；`douyin` 含不超过 30 字的 `title`、不超过 1000 字且包含原视频链接（`原视频：<url>`）的 `body`、以及不超过 5 个的 `tags`。顶层 SHALL 保留 `source_link` 与 `copy_sources`（引用的社区 skill 原则来源）。当文案 LLM 调用失败时 MUST 走本地回退文本且该回退仍满足上述字数与链接约束，不得返回空标题或丢掉原视频链接。
+
+*** Scenario: 超过 5 个抖音话题
+- *GIVEN* 初稿给出 12 个候选标签
+- *WHEN* 写出 `06_materials.json`
+- *THEN* `douyin.tags` 最多 5 个，其余只留在顶层 `tags` 中，不报错
+
+*** Scenario: LLM 不可用时回退
+- *GIVEN* 文案模型调用抛错
+- *WHEN* 生成 `06_materials.json`
+- *THEN* 文件中 `douyin.body` 仍含 `原视频：<url>`，标题非空且不超 30 字，`bilibili.description` 非空
+
+** Requirement: 投稿包导出
+
+`dub.py export-bundle <workdir>` SHALL 在工作目录写出与 ego-browser 发布流程兼容的 `publish.json`：`schema_version` 为 `1`、`media_type` 为 `video`、`assets.video` 指向成片相对文件名、`assets.cover` 指向横封面、`platforms.douyin.enabled` 为真且 `action` 为 `review`、`platforms.douyin.cover` 指向横封面、`platforms.douyin.coverVertical` 指向竖封面、标题/正文/话题取自 `06_materials.json` 且话题不超过 5 个。缺少成片或缺少任一封面时 MUST 非零退出并指明缺的文件。
+
+*** Scenario: 导出抖音审阅包
+- *GIVEN* 一个已完成的工作目录（含 `final.mp4`、`cover_4x3.png`、`cover_3x4.png`、`06_materials.json`）
+- *WHEN* 用户运行 `dub.py export-bundle <workdir>`
+- *THEN* 生成 `publish.json`，其中 `platforms.douyin.coverVertical` 指向 `cover_3x4.png`，`platforms.douyin.action` 为 `review`
+
+*** Scenario: 缺成片时拒绝导出
+- *GIVEN* 工作目录里没有成片文件
+- *WHEN* 用户运行 `dub.py export-bundle <workdir>`
+- *THEN* 命令非零退出并说明缺少成片，不写 `publish.json`
+
+** Requirement: 不侵入 Concat 核心
+
+本能力的实现 MUST 只落在 `tools/videodub/**`；MUST NOT 修改 `src/**`、`models/manifest.toml`、`assets/**` 或任何 Rust crate 的注册点。工具在未构建 Concat、未运行 Concat 的机器上也 SHALL 能独立运行。
+
+*** Scenario: 变更只新增 tools 目录
+- *WHEN* 检查本 change 的提交文件列表
+- *THEN* 改动路径全部位于 `tools/videodub/`、`openspec/changes/add-dub-toolchain/`，或归档后的 `openspec/specs/concat-dub-toolchain/`
