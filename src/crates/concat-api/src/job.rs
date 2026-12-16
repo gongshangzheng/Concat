@@ -54,6 +54,14 @@ impl Book {
         inner.states.insert(status.job.clone(), status);
     }
 
+    /// Removes a job that never got as far as running (a start refused before
+    /// any event could be raised), so it is neither remembered nor reported.
+    pub(crate) fn forget(&self, job: &str) {
+        let mut inner = self.inner();
+        inner.running.remove(job);
+        inner.states.remove(job);
+    }
+
     /// Folds one event into its job's state. The last event of a job
     /// moves it to the finished list and lets its flag go.
     pub(crate) fn record(&self, event: &Event) {
@@ -148,6 +156,25 @@ impl Book {
                 } else {
                     0.0
                 };
+            }
+            Event::DubProgress {
+                stage, fraction, ..
+            } => {
+                status.stage = Some(stage.clone());
+                status.fraction = f64::from(*fraction).clamp(0.0, 1.0);
+            }
+            Event::DubDone { output, .. } => {
+                status.state = JobState::Done;
+                status.output = output.clone();
+                status.fraction = 1.0;
+            }
+            Event::DubFailed { error, .. } => {
+                status.state = if error.code == ErrorCode::Cancelled {
+                    JobState::Cancelled
+                } else {
+                    JobState::Failed
+                };
+                status.error = Some(error.clone());
             }
         }
         if status.state != JobState::Running {
