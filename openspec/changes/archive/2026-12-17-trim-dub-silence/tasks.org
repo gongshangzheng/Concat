@@ -30,4 +30,11 @@
 - 真实 ffmpeg 整合（`test_trim_e2e.py`）：10s 320×180 视频 + 合成 `05_dub.wav`（两段内部静音），阈值 -40dB/最小 1s/边距 0.15s → 输出 5.12s `final.mp4`（H.264 + AAC 齐全），裁切区间 `[2.15,4.85]`/`[6.15,8.35]`，SRT 3 条按新时长重映射并保持顺序。
 - 真实 API 恢复运行：`dub.run` 带 `resumeWorkdir` 与 `trimSilence=true,silenceMin=0.8` → 1.2s 完成，事件出现 `trim` start/done，`summary.trim` 写出 `07_trim.json` 路径与统计；缓存命中路径经过单测验证。
 - 文档：`tools/videodub/README.md` 补选项/产物/阶段/缓存语义；`git diff --check` 无问题；OpenSpec validate 通过。
-- Uncovered：未用整段长视频实跑 trim（仅 10s 合成 + 12.8s 短 API run 无内部间隙）；音频-only 源的实际 ffmpeg 裁切分支未实测（仅 filter 图与单测覆盖）；`--trim-silence` 与 `--burn-sub` 同时在真实长片上的产物未真实验证（`bundle.py` 已优先 `summary.final` 并有单测）。
+- Uncovered：`--trim-silence` 与 `--burn-sub` 同时在真实长片上的产物未真实验证（`bundle.py` 已优先 `summary.final` 并有单测）。
+
+*** [PASS] 2026-12-17T00:37:00Z 补充真实长视频与纯音频 trim 验证
+:PROPERTIES:
+:RESULT: pass
+:END:
+- 长视频（真实 12:42 配音工作目录，189 段 TTS 缓存恢复）：`dub.run` 带 `trimSilence=true,silenceMin=1.0,noBgm=true,noMaterials=true` → 761.83s 裁到 551.25s（148 个内部静音、移除 210.58s），trim 83.8s，输出 `final.mp4` 551.67s 含 H.264+AAC，两份 SRT 189 条按新时长重映射，接口事件/日志正常。
+- 纯音频真 ffmpeg：8s 合成 mp3 + `05_dub.wav` 两段内部静音 → `final.mp3` 3.60s，SRT 两条重映射正确。
