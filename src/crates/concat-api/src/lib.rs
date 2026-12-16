@@ -85,7 +85,7 @@ const DEFAULT_PRESET: &str = "medium";
 
 /// What every build of the API serves, before what is decided by the
 /// build or the embedder is added; see [`VersionInfo::capabilities`].
-const CAPABILITIES: &[&str] = &["events", "captions", "models", "speech"];
+const CAPABILITIES: &[&str] = &["events", "captions", "models", "speech", "dub"];
 
 /// The JSON Schema of [`Request`]: one alternative per method, each the
 /// object its params are with `method` naming it, and every type a request
@@ -274,6 +274,8 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
+    /// The thin bridge supervising videodub subprocesses.
+    dub: Arc<concat_dub::Dub>,
 }
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
@@ -347,6 +349,7 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
+            dub: concat_dub::Dub::new(),
         }
     }
 
@@ -464,7 +467,7 @@ impl Api {
     /// Waits for every running job to end. A transport calls this before
     /// it exits, so an export begun on its last line still finishes.
     pub fn finish(&mut self) {
-        self.jobs.finish();
+        self.jobs.finish(&self.book);
     }
 
     /// Runs one request. The response is what the request is worth; a job
@@ -739,6 +742,57 @@ impl Api {
                     None => Ok(Reply::Picture(self.picture(&path, time, size)?)),
                 }
             }
+            Request::DubRun {
+                source,
+                work_root,
+                resume_workdir,
+                lang,
+                src_lang,
+                asr_model,
+                emo_alpha,
+                bgm_gain,
+                no_bgm,
+                burn_sub,
+                cookies_from_browser,
+                cover_time,
+                cover_theme,
+                cover_ratios,
+                no_materials,
+                no_segment_fix,
+                force_stage,
+                force,
+                max_segments,
+                max_height,
+            } => Ok(Reply::Started(self.dub_run(
+                concat_dub::DubRequest {
+                    source,
+                    work_root: PathBuf::new(),
+                    resume_workdir: resume_workdir.map(PathBuf::from),
+                    lang,
+                    src_lang,
+                    asr_model,
+                    emo_alpha,
+                    bgm_gain,
+                    no_bgm,
+                    burn_sub,
+                    cookies_from_browser,
+                    cover_time,
+                    cover_theme,
+                    cover_ratios,
+                    no_materials,
+                    no_segment_fix,
+                    force_stage,
+                    force,
+                    max_segments,
+                    max_height,
+                },
+                work_root,
+            )?)),
+            Request::DubCancel { job } => {
+                self.cancel_dub(&job)?;
+                Ok(Reply::Done(Done {}))
+            }
+            Request::DubBundle { workdir } => Ok(Reply::Written(self.dub_bundle(&workdir)?)),
         }
     }
 
@@ -1778,6 +1832,175 @@ impl Api {
         }
         self.speech.cancel();
         Ok(())
+    }
+
+    /// [`Request::DubRun`]: validate the request, preflight uv and the
+    /// videodub project, then start the job through the thin bridge.
+    fn dub_run(
+        &mut self,
+        mut request: concat_dub::DubRequest,
+        work_root: Option<String>,
+    ) -> Result<Started, ApiError> {
+        const COVER_THEMES: &[&str] = &["editorial-dark", "clean-light", "tech-grid", "warm-card"];
+        const COVER_RATIOS: &[&str] = &["4:3", "3:4", "16:9", "9:16"];
+        const FORCE_STAGES: &[&str] = &[
+            "fetch", "asr", "fix", "translate", "tts", "assemble", "mux", "materials",
+        ];
+
+        let source = request.source.trim();
+        if source.is_empty() {
+            return Err(ApiError::invalid(
+                "source is empty; give a local media path or an http(s) URL",
+            ));
+        }
+        let lower = source.to_ascii_lowercase();
+        let is_url = lower.starts_with("http://") || lower.starts_with("https://");
+        if !is_url && !Path::new(source).is_file() {
+            return Err(ApiError::invalid(format!(
+                "source {source:?} is not a local media file or an http(s) URL"
+            )));
+        }
+        request.source = source.to_owned();
+
+        if let Some(theme) = &request.cover_theme
+            && !COVER_THEMES.contains(&theme.as_str())
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid coverTheme {theme:?}; valid themes: {}",
+                COVER_THEMES.join(", ")
+            )));
+        }
+        if let Some(ratios) = &request.cover_ratios
+            && let Some(ratio) = ratios
+                .iter()
+                .find(|ratio| !COVER_RATIOS.contains(&ratio.as_str()))
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid coverRatios value {ratio:?}; valid ratios: {}",
+                COVER_RATIOS.join(", ")
+            )));
+        }
+        if let Some(stages) = &request.force_stage
+            && let Some(stage) = stages
+                .iter()
+                .find(|stage| !FORCE_STAGES.contains(&stage.as_str()))
+        {
+            return Err(ApiError::invalid(format!(
+                "invalid forceStage value {stage:?}; valid stages: {}",
+                FORCE_STAGES.join(", ")
+            )));
+        }
+
+        let root = match work_root {
+            Some(root) if root.trim().is_empty() => {
+                return Err(ApiError::invalid("workRoot is empty"));
+            }
+            Some(root) => PathBuf::from(root),
+            None => self.dirs.data.join("dubbing"),
+        };
+        self.writable(&root.to_string_lossy())?;
+        let preflight = concat_dub::preflight(Some(&self.dirs.config)).map_err(ApiError::failed)?;
+        request.work_root = root;
+
+        let started = Started {
+            job: self.jobs.mint(),
+            path: String::new(),
+            output: String::new(),
+        };
+        let job = started.job.clone();
+        self.book.start(
+            JobStatus::running(&job, "", ""),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let events = Arc::clone(&self.events);
+        let progress = {
+            let (job, events) = (job.clone(), Arc::clone(&events));
+            move |stage: concat_dub::DubStage| {
+                events(Event::DubProgress {
+                    job: job.clone(),
+                    path: String::new(),
+                    workdir: stage.workdir.to_string_lossy().into_owned(),
+                    stage: stage.name,
+                    fraction: stage.fraction.clamp(0.0, 1.0),
+                });
+            }
+        };
+        let done = {
+            let (job, events) = (job.clone(), events);
+            move |outcome: concat_dub::DubOutcome| {
+                let event = match outcome {
+                    concat_dub::DubOutcome::Done(summary) => Event::DubDone {
+                        job: job.clone(),
+                        path: String::new(),
+                        workdir: summary.workdir,
+                        output: summary.output,
+                        subtitles_zh: summary.subtitles_zh,
+                        subtitles_bilingual: summary.subtitles_bilingual,
+                        summary: summary.summary,
+                        title: summary.title,
+                    },
+                    concat_dub::DubOutcome::Failed(error) => Event::DubFailed {
+                        job: job.clone(),
+                        path: String::new(),
+                        error: ApiError::failed(error),
+                    },
+                    concat_dub::DubOutcome::Cancelled => Event::DubFailed {
+                        job: job.clone(),
+                        path: String::new(),
+                        error: ApiError::new(ErrorCode::Cancelled, "The dubbing was cancelled"),
+                    },
+                };
+                events(event);
+            }
+        };
+        if let Err(error) = self
+            .dub
+            .spawn(job.clone(), preflight, request, progress, done)
+        {
+            self.book.forget(&job);
+            return Err(if error.contains("already running") {
+                ApiError::new(ErrorCode::Busy, error)
+            } else {
+                ApiError::failed(error)
+            });
+        }
+        self.jobs.push_dub(job);
+        Ok(started)
+    }
+
+    /// [`Request::DubCancel`].
+    fn cancel_dub(&mut self, job: &str) -> Result<(), ApiError> {
+        self.jobs.reap(&self.book);
+        if self.jobs.find(job).is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job {job} is running"),
+            ));
+        }
+        let _ = self.dub.cancel(job);
+        Ok(())
+    }
+
+    /// [`Request::DubBundle`]: synchronously write publish.json for a run.
+    fn dub_bundle(&mut self, workdir: &str) -> Result<Written, ApiError> {
+        if workdir.trim().is_empty() {
+            return Err(ApiError::invalid("workdir is empty"));
+        }
+        let path = Path::new(workdir);
+        if !path.is_dir() {
+            return Err(ApiError::invalid(format!(
+                "workdir does not exist: {workdir}"
+            )));
+        }
+        self.writable(workdir)?;
+        let preflight = concat_dub::preflight(Some(&self.dirs.config)).map_err(ApiError::failed)?;
+        let bundle = concat_dub::bundle(&preflight.uv_exe, &preflight.project_dir, path)
+            .map_err(ApiError::failed)?;
+        Ok(Written {
+            path: bundle.to_string_lossy().into_owned(),
+            width: 0,
+            height: 0,
+        })
     }
 
     /// [`Request::SpeechCandidates`]: the gaps a Chinese read-aloud can be
@@ -3119,7 +3342,8 @@ struct Running {
     /// the slot with this API, so cancelling by name alone would stop the
     /// window's export (audit #13).
     export: bool,
-    ticket: concat_host::jobs::sched::Ticket,
+    /// The scheduler ticket, absent for jobs supervised off the scheduler (dub).
+    ticket: Option<concat_host::jobs::sched::Ticket>,
 }
 
 impl Jobs {
@@ -3134,7 +3358,17 @@ impl Jobs {
         self.running.push(Running {
             name,
             export,
-            ticket,
+            ticket: Some(ticket),
+        });
+    }
+
+    /// Remembers a job supervised off the scheduler; its end is read from the
+    /// book's state.
+    fn push_dub(&mut self, name: String) {
+        self.running.push(Running {
+            name,
+            export: false,
+            ticket: None,
         });
     }
 
@@ -3146,23 +3380,39 @@ impl Jobs {
     /// Forgets the jobs that have ended. One that ended without its last
     /// event - a panic in the render - is booked as failed.
     fn reap(&mut self, book: &job::Book) {
-        self.running.retain(|running| {
-            let ended = running.ticket.is_finished();
-            if ended {
-                book.abandon(&running.name);
+        self.running.retain(|running| match &running.ticket {
+            Some(ticket) => {
+                let ended = ticket.is_finished();
+                if ended {
+                    book.abandon(&running.name);
+                }
+                !ended
             }
-            !ended
+            None => book
+                .status(&running.name)
+                .is_some_and(|status| status.state == JobState::Running),
         });
     }
 
     /// Waits for the rest.
-    fn finish(&mut self) {
+    fn finish(&mut self, book: &job::Book) {
         for running in self.running.drain(..) {
-            while running
-                .ticket
-                .wait(std::time::Duration::from_secs(60))
-                .is_none()
-            {}
+            match running.ticket {
+                Some(ticket) => {
+                    while ticket
+                        .wait(std::time::Duration::from_secs(60))
+                        .is_none()
+                    {}
+                }
+                None => {
+                    while book
+                        .status(&running.name)
+                        .is_some_and(|status| status.state == JobState::Running)
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+            }
         }
     }
 }
@@ -4028,7 +4278,7 @@ mod tests {
         assert_eq!(base.api_version, API_VERSION);
         assert_eq!(
             base.capabilities,
-            ["events", "captions", "models", "speech"].map(str::to_owned)
+            ["events", "captions", "models", "speech", "dub"].map(str::to_owned)
         );
         assert!(!base.capabilities.iter().any(|name| name == "gpu"));
 
@@ -4043,6 +4293,7 @@ mod tests {
                 "captions",
                 "models",
                 "speech",
+                "dub",
                 "json-rpc",
                 "unix-socket"
             ]),
@@ -5330,5 +5581,80 @@ mod tests {
         }));
         assert!(export.cancelled(), "the export it named stops");
         drop(held);
+    }
+
+    #[test]
+    fn dub_run_refuses_invalid_arguments_before_starting_a_job() {
+        let (mut api, _scratch, _events) = api();
+        let mut run = |source: &str, cover_theme: Option<&str>, ratios: Option<Vec<String>>, stages: Option<Vec<String>>| {
+            api.dispatch(Request::DubRun {
+                source: source.to_owned(),
+                work_root: None,
+                resume_workdir: None,
+                lang: None,
+                src_lang: None,
+                asr_model: None,
+                emo_alpha: None,
+                bgm_gain: None,
+                no_bgm: None,
+                burn_sub: None,
+                cookies_from_browser: None,
+                cover_time: None,
+                cover_theme: cover_theme.map(str::to_owned),
+                cover_ratios: ratios,
+                no_materials: None,
+                no_segment_fix: None,
+                force_stage: stages,
+                force: None,
+                max_segments: None,
+                max_height: None,
+            })
+        };
+
+        let empty = err(run("   ", None, None, None));
+        assert_eq!(empty.code, ErrorCode::Invalid);
+        assert!(empty.message.contains("source"), "{}", empty.message);
+
+        let theme = err(run("https://example.com/v", Some("neon"), None, None));
+        assert_eq!(theme.code, ErrorCode::Invalid);
+        for valid in ["editorial-dark", "clean-light", "tech-grid", "warm-card"] {
+            assert!(theme.message.contains(valid), "{}", theme.message);
+        }
+
+        let ratio = err(run("https://example.com/v", None, Some(vec!["1:1".to_owned()]), None));
+        assert_eq!(ratio.code, ErrorCode::Invalid);
+        assert!(ratio.message.contains("16:9"), "{}", ratio.message);
+
+        let stage = err(run("https://example.com/v", None, None, Some(vec!["nope".to_owned()])));
+        assert_eq!(stage.code, ErrorCode::Invalid);
+        assert!(stage.message.contains("translate"), "{}", stage.message);
+
+        let missing = err(run("C:/definitely/missing.mp4", None, None, None));
+        assert_eq!(missing.code, ErrorCode::Invalid);
+        assert_eq!(api.running(), 0, "no job was started");
+    }
+
+    #[test]
+    fn dub_cancel_of_an_unknown_job_is_not_found() {
+        let (mut api, _scratch, _events) = api();
+        let refused = err(api.dispatch(Request::DubCancel {
+            job: "j404".to_owned(),
+        }));
+        assert_eq!(refused.code, ErrorCode::NotFound);
+        assert_eq!(refused.message, "no job j404 is running");
+    }
+
+    #[test]
+    fn dub_bundle_checks_its_workdir_before_preflight() {
+        let (mut api, _scratch, _events) = api();
+        let empty = err(api.dispatch(Request::DubBundle {
+            workdir: "  ".to_owned(),
+        }));
+        assert_eq!(empty.code, ErrorCode::Invalid);
+        let missing = err(api.dispatch(Request::DubBundle {
+            workdir: "/definitely/not/a/workdir".to_owned(),
+        }));
+        assert_eq!(missing.code, ErrorCode::Invalid);
+        assert!(missing.message.contains("workdir"), "{}", missing.message);
     }
 }

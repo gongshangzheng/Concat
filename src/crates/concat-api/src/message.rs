@@ -750,6 +750,92 @@ pub enum Request {
         #[serde(default)]
         height: Option<u32>,
     },
+
+    /// Runs the videodub pipeline on a local media file or an http(s) URL as a
+    /// job: [`Event::DubProgress`] as stages advance, ending in
+    /// [`Event::DubDone`] with the summary paths, or [`Event::DubFailed`].
+    /// Only one dubbing job runs at a time; a second is refused with `Busy`.
+    /// All options are optional and default to `dub.py run`'s own defaults.
+    #[serde(rename = "dub.run")]
+    DubRun {
+        /// Local media path or http(s) URL to dub.
+        source: String,
+        /// Working root; `<app data>/dubbing` when absent.
+        #[serde(default)]
+        work_root: Option<String>,
+        /// Existing run directory to resume, confined under `workRoot`; a new
+        /// directory is made each run when absent.
+        #[serde(default)]
+        resume_workdir: Option<String>,
+        /// IndexTTS target language code (`ZH`, `EN`, `JA`, `ES`, `AR`);
+        /// `ZH` when absent.
+        #[serde(default)]
+        lang: Option<String>,
+        /// Force the source language for ASR (e.g. `en`); auto when absent.
+        #[serde(default)]
+        src_lang: Option<String>,
+        /// faster-whisper ASR model name; the tool's default when absent.
+        #[serde(default)]
+        asr_model: Option<String>,
+        /// Emotion prompt strength 0..1; the tool's default when absent.
+        #[serde(default)]
+        emo_alpha: Option<f64>,
+        /// Background music gain 0..1; 0.45 when absent.
+        #[serde(default)]
+        bgm_gain: Option<f64>,
+        /// Skip Demucs separation and use the voice only; false when absent.
+        #[serde(default)]
+        no_bgm: Option<bool>,
+        /// Burn Chinese subtitles into the video; false when absent.
+        #[serde(default)]
+        burn_sub: Option<bool>,
+        /// Browser to load yt-dlp cookies from (e.g. `chrome`, `edge`).
+        #[serde(default)]
+        cookies_from_browser: Option<String>,
+        /// Seconds of frame used for the cover; the tool's default when absent.
+        #[serde(default)]
+        cover_time: Option<f64>,
+        /// Cover theme: `editorial-dark`, `clean-light`, `tech-grid` or
+        /// `warm-card`; `tech-grid` when absent.
+        #[serde(default)]
+        cover_theme: Option<String>,
+        /// Cover aspect ratios from `4:3`, `3:4`, `16:9`, `9:16`; the tool's
+        /// defaults when absent.
+        #[serde(default)]
+        cover_ratios: Option<Vec<String>>,
+        /// Skip title, description and cover generation; false when absent.
+        #[serde(default)]
+        no_materials: Option<bool>,
+        /// Skip the LLM segment repair stage; false when absent.
+        #[serde(default)]
+        no_segment_fix: Option<bool>,
+        /// Stages to force re-running, from `fetch`, `asr`, `fix`, `translate`,
+        /// `tts`, `assemble`, `mux`, `materials`; none when absent.
+        #[serde(default)]
+        force_stage: Option<Vec<String>>,
+        /// Ignore all caches and rerun everything; false when absent.
+        #[serde(default)]
+        force: Option<bool>,
+        /// Only synthesize the first N speech segments.
+        #[serde(default)]
+        max_segments: Option<u32>,
+        /// Maximum download height; 1080 when absent.
+        #[serde(default)]
+        max_height: Option<u32>,
+    },
+    /// Stops a running dubbing job by name. Its job ends with
+    /// [`Event::DubFailed`] carrying [`ErrorCode::Cancelled`].
+    #[serde(rename = "dub.cancel")]
+    DubCancel {
+        /// The job [`Started`] named.
+        job: String,
+    },
+    /// Writes `publish.json` for a finished dubbing work directory, synchronously.
+    #[serde(rename = "dub.bundle")]
+    DubBundle {
+        /// The dubbing work directory produced by `dub.run`.
+        workdir: String,
+    },
 }
 
 /// One template slot and the file that takes it.
@@ -1781,6 +1867,51 @@ pub enum Event {
         /// Why.
         error: ApiError,
     },
+    /// A dubbing job's pipeline moved to a stage.
+    #[serde(rename = "dub.progress")]
+    DubProgress {
+        /// The job.
+        job: String,
+        /// Empty: dubbing is not tied to a project folder.
+        path: String,
+        /// The run's working directory.
+        workdir: String,
+        /// The pipeline stage name.
+        stage: String,
+        /// How far the stage is, `0..=1`.
+        fraction: f32,
+    },
+    /// The dubbing finished and wrote its summary. The job is over.
+    #[serde(rename = "dub.done")]
+    DubDone {
+        /// The job.
+        job: String,
+        /// Empty: dubbing is not tied to a project folder.
+        path: String,
+        /// The run's working directory.
+        workdir: String,
+        /// The finished media file.
+        output: String,
+        /// The Chinese subtitle file.
+        subtitles_zh: String,
+        /// The bilingual subtitle file.
+        subtitles_bilingual: String,
+        /// The `summary.json` path.
+        summary: String,
+        /// The extracted or generated title.
+        title: String,
+    },
+    /// The dubbing did not finish. The job is over.
+    #[serde(rename = "dub.failed")]
+    DubFailed {
+        /// The job.
+        job: String,
+        /// Empty: dubbing is not tied to a project folder.
+        path: String,
+        /// Why: [`ErrorCode::Cancelled`] when asked to stop, otherwise what
+        /// went wrong.
+        error: ApiError,
+    },
 }
 
 impl Event {
@@ -1814,7 +1945,10 @@ impl Event {
             | Event::SpeechFailed { job, .. }
             | Event::ReverseProgress { job, .. }
             | Event::ReverseDone { job, .. }
-            | Event::ReverseFailed { job, .. } => job,
+            | Event::ReverseFailed { job, .. }
+            | Event::DubProgress { job, .. }
+            | Event::DubDone { job, .. }
+            | Event::DubFailed { job, .. } => job,
         }
     }
 }
