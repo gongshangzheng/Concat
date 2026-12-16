@@ -31,7 +31,7 @@
 :END:
 worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pipeline.py、README.md、新增 tests/test_pipeline_events.py；父会话复核 diff 仅这 4 文件；uv run --directory tools/videodub pytest -q -> 65 passed；dub.py run --help 含 --work-dir/--events。
 
-* TODO 新增薄桥 crate concat-dub
+* DONE 新增薄桥 crate concat-dub
 :PROPERTIES:
 :ID: 8c66f55d-e4a9-458e-92f9-1f780939a629
 :FILES: src/crates/concat-dub/**,src/Cargo.toml
@@ -50,6 +50,14 @@ worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pi
 ** Acceptance Criteria
 
 新 crate 存在且 `src/Cargo.toml` 注册成员/依赖（只加行）；公共 API 文档注释说明 spawn/cancel/bundle/preflight 与事件结构；crate 内单测覆盖 argv 映射、事件行解析、退出码 0/非零结果、取消杀树、预检错误、bundle；尝试 `cargo check --profile quick -p concat-dub`（若本机环境不可用/超时在报告 Uncovered 如实写明，不得伪报）。
+** Evidence
+*** [PASS] 2026-12-16T14:54:18.068Z concat-dub 薄桥实现 17 项测试通过：Job Object 进程树、跨进程恢复锁、独立运行目录与路径约束
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e1850db278d04ffa4c7e2ac91210c615096ddbadb2c7dfbfe65c6c06b903034c
+:RECORDED_AT: 2026-12-16T14:54:18.068Z
+:END:
+隔离分支 integrate-dub-service/2 最终提交 882e7f5c（前置 c2212467、acc090ed、2f18dc9c、a3e2a43f），合并入 vedit-zh 为 fca2d9d5。父会话独立运行 Windows cargo test --locked --profile quick -p concat-dub --lib -> 17 passed；覆盖 Windows Job Object 绑定与真实父子进程取消/回调 panic 清理、根进程先退出后代清理、每次独立目录、显式恢复跨进程锁与链接拒绝、事件 JSONL 与 summary 匹配、\?\ 路径参数处理。src/Cargo.lock 中用户既有未提交修改已备份并原样叠加保留，仅提交 concat-dub 新条目。Uncovered：真实 uv/python/IndexTTS 进程树与录制流程未端到端测试；Job 嵌套环境下拒绝行为需在集成环境实测。
 
 * TODO 在 concat-api 注册 dub.run / dub.cancel / dub.bundle 与三个事件
 :PROPERTIES:
