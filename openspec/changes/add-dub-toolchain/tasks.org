@@ -134,7 +134,7 @@ worker t184 (dub-t3) 提交 3adcd91d（materials.py、prompts/{bilibili_copy,dou
 :END:
 worker t185 (dub-t4) 提交 f6f527fa，合并入 vedit-zh。父会话复核：diff 0df63d5c..HEAD 仅 dub.py、dubpipe/{config,materials,pipeline}.py、tests/test_pipeline_cover_wiring.py；uv run --directory tools/videodub pytest -q -> 28 passed；uv run --directory tools/videodub python dub.py run --help 显示 --cover-theme/--cover-ratios 及合法主题清单。Uncovered：真实 ffmpeg 抽帧与渲染留待人工端到端，cover_time 未接入新选帧。
 
-* TODO 配音失败语义、契约测试与 README
+* DONE 配音失败语义、契约测试与 README
 :PROPERTIES:
 :ID: bf480620-29fc-492a-9796-44efd61be43e
 :FILES: tools/videodub/dubpipe/pipeline.py,tools/videodub/dub.py,tools/videodub/README.md,tools/videodub/tests/test_contract.py
@@ -155,6 +155,14 @@ worker t185 (dub-t4) 提交 f6f527fa，合并入 vedit-zh。父会话复核：di
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_contract.py` 全绿；README 列出产物、四主题、环境变量与限制；TTS 失败时 `pipeline.run` 抛错且 `summary.json.tts_failed` 非空、`dub.main` 返回非零。
+** Evidence
+*** [PASS] 2026-12-16T08:23:57.686Z TTS 失败非零退出契约 + README + 契约测试，全量 33 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7c7bf3b980421a0e026c5dc17a2c5e426f2dc1be959967065ff283521d58f299
+:RECORDED_AT: 2026-12-16T08:23:57.686Z
+:END:
+worker t186 (dub-t5) 提交 44d689c2，合并入 vedit-zh。父会话复核：diff a212154e..HEAD 为 README.md、dubpipe/pipeline.py、tests/test_contract.py；uv run --directory tools/videodub pytest -q -> 33 passed（原 28 + 新增 5）；README 为当前工具说明书（产物、选项、四主题、环境变量、限制、export-bundle）。Uncovered：失败语义用打桩测试，未跑真实 IndexTTS/ffmpeg 端到端。
 
 * TODO 投稿包导出 dub.py export-bundle 与 publish.json
 :PROPERTIES:
