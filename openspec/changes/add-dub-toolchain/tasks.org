@@ -102,7 +102,7 @@ worker t183 (dub-t2) 提交 912f1fed（covers.py 770 行 + test_covers.py 292 �
 :END:
 worker t184 (dub-t3) 提交 3adcd91d（materials.py、prompts/{bilibili_copy,douyin_copy,cover_design}.md、tests/test_materials.py），合并入 vedit-zh。父会话复核：diff e8de84bd..HEAD 仅 5 个文件均在 tools/videodub/**；uv run --directory tools/videodub pytest -q tests/test_materials.py tests/test_imports.py -> 7 passed；worker 全量 pytest -q -> 22 passed；douyin_copy.md 注明 skills.sh 来源 URL 并为中文原则改写。注意：旧 cover.jpg 渲染暂保留，由后续 U4 替换。
 
-* TODO 封面渲染接入管线与 CLI 参数
+* DONE 封面渲染接入管线与 CLI 参数
 :PROPERTIES:
 :ID: 2d0b0f6c-0f01-450d-b77c-cc89ab0f13b9
 :FILES: tools/videodub/dub.py,tools/videodub/dubpipe/pipeline.py,tools/videodub/dubpipe/materials.py,tools/videodub/dubpipe/config.py,tools/videodub/tests/test_pipeline_cover_wiring.py
@@ -125,6 +125,14 @@ worker t184 (dub-t3) 提交 3adcd91d（materials.py、prompts/{bilibili_copy,dou
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_pipeline_cover_wiring.py` 全绿；CLI 非法主题/比例报错并列出合法值；`--cover-theme`/`--cover-ratios` 透传到 `render_covers` 与 `06_materials.json`/`summary.json` 的 `covers`。
+** Evidence
+*** [PASS] 2026-12-16T08:21:41.760Z covers 接入 pipeline/CLI，新增 --cover-theme/--cover-ratios，全量 28 项测试通过
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: d65d2df104d215a4a7a9d96e054bef144aae236c5be0b26e37839fca194983c9
+:RECORDED_AT: 2026-12-16T08:21:41.760Z
+:END:
+worker t185 (dub-t4) 提交 f6f527fa，合并入 vedit-zh。父会话复核：diff 0df63d5c..HEAD 仅 dub.py、dubpipe/{config,materials,pipeline}.py、tests/test_pipeline_cover_wiring.py；uv run --directory tools/videodub pytest -q -> 28 passed；uv run --directory tools/videodub python dub.py run --help 显示 --cover-theme/--cover-ratios 及合法主题清单。Uncovered：真实 ffmpeg 抽帧与渲染留待人工端到端，cover_time 未接入新选帧。
 
 * TODO 配音失败语义、契约测试与 README
 :PROPERTIES:
