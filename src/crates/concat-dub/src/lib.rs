@@ -16,12 +16,13 @@
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf, absolute};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use concat_host::jobs::SingleFlight;
 use serde::{Deserialize, Serialize};
@@ -377,29 +378,18 @@ struct SubtitleFiles {
     bilingual: String,
 }
 
-fn read_summary(
-    work_root: &Path,
-    events: &Events,
-    started: SystemTime,
-) -> Result<DubSummary, String> {
+fn read_summary(work_root: &Path, expected_workdir: &Path, events: &Events) -> Result<DubSummary, String> {
     let (Some(workdir), Some(done)) = (&events.workdir, &events.done) else {
         return Err("process exited successfully without work and done events".into());
     };
     let root = fs::canonicalize(work_root).map_err(|e| format!("invalid work root: {e}"))?;
     let work = fs::canonicalize(workdir).map_err(|e| format!("invalid work event path: {e}"))?;
-    if !workdir.is_absolute() || !work.is_dir() || !work.starts_with(&root) {
+    if !workdir.is_absolute() || !work.is_dir() || !work.starts_with(&root) || work != expected_workdir {
         return Err("work event path is not an absolute directory under the work root".into());
     }
     let summary_path = workdir.join("summary.json");
     let mut file = File::open(&summary_path)
         .map_err(|e| format!("failed to open {}: {e}", summary_path.display()))?;
-    let modified = file
-        .metadata()
-        .and_then(|m| m.modified())
-        .map_err(|e| format!("failed to check {}: {e}", summary_path.display()))?;
-    if modified < started {
-        return Err(format!("{} predates this run", summary_path.display()));
-    }
     let raw: serde_json::Value = serde_json::from_reader(&mut file)
         .map_err(|e| format!("failed to parse {}: {e}", summary_path.display()))?;
     let summary: SummaryFields = SummaryFields::deserialize(&raw)
@@ -564,8 +554,7 @@ fn new_events_file(root: &Path, job_id: &str) -> Result<PathBuf, String> {
     {
         return Err("invalid dubbing job ID".into());
     }
-    let dir = root.join("events");
-    fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    let dir = confined_directory(root, "events")?;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -576,6 +565,34 @@ fn new_events_file(root: &Path, job_id: &str) -> Result<PathBuf, String> {
             Err(e) => return Err(format!("failed to create {}: {e}", path.display())),
         }
     }
+}
+
+fn confined_directory(root: &Path, name: &str) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(root).map_err(|e| format!("invalid work root: {e}"))?;
+    let path = root.join(name);
+    match fs::create_dir(&path) {
+        Ok(()) => {},
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
+        Err(e) => return Err(format!("failed to create {}: {e}", path.display())),
+    }
+    let resolved = fs::canonicalize(&path).map_err(|e| format!("invalid directory: {e}"))?;
+    if !resolved.is_dir() || !resolved.starts_with(&root) || resolved == root {
+        return Err("directory escapes work root".into());
+    }
+    Ok(resolved)
+}
+
+// A source-specific directory preserves stage caches without interpreting source as a path.
+fn prepare_workdir(root: &Path, source: &str) -> Result<PathBuf, String> {
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hash);
+    let work = confined_directory(root, &format!("source-{:016x}", hash.finish()))?;
+    match fs::remove_file(work.join("summary.json")) {
+        Ok(()) => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(format!("failed to remove previous summary: {e}")),
+    }
+    Ok(work)
 }
 
 #[derive(Default)]
@@ -696,6 +713,7 @@ fn finish_run(
 
 #[derive(Debug)]
 struct Running {
+    job_id: String,
     pid: u32,
     cancel_flag: Arc<AtomicBool>,
 }
@@ -727,10 +745,10 @@ impl Dub {
     }
 
     /// Requests cancellation of the current job. The supervisor kills and reaps
-    /// the process tree before reporting the outcome. Returns false if idle.
-    pub fn cancel(&self) -> bool {
+    /// the process tree before reporting the outcome. Returns false if the job is not running.
+    pub fn cancel(&self, job_id: &str) -> bool {
         let state = self.running.lock().unwrap();
-        if let Some(running) = state.as_ref() {
+        if let Some(running) = state.as_ref().filter(|running| running.job_id == job_id) {
             running.cancel_flag.store(true, Ordering::Relaxed);
             true
         } else {
@@ -767,20 +785,23 @@ impl Dub {
                 .to_string_lossy()
                 .into_owned();
         }
+        fs::create_dir_all(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
+        req.work_root = fs::canonicalize(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
+        let workdir = prepare_workdir(&req.work_root, &req.source)?;
         let events_file = new_events_file(&req.work_root, &job_id)?;
         let mut cmd = dub_command(&preflight.uv_exe, &preflight.project_dir);
-        cmd.args(build_run_args(&req, &events_file));
+        cmd.args(build_run_args(&req, &events_file)).arg("--work-dir").arg(&workdir);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
 
-        let started = SystemTime::now();
         let child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn uv child process: {e}"))?;
         *running = Some(Running {
+            job_id,
             pid: child.id(),
             cancel_flag: job_claim.cancel_handle(),
         });
@@ -792,7 +813,7 @@ impl Dub {
                 child,
                 &req.work_root,
                 &events_file,
-                started,
+                &workdir,
                 on_progress,
                 kill_process_tree,
             );
@@ -811,7 +832,7 @@ impl Dub {
         mut child: Child,
         work_root: &Path,
         events_file: &Path,
-        started: SystemTime,
+        workdir: &Path,
         mut on_progress: impl FnMut(DubStage),
         kill_tree: impl FnOnce(u32) -> Result<(), String>,
     ) -> DubOutcome {
@@ -870,14 +891,12 @@ impl Dub {
         for log in logs.into_iter().filter(JoinHandle::is_finished) {
             let _ = log.join();
         }
+        let final_error = events.drain(events_file, &mut on_progress).err();
         finish_run(status, &tail.lock().unwrap(), || {
-            if let Some(error) = events_error {
+            if let Some(error) = events_error.or(final_error) {
                 return Err(format!("failed to read {}: {error}", events_file.display()));
             }
-            events
-                .drain(events_file, &mut on_progress)
-                .map_err(|e| format!("failed to read {}: {e}", events_file.display()))?;
-            read_summary(work_root, &events, started)
+            read_summary(work_root, workdir, &events)
         })
     }
 }
@@ -885,6 +904,7 @@ impl Dub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     #[test]
     fn test_parse_pipeline_events() {
@@ -1102,15 +1122,12 @@ mod tests {
             .unwrap()
             .set_modified(started - Duration::from_secs(60))
             .unwrap();
-        assert!(
-            read_summary(&dir.0, &events, started)
-                .unwrap_err()
-                .contains("predates this run")
-        );
+        let work = fs::canonicalize(events.workdir.as_ref().unwrap()).unwrap();
+        assert!(read_summary(&dir.0, &work, &events).is_ok());
 
         let output = events.done.take().unwrap();
         assert!(
-            read_summary(&dir.0, &events, started)
+            read_summary(&dir.0, &work, &events)
                 .unwrap_err()
                 .contains("without work and done")
         );
@@ -1119,7 +1136,7 @@ mod tests {
         fs::write(&other, "other").unwrap();
         events.done = Some(other);
         assert!(
-            read_summary(&dir.0, &events, started)
+            read_summary(&dir.0, &work, &events)
                 .unwrap_err()
                 .contains("does not match the done event")
         );
@@ -1128,7 +1145,7 @@ mod tests {
         fields["tts_failed"] = serde_json::json!([3]);
         fs::write(&summary, fields.to_string()).unwrap();
         assert!(
-            read_summary(&dir.0, &events, started)
+            read_summary(&dir.0, &work, &events)
                 .unwrap_err()
                 .contains("failed TTS segments")
         );
@@ -1163,6 +1180,7 @@ mod tests {
             .spawn()
             .unwrap();
         *dub.running.lock().unwrap() = Some(Running {
+            job_id: "j1".into(),
             pid: child.id(),
             cancel_flag: claim.cancel_handle(),
         });
@@ -1174,7 +1192,6 @@ mod tests {
         let dub = Dub::new();
         let dir = TestDir::new();
         let claim = dub.flight().begin("dubbing").unwrap();
-        let started = SystemTime::now();
         let (events, fields) = summary_fixture(&dir.0);
         let work = events.workdir.unwrap();
         let summary = work.join("summary.json");
@@ -1195,7 +1212,7 @@ mod tests {
             fake_child(&dub, "success", &claim),
             &dir.0,
             &event_file,
-            started,
+            &fs::canonicalize(&work).unwrap(),
             |stage| stages.push(stage),
             |_| panic!("unexpected process kill"),
         );
@@ -1208,15 +1225,15 @@ mod tests {
         assert_eq!(stages.len(), 1);
         assert_eq!(stages[0].name, "fetch");
         assert_eq!(stages[0].workdir, work);
-        assert!(!dub.cancel());
+        assert!(!dub.cancel("j1"));
 
         // The same valid summary and events cannot override a failing exit status.
         let outcome = dub.supervise(
             fake_child(&dub, "failure", &claim),
             &dir.0,
             &event_file,
-            started,
-            |_| {},
+            &fs::canonicalize(&work).unwrap(),
+            |stage| stages.push(stage),
             |_| panic!("unexpected process kill"),
         );
         let DubOutcome::Failed(message) = outcome else {
@@ -1227,6 +1244,69 @@ mod tests {
         assert!(message.contains("detail 24"));
         assert!(!message.contains("detail 0\n"));
         assert!(message.lines().count() <= TAIL_LINES + 1);
+        assert_eq!(stages.len(), 2, "failure must drain the final events");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_existing_junction_outside_root() {
+        let dir = TestDir::new();
+        let outside = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let work = prepare_workdir(&root, "source").unwrap();
+        fs::remove_dir(&work).unwrap();
+        let status = Command::new("cmd.exe").args(["/C", "mklink", "/J"])
+            .arg(&work).arg(&outside.0).output().unwrap();
+        assert!(status.status.success());
+        fs::write(outside.0.join("summary.json"), "keep").unwrap();
+        assert!(prepare_workdir(&root, "source").is_err());
+        assert_eq!(fs::read_to_string(outside.0.join("summary.json")).unwrap(), "keep");
+        fs::remove_dir(&work).unwrap();
+
+        let events = root.join("events");
+        let status = Command::new("cmd.exe").args(["/C", "mklink", "/J"])
+            .arg(&events).arg(&outside.0).output().unwrap();
+        assert!(status.status.success());
+        assert!(new_events_file(&dir.0, "j1").is_err());
+        assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
+        fs::remove_dir(&events).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn spawn_passes_confined_workdir_and_rejects_stale_summary() {
+        use std::sync::mpsc;
+        let dir = TestDir::new();
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let source = "https://example.com/..";
+        let work = prepare_workdir(&root, source).unwrap();
+        fs::write(work.join("summary.json"), "stale").unwrap();
+        let script = root.join("fake.ps1");
+        fs::write(&script, r#"
+$arglist = $args
+$work = $arglist[[array]::IndexOf($arglist, '--work-dir') + 1]
+$events = $arglist[[array]::IndexOf($arglist, '--events') + 1]
+$lines = @(
+    (@{event='work';path=$work} | ConvertTo-Json -Compress)
+    (@{event='stage';name='tts';state='done'} | ConvertTo-Json -Compress)
+)
+[System.IO.File]::WriteAllText($events, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+exit 7
+"#).unwrap();
+        let launcher = root.join("fake.cmd");
+        fs::write(&launcher, format!("@pwsh -NoProfile -File \"{}\" %*\r\n", script.display())).unwrap();
+        let req: DubRequest = serde_json::from_value(serde_json::json!({"source":source,"workRoot":root})).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let dub = Dub::new();
+        dub.spawn("j1".into(), Preflight { uv_exe: launcher, project_dir: root.clone() }, req,
+            move |s| { progress_tx.send(s).unwrap(); }, move |o| { tx.send(o).unwrap(); }).unwrap();
+        let outcome = rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        assert!(matches!(outcome, DubOutcome::Failed(_)));
+        let stage = progress_rx.try_recv().unwrap_or_else(|e| panic!("missing progress: {e}; outcome: {outcome:?}"));
+        assert_eq!(stage.workdir, work);
+        assert_eq!(stage.name, "tts");
+        assert!(!work.join("summary.json").exists());
     }
 
     #[test]
@@ -1255,14 +1335,15 @@ mod tests {
         let claim = dub.flight().begin("dubbing").unwrap();
         let child = fake_child(&dub, "cancel", &claim);
         let pid = child.id();
-        assert!(dub.cancel());
+        assert!(!dub.cancel("old-job"));
+        assert!(dub.cancel("j1"));
         assert!(dub.flight().begin("dubbing").is_err());
         let mut killed = Vec::new();
         let outcome = dub.supervise(
             child,
             &dir.0,
             &dir.0.join("unused.jsonl"),
-            SystemTime::now(),
+            &dir.0,
             |_| panic!("cancel must not need progress"),
             |pid| {
                 killed.push(pid);
@@ -1271,7 +1352,7 @@ mod tests {
         );
         assert_eq!(killed, [pid]);
         assert!(matches!(outcome, DubOutcome::Cancelled));
-        assert!(!dub.cancel());
+        assert!(!dub.cancel("j1"));
         drop(claim);
         assert!(!dub.flight().is_busy());
     }
