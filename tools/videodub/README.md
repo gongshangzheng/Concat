@@ -103,7 +103,7 @@ uv run --directory tools/videodub python dub.py doctor [--json]
 |---|---|
 | `final.mp4` | 中文配音成片（原视频流 + AAC 混音；纯音频源则交付 `final.mp3`） |
 | `final.mp3` | 纯音频源的配音成片 |
-| `subs/zh.srt` | 中文字幕 |
+| `subs/zh.srt` | 中文字幕（中文按 28 字/行换行，标点达到行宽 80% 时才优先断） |
 | `subs/bilingual.srt` | 中英双语字幕 |
 | `05_mix.wav` | 混音后的纯音频成品（立体声 44.1k，loudnorm） |
 | `05_dub.wav` | 纯配音轨（峰值归一到 0.9，供 `--trim-silence` 做静音检测） |

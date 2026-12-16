@@ -28,7 +28,7 @@ def make_subtitles(workdir: pathlib.Path) -> dict:
     segs = tr["segments"]
     zh_lines, bi_lines = [], []
     for s in segs:
-        zh = "\n".join(wrap_zh(s["zh"], 17))
+        zh = "\n".join(wrap_zh(s["zh"], 28))
         zh_lines.append((s["start"], s["end"], zh))
         en_wrapped = _wrap_en(s["en"], 50)
         bi_lines.append((s["start"], s["end"], f"{en_wrapped}\n{zh}"))

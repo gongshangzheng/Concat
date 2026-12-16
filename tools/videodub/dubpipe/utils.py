@@ -80,7 +80,7 @@ def write_srt(path, lines: Iterable[tuple[float, float, str]]):
     return path
 
 
-def wrap_zh(text: str, width: int = 16) -> list[str]:
+def wrap_zh(text: str, width: int = 28) -> list[str]:
     """Wrap a Chinese line for subtitles; prefers punctuation breaks, never starts a line with punctuation."""
     text = text.strip()
     if len(text) <= width:
@@ -89,7 +89,7 @@ def wrap_zh(text: str, width: int = 16) -> list[str]:
     punct = "，,。；;、！!？?：: "
     for ch in text:
         cur += ch
-        if len(cur) >= width or (ch in punct and len(cur) >= width * 0.6):
+        if len(cur) >= width or (ch in punct and len(cur) >= width * 0.8):
             parts.append(cur.strip())
             cur = ""
     if cur.strip():
