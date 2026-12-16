@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*",
+    "crates/concat-dub",
+]
 
 [workspace.package]
 version = "0.2.13"
@@ -47,6 +49,7 @@ vedit-editorial = { path = "crates/vedit-editorial" }
 # The voice envelope the read-aloud analysis measures a breath with; the
 # window's analysis panel is its consumer.
 vedit-audio = { path = "crates/vedit-audio" }
+concat-dub = { path = "crates/concat-dub" }
 
 # float_roundtrip: every number a save writes is read back as the same
 # number. Without it the parser is faster and a last digit off for about

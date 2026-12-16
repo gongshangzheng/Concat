@@ -1,0 +1,1278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+//! Thin bridge crate supervising the videodub external subprocess.
+//!
+//! videodub is an external Python toolchain powered by `uv` and IndexTTS-2.5.
+//! This crate manages:
+//! - Preflight detection of `uv` and the `tools/videodub` project directory.
+//! - Mapping strongly typed requests to `dub.py run` command line arguments.
+//! - Child process execution with `CREATE_NO_WINDOW` on Windows and process group on Unix.
+//! - Streaming JSONL progress events and stderr ring buffering.
+//! - Cancellation by killing the process tree (`taskkill /T /F` on Windows, process group kill on Unix).
+//! - Reading `summary.json` on successful exit (exit code 0).
+//! - Synchronous execution of `dub.py export-bundle`.
+
+use std::collections::VecDeque;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf, absolute};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
+
+use concat_host::jobs::SingleFlight;
+use serde::{Deserialize, Serialize};
+
+/// Preflight information discovered before launching videodub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preflight {
+    /// Path or command name to invoke uv.
+    pub uv_exe: PathBuf,
+    /// Absolute path to the tools/videodub directory containing dub.py.
+    pub project_dir: PathBuf,
+}
+
+/// Request parameters for running videodub.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DubRequest {
+    /// Source media path or supported URL (e.g. YouTube, Bilibili).
+    pub source: String,
+    /// Working root folder where runs create their working directories.
+    pub work_root: PathBuf,
+    /// Target language code (e.g. "ZH", "EN", "JA").
+    #[serde(default)]
+    pub lang: Option<String>,
+    /// Source language code for ASR (e.g. "en").
+    #[serde(default)]
+    pub src_lang: Option<String>,
+    /// faster-whisper ASR model name.
+    #[serde(default)]
+    pub asr_model: Option<String>,
+    /// Emotion prompt strength between 0.0 and 1.0.
+    #[serde(default)]
+    pub emo_alpha: Option<f64>,
+    /// Background music gain between 0.0 and 1.0.
+    #[serde(default)]
+    pub bgm_gain: Option<f64>,
+    /// Skip background music separation and use voice only.
+    #[serde(default)]
+    pub no_bgm: Option<bool>,
+    /// Burn Chinese subtitles into the final video.
+    #[serde(default)]
+    pub burn_sub: Option<bool>,
+    /// Browser name to load cookies from for yt-dlp (e.g. "chrome", "edge").
+    #[serde(default)]
+    pub cookies_from_browser: Option<String>,
+    /// Timestamp (in seconds) of the video frame used for cover generation.
+    #[serde(default)]
+    pub cover_time: Option<f64>,
+    /// Cover visual theme choice.
+    #[serde(default)]
+    pub cover_theme: Option<String>,
+    /// List of aspect ratios for cover generation (e.g. ["4:3", "3:4"]).
+    #[serde(default)]
+    pub cover_ratios: Option<Vec<String>>,
+    /// Skip title, description, and cover generation.
+    #[serde(default)]
+    pub no_materials: Option<bool>,
+    /// Skip LLM segment repair stage.
+    #[serde(default)]
+    pub no_segment_fix: Option<bool>,
+    /// Stages to force re-running (e.g. ["fix", "tts"]).
+    #[serde(default)]
+    pub force_stage: Option<Vec<String>>,
+    /// Ignore all caches and force a complete rerun.
+    #[serde(default)]
+    pub force: Option<bool>,
+    /// Only synthesize the first N speech segments.
+    #[serde(default)]
+    pub max_segments: Option<u32>,
+    /// Maximum video download height.
+    #[serde(default)]
+    pub max_height: Option<u32>,
+}
+
+/// A parsed stage event emitted by the videodub pipeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DubStage {
+    /// Stage name (e.g. "fetch", "asr", "fix", "translate", "tts", "assemble", "subtitles", "burn", "materials", "covers").
+    pub name: String,
+    /// Estimated progress fraction from 0.0 to 1.0.
+    pub fraction: f32,
+    /// Absolute working directory reported for this run.
+    pub workdir: PathBuf,
+}
+
+/// Structured summary information read from `<workdir>/summary.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DubSummary {
+    /// Absolute path to the output media (final.mp4 or final.mp3).
+    pub output: String,
+    /// Path to the Chinese subtitle file (subs/zh.srt).
+    pub subtitles_zh: String,
+    /// Path to the bilingual subtitle file (subs/bilingual.srt).
+    pub subtitles_bilingual: String,
+    /// Extracted or generated video title.
+    pub title: String,
+    /// Path to the working directory.
+    pub workdir: String,
+    /// Path to summary.json itself.
+    pub summary: String,
+    /// Raw JSON object representation of summary.json.
+    pub raw: serde_json::Value,
+}
+
+/// Terminal outcome of a dubbing job.
+#[derive(Debug, Clone)]
+pub enum DubOutcome {
+    /// The job completed successfully with summary details.
+    Done(DubSummary),
+    /// The job failed with an explanatory error message.
+    Failed(String),
+    /// The job was cancelled.
+    Cancelled,
+}
+
+/// Machine-readable event lines written by videodub `--events`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "event")]
+pub enum PipelineEvent {
+    /// Root working directory chosen for this run.
+    #[serde(rename = "work")]
+    Work {
+        /// Absolute working directory reported by videodub.
+        path: String,
+    },
+    /// Stage transition event.
+    #[serde(rename = "stage")]
+    Stage {
+        /// Pipeline stage name.
+        name: String,
+        /// `start` or `done`.
+        state: String,
+        /// Elapsed seconds, present on completion.
+        #[serde(default)]
+        seconds: Option<f64>,
+    },
+    /// Successful completion event with final output path.
+    #[serde(rename = "done")]
+    Done {
+        /// Absolute path to the final media, reported after writing summary.json.
+        path: String,
+    },
+}
+
+/// Parses a single JSON line from the events JSONL stream.
+pub fn parse_event(line: &str) -> Option<PipelineEvent> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<PipelineEvent>(trimmed).ok()
+}
+
+/// Converts a pipeline event into a consumer-facing stage progress update.
+pub fn stage_from_event(event: &PipelineEvent, workdir: &Path) -> Option<DubStage> {
+    match event {
+        PipelineEvent::Stage { name, state, .. } => {
+            let fraction = match state.as_str() {
+                "start" => 0.0,
+                "done" => 1.0,
+                _ => return None,
+            };
+            Some(DubStage {
+                name: name.clone(),
+                fraction,
+                workdir: workdir.to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Preflights the execution environment, finding `uv` and `tools/videodub`.
+pub fn preflight(custom_config_dir: Option<&Path>) -> Result<Preflight, String> {
+    let uv_exe = find_uv(
+        std::env::var_os("CONCAT_UV").as_deref().map(Path::new),
+        Path::new("uv"),
+    )?;
+    let project_dir = find_project(custom_config_dir)?;
+    Ok(Preflight {
+        uv_exe,
+        project_dir,
+    })
+}
+
+fn find_uv(configured: Option<&Path>, fallback: &Path) -> Result<PathBuf, String> {
+    for path in configured.into_iter().chain([fallback]) {
+        let path = if path.is_file() || path.components().count() > 1 {
+            match absolute(path) {
+                Ok(path) => path,
+                Err(_) => continue,
+            }
+        } else {
+            path.to_owned()
+        };
+        if quiet_command(&path)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+        {
+            return Ok(path);
+        }
+    }
+    Err("uv was not found on PATH; install uv or set CONCAT_UV".to_string())
+}
+
+fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+fn find_project(custom_config_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let configured = std::env::var_os("CONCAT_DUB_PROJECT").map(PathBuf::from);
+    let config_dir = custom_config_dir
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("CONCAT_DUB_CONFIG").map(PathBuf::from));
+    let config_tool = config_dir.map(|dir| dir.join("dubbing/tool"));
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("tools/videodub")));
+    let repo = cfg!(debug_assertions)
+        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/videodub"));
+    project_from_candidates(
+        [configured, config_tool, beside_exe, repo]
+            .into_iter()
+            .flatten(),
+    )
+}
+
+fn project_from_candidates(
+    candidates: impl IntoIterator<Item = PathBuf>,
+) -> Result<PathBuf, String> {
+    candidates
+        .into_iter()
+        .filter_map(|path| absolute(path).ok())
+        .find(|path| verify_project_dir(path))
+        .ok_or_else(|| "tools/videodub was not found; set CONCAT_DUB_PROJECT to its folder".into())
+}
+
+fn verify_project_dir(path: &Path) -> bool {
+    path.join("dub.py").is_file() && path.join("pyproject.toml").is_file()
+}
+
+/// Builds the argument list for `dub.py run` given a request and events file path.
+pub fn build_run_args(req: &DubRequest, events_file: &Path) -> Vec<String> {
+    let mut args = vec![
+        "run".to_string(),
+        req.source.clone(),
+        "--work-root".to_string(),
+        req.work_root.to_string_lossy().to_string(),
+        "--events".to_string(),
+        events_file.to_string_lossy().to_string(),
+    ];
+
+    if let Some(ref lang) = req.lang {
+        args.push("--lang".to_string());
+        args.push(lang.clone());
+    }
+    if let Some(ref src_lang) = req.src_lang {
+        args.push("--src-lang".to_string());
+        args.push(src_lang.clone());
+    }
+    if let Some(ref asr_model) = req.asr_model {
+        args.push("--asr-model".to_string());
+        args.push(asr_model.clone());
+    }
+    if let Some(emo_alpha) = req.emo_alpha {
+        args.push("--emo-alpha".to_string());
+        args.push(format!("{emo_alpha}"));
+    }
+    if let Some(bgm_gain) = req.bgm_gain {
+        args.push("--bgm-gain".to_string());
+        args.push(format!("{bgm_gain}"));
+    }
+    if req.no_bgm == Some(true) {
+        args.push("--no-bgm".to_string());
+    }
+    if req.burn_sub == Some(true) {
+        args.push("--burn-sub".to_string());
+    }
+    if let Some(ref cookies) = req.cookies_from_browser {
+        args.push("--cookies-from-browser".to_string());
+        args.push(cookies.clone());
+    }
+    if let Some(cover_time) = req.cover_time {
+        args.push("--cover-time".to_string());
+        args.push(format!("{cover_time}"));
+    }
+    if let Some(ref cover_theme) = req.cover_theme {
+        args.push("--cover-theme".to_string());
+        args.push(cover_theme.clone());
+    }
+    if let Some(ref ratios) = req.cover_ratios {
+        if !ratios.is_empty() {
+            args.push("--cover-ratios".to_string());
+            args.push(ratios.join(","));
+        }
+    }
+    if req.no_materials == Some(true) {
+        args.push("--no-materials".to_string());
+    }
+    if req.no_segment_fix == Some(true) {
+        args.push("--no-segment-fix".to_string());
+    }
+    if let Some(ref stages) = req.force_stage {
+        if !stages.is_empty() {
+            args.push("--force-stage".to_string());
+            args.push(stages.join(","));
+        }
+    }
+    if req.force == Some(true) {
+        args.push("--force".to_string());
+    }
+    if let Some(max_segments) = req.max_segments {
+        args.push("--max-segments".to_string());
+        args.push(format!("{max_segments}"));
+    }
+    if let Some(max_height) = req.max_height {
+        args.push("--max-height".to_string());
+        args.push(format!("{max_height}"));
+    }
+
+    args
+}
+
+/// Builds the argument list for `dub.py export-bundle`.
+pub fn build_bundle_args(workdir: &Path) -> Vec<String> {
+    vec![
+        "export-bundle".to_string(),
+        workdir.to_string_lossy().to_string(),
+    ]
+}
+
+#[derive(Deserialize)]
+struct SummaryFields {
+    workdir: String,
+    title: String,
+    #[serde(rename = "final")]
+    output: String,
+    subtitles: SubtitleFiles,
+    tts_failed: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct SubtitleFiles {
+    zh: String,
+    bilingual: String,
+}
+
+fn read_summary(
+    work_root: &Path,
+    events: &Events,
+    started: SystemTime,
+) -> Result<DubSummary, String> {
+    let (Some(workdir), Some(done)) = (&events.workdir, &events.done) else {
+        return Err("process exited successfully without work and done events".into());
+    };
+    let root = fs::canonicalize(work_root).map_err(|e| format!("invalid work root: {e}"))?;
+    let work = fs::canonicalize(workdir).map_err(|e| format!("invalid work event path: {e}"))?;
+    if !workdir.is_absolute() || !work.is_dir() || !work.starts_with(&root) {
+        return Err("work event path is not an absolute directory under the work root".into());
+    }
+    let summary_path = workdir.join("summary.json");
+    let mut file = File::open(&summary_path)
+        .map_err(|e| format!("failed to open {}: {e}", summary_path.display()))?;
+    let modified = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("failed to check {}: {e}", summary_path.display()))?;
+    if modified < started {
+        return Err(format!("{} predates this run", summary_path.display()));
+    }
+    let raw: serde_json::Value = serde_json::from_reader(&mut file)
+        .map_err(|e| format!("failed to parse {}: {e}", summary_path.display()))?;
+    let summary: SummaryFields = SummaryFields::deserialize(&raw)
+        .map_err(|e| format!("invalid {}: {e}", summary_path.display()))?;
+    if !summary.tts_failed.is_empty() {
+        return Err(format!(
+            "summary reports failed TTS segments: {:?}",
+            summary.tts_failed
+        ));
+    }
+    if !Path::new(&summary.workdir).is_absolute()
+        || fs::canonicalize(&summary.workdir).ok().as_ref() != Some(&work)
+    {
+        return Err("summary workdir does not match the work event".into());
+    }
+    let artifact = |path: &str| -> Result<PathBuf, String> {
+        let file = fs::canonicalize(path).ok().filter(|file| {
+            Path::new(path).is_absolute() && file.starts_with(&work) && file.is_file()
+        });
+        file.ok_or_else(|| {
+            format!("summary artifact is not a file under the work directory: {path}")
+        })
+    };
+    if !done.is_absolute()
+        || fs::canonicalize(done).ok().as_ref() != Some(&artifact(&summary.output)?)
+    {
+        return Err("summary output does not match the done event".into());
+    }
+    artifact(&summary.subtitles.zh)?;
+    artifact(&summary.subtitles.bilingual)?;
+
+    Ok(DubSummary {
+        output: summary.output,
+        subtitles_zh: summary.subtitles.zh,
+        subtitles_bilingual: summary.subtitles.bilingual,
+        title: summary.title,
+        workdir: summary.workdir,
+        summary: summary_path.to_string_lossy().into_owned(),
+        raw,
+    })
+}
+
+fn dub_command(uv_exe: &Path, project: &Path) -> Command {
+    let mut cmd = quiet_command(uv_exe);
+    cmd.args(["run", "--directory"])
+        .arg(project)
+        .args(["python", "dub.py"])
+        .current_dir(project)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONIOENCODING", "utf-8");
+    cmd
+}
+
+fn kill_process_tree(pid: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let output = quiet_command("taskkill.exe")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .output()
+            .map_err(|e| format!("could not run taskkill: {e}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "taskkill {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
+    #[cfg(unix)]
+    {
+        let group = format!("-{pid}");
+        let signal = |name| {
+            Command::new("/bin/kill")
+                .args(["-s", name, "--", &group])
+                .output()
+                .is_ok_and(|out| out.status.success())
+        };
+        let term_sent = signal("TERM");
+        thread::sleep(Duration::from_secs(2));
+        // The leader has not been reaped yet, so its group id cannot be reused.
+        if signal("KILL") || term_sent {
+            Ok(())
+        } else {
+            Err(format!("could not signal process group {pid}"))
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        Err(format!(
+            "process tree termination is not supported for PID {pid}"
+        ))
+    }
+}
+
+fn stop_child(
+    child: &mut Child,
+    pid: u32,
+    kill_tree: impl FnOnce(u32) -> Result<(), String>,
+) -> Result<(), String> {
+    let killed = kill_tree(pid);
+    if killed.is_err() {
+        // Reap the root even if tree termination failed, but don't report a successful cancel.
+        if child
+            .try_wait()
+            .map_err(|e| format!("failed to poll uv child after tree kill failure: {e}"))?
+            .is_none()
+        {
+            child.kill().map_err(|e| {
+                format!(
+                    "{}; failed to kill uv child: {e}",
+                    killed.as_ref().unwrap_err()
+                )
+            })?;
+        }
+    }
+    child
+        .wait()
+        .map_err(|e| format!("failed to reap uv child: {e}"))?;
+    killed
+}
+
+/// Synchronously runs `dub.py export-bundle <workdir>`.
+pub fn bundle(uv_exe: &Path, project: &Path, workdir: &Path) -> Result<PathBuf, String> {
+    let workdir = absolute(workdir).map_err(|e| format!("invalid bundle work directory: {e}"))?;
+    let output = dub_command(uv_exe, project)
+        .args(build_bundle_args(&workdir))
+        .output()
+        .map_err(|e| format!("failed to execute bundle command: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let last_line = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("bundle export failed");
+        return Err(last_line.to_string());
+    }
+
+    let publish_path = workdir.join("publish.json");
+    if publish_path.is_file() {
+        Ok(publish_path)
+    } else {
+        Err(format!(
+            "publish.json was not created at {}",
+            publish_path.display()
+        ))
+    }
+}
+
+/// Reserve a new file even if a previous application instance used the same job ID.
+fn new_events_file(root: &Path, job_id: &str) -> Result<PathBuf, String> {
+    if job_id.is_empty()
+        || !job_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    {
+        return Err("invalid dubbing job ID".into());
+    }
+    let dir = root.join("events");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{job_id}-{}-{n}.jsonl", std::process::id()));
+        match File::create_new(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("failed to create {}: {e}", path.display())),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Events {
+    offset: u64,
+    workdir: Option<PathBuf>,
+    done: Option<PathBuf>,
+}
+
+impl Events {
+    fn drain(&mut self, path: &Path, progress: &mut impl FnMut(DubStage)) -> io::Result<()> {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line)? != 0 {
+            // A write can be split in the middle of a UTF-8 character. Retry it next poll.
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            self.offset += line.len() as u64;
+            if let Some(event) = std::str::from_utf8(&line).ok().and_then(parse_event) {
+                match event {
+                    PipelineEvent::Work { path } => {
+                        self.workdir = Some(PathBuf::from(path));
+                        self.done = None;
+                    }
+                    PipelineEvent::Done { path } if self.workdir.is_some() => {
+                        self.done = Some(PathBuf::from(path));
+                    }
+                    _ if self.done.is_none() => {
+                        if let Some(stage) = self
+                            .workdir
+                            .as_deref()
+                            .and_then(|dir| stage_from_event(&event, dir))
+                        {
+                            progress(stage);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            line.clear();
+        }
+        Ok(())
+    }
+}
+
+const TAIL_LINES: usize = 20;
+const LINE_BYTES: u64 = 1024;
+
+#[derive(Default)]
+struct Tail {
+    lines: VecDeque<String>,
+    error: Option<String>,
+}
+
+impl Tail {
+    fn record(&mut self, line: String) {
+        if let Some((_, error)) = line.split_once("ERROR:") {
+            self.error = Some(format!("ERROR:{error}"));
+        }
+        if self.lines.len() == TAIL_LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(line);
+    }
+}
+
+fn drain_log(pipe: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        while (&mut reader)
+            .take(LINE_BYTES)
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|n| n != 0)
+        {
+            let mut text = String::from_utf8_lossy(&line).trim_end().to_owned();
+            if line.len() as u64 == LINE_BYTES && !line.ends_with(b"\n") {
+                text.push('…');
+                // Drop the rest of this line without allocating for it.
+                if reader.skip_until(b'\n').is_err() {
+                    break;
+                }
+            }
+            line.clear();
+            if !text.is_empty() {
+                log::info!("[videodub] {text}");
+                tail.lock().unwrap().record(text);
+            }
+        }
+    })
+}
+
+fn finish_run(
+    status: ExitStatus,
+    tail: &Tail,
+    summary: impl FnOnce() -> Result<DubSummary, String>,
+) -> DubOutcome {
+    if status.success() {
+        return match summary() {
+            Ok(summary) => DubOutcome::Done(summary),
+            Err(error) => DubOutcome::Failed(error),
+        };
+    }
+    let mut message = format!("videodub exited with {status}");
+    if let Some(error) = &tail.error {
+        message.push_str(": ");
+        message.push_str(error);
+    }
+    for line in &tail.lines {
+        message.push('\n');
+        message.push_str(line);
+    }
+    DubOutcome::Failed(message)
+}
+
+#[derive(Debug)]
+struct Running {
+    pid: u32,
+    cancel_flag: Arc<AtomicBool>,
+}
+
+/// The Dub service supervisor managing single-flight execution of videodub.
+pub struct Dub {
+    flight: Arc<SingleFlight>,
+    running: Mutex<Option<Running>>,
+}
+
+impl Default for Dub {
+    fn default() -> Self {
+        Self {
+            flight: Arc::new(SingleFlight::new()),
+            running: Mutex::new(None),
+        }
+    }
+}
+
+impl Dub {
+    /// Creates a new Dub service handle.
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Access the underlying single-flight gate.
+    pub fn flight(&self) -> &Arc<SingleFlight> {
+        &self.flight
+    }
+
+    /// Requests cancellation of the current job. The supervisor kills and reaps
+    /// the process tree before reporting the outcome. Returns false if idle.
+    pub fn cancel(&self) -> bool {
+        let state = self.running.lock().unwrap();
+        if let Some(running) = state.as_ref() {
+            running.cancel_flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Starts videodub and supervises it in a background thread. A second job
+    /// is refused until this job has reaped the child and prepared its outcome.
+    ///
+    /// - `job_id`: Identifier using ASCII letters, digits, `_` or `-`.
+    /// - `preflight`: Pre-discovered paths to uv and tools/videodub.
+    /// - `req`: Dubbing request parameters.
+    /// - `on_progress`: Callback invoked when pipeline stage events occur.
+    /// - `on_done`: Callback invoked with the terminal outcome when the process exits.
+    pub fn spawn<F, G>(
+        self: &Arc<Self>,
+        job_id: String,
+        preflight: Preflight,
+        mut req: DubRequest,
+        on_progress: F,
+        on_done: G,
+    ) -> Result<(), String>
+    where
+        F: FnMut(DubStage) + Send + 'static,
+        G: FnOnce(DubOutcome) + Send + 'static,
+    {
+        let mut running = self.running.lock().unwrap();
+        let job_claim = self.flight.begin("dubbing")?;
+        req.work_root = absolute(&req.work_root).map_err(|e| format!("invalid work root: {e}"))?;
+        if Path::new(&req.source).is_file() {
+            req.source = absolute(&req.source)
+                .map_err(|e| format!("invalid media path: {e}"))?
+                .to_string_lossy()
+                .into_owned();
+        }
+        let events_file = new_events_file(&req.work_root, &job_id)?;
+        let mut cmd = dub_command(&preflight.uv_exe, &preflight.project_dir);
+        cmd.args(build_run_args(&req, &events_file));
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+
+        let started = SystemTime::now();
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn uv child process: {e}"))?;
+        *running = Some(Running {
+            pid: child.id(),
+            cancel_flag: job_claim.cancel_handle(),
+        });
+        drop(running);
+
+        let this = Arc::clone(self);
+        thread::spawn(move || {
+            let outcome = this.supervise(
+                child,
+                &req.work_root,
+                &events_file,
+                started,
+                on_progress,
+                kill_process_tree,
+            );
+            if let DubOutcome::Failed(error) = &outcome {
+                log::warn!("[videodub] {error}");
+            }
+            drop(job_claim);
+            on_done(outcome);
+        });
+
+        Ok(())
+    }
+
+    fn supervise(
+        &self,
+        mut child: Child,
+        work_root: &Path,
+        events_file: &Path,
+        started: SystemTime,
+        mut on_progress: impl FnMut(DubStage),
+        kill_tree: impl FnOnce(u32) -> Result<(), String>,
+    ) -> DubOutcome {
+        let tail = Arc::new(Mutex::new(Tail::default()));
+        let mut logs = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            logs.push(drain_log(pipe, Arc::clone(&tail)));
+        }
+        if let Some(pipe) = child.stderr.take() {
+            logs.push(drain_log(pipe, Arc::clone(&tail)));
+        }
+        let mut events = Events::default();
+        let mut events_error = None;
+        let status = loop {
+            let mut state = self.running.lock().unwrap();
+            let running = state.as_ref().expect("child registered before supervision");
+            // Check the flag and reap under one lock so an accepted cancel cannot race
+            // `try_wait` and attempt to kill a PID that has already been reaped.
+            if running.cancel_flag.load(Ordering::Relaxed) {
+                let pid = state.take().unwrap().pid;
+                drop(state);
+                return match stop_child(&mut child, pid, kill_tree) {
+                    Ok(()) => DubOutcome::Cancelled,
+                    Err(error) => DubOutcome::Failed(format!("failed to cancel dubbing: {error}")),
+                };
+            }
+            match child.try_wait() {
+                Ok(None) => drop(state),
+                Ok(Some(status)) => {
+                    *state = None;
+                    break status;
+                }
+                Err(error) => {
+                    let pid = state.take().unwrap().pid;
+                    drop(state);
+                    let stopped = stop_child(&mut child, pid, kill_tree);
+                    return DubOutcome::Failed(match stopped {
+                        Ok(()) => format!("failed to wait on uv child: {error}"),
+                        Err(stop_error) => {
+                            format!("failed to wait on uv child: {error}; {stop_error}")
+                        }
+                    });
+                }
+            }
+            if events_error.is_none() {
+                events_error = events.drain(events_file, &mut on_progress).err();
+            }
+            thread::sleep(Duration::from_millis(200));
+        };
+
+        // A descendant can still hold a pipe after uv exits. Don't wait indefinitely for EOF.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while logs.iter().any(|log| !log.is_finished()) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        for log in logs.into_iter().filter(JoinHandle::is_finished) {
+            let _ = log.join();
+        }
+        finish_run(status, &tail.lock().unwrap(), || {
+            if let Some(error) = events_error {
+                return Err(format!("failed to read {}: {error}", events_file.display()));
+            }
+            events
+                .drain(events_file, &mut on_progress)
+                .map_err(|e| format!("failed to read {}: {e}", events_file.display()))?;
+            read_summary(work_root, &events, started)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_pipeline_events() {
+        let work_line = r#"{"event":"work","path":"/tmp/work/demo"}"#;
+        assert_eq!(
+            parse_event(work_line),
+            Some(PipelineEvent::Work {
+                path: "/tmp/work/demo".to_string()
+            })
+        );
+
+        let stage_start = r#"{"event":"stage","name":"fetch","state":"start"}"#;
+        assert_eq!(
+            parse_event(stage_start),
+            Some(PipelineEvent::Stage {
+                name: "fetch".to_string(),
+                state: "start".to_string(),
+                seconds: None
+            })
+        );
+        let workdir = Path::new("/tmp/work/demo");
+        let s1 = stage_from_event(&parse_event(stage_start).unwrap(), workdir).unwrap();
+        assert_eq!(s1.name, "fetch");
+        assert_eq!(s1.fraction, 0.0);
+
+        let stage_done = r#"{"event":"stage","name":"fetch","state":"done","seconds":4.2}"#;
+        let s2 = stage_from_event(&parse_event(stage_done).unwrap(), workdir).unwrap();
+        assert_eq!(s2.name, "fetch");
+        assert_eq!(s2.fraction, 1.0);
+        assert_eq!(s2.workdir, workdir);
+
+        let done_line = r#"{"event":"done","path":"/tmp/work/demo/final.mp4"}"#;
+        assert_eq!(
+            parse_event(done_line),
+            Some(PipelineEvent::Done {
+                path: "/tmp/work/demo/final.mp4".to_string()
+            })
+        );
+
+        assert_eq!(parse_event("   \n"), None);
+        assert_eq!(parse_event("not a json"), None);
+    }
+
+    #[test]
+    fn test_build_run_args() {
+        let req = DubRequest {
+            source: "https://example.com/video".to_string(),
+            work_root: PathBuf::from("/data/dubbing"),
+            lang: Some("ZH".to_string()),
+            src_lang: Some("en".to_string()),
+            asr_model: Some("large-v3".to_string()),
+            emo_alpha: Some(0.6),
+            bgm_gain: Some(0.5),
+            no_bgm: Some(true),
+            burn_sub: Some(true),
+            cookies_from_browser: Some("chrome".to_string()),
+            cover_time: Some(12.5),
+            cover_theme: Some("tech-grid".to_string()),
+            cover_ratios: Some(vec!["4:3".to_string(), "3:4".to_string()]),
+            no_materials: Some(false),
+            no_segment_fix: Some(true),
+            force_stage: Some(vec!["fix".to_string(), "tts".to_string()]),
+            force: Some(true),
+            max_segments: Some(5),
+            max_height: Some(720),
+        };
+        let events_path = PathBuf::from("/data/dubbing/events/job1.jsonl");
+        let args = build_run_args(&req, &events_path);
+
+        assert_eq!(args[0], "run");
+        assert_eq!(args[1], "https://example.com/video");
+        assert_eq!(args[2], "--work-root");
+        assert_eq!(args[3], "/data/dubbing");
+        assert_eq!(args[4], "--events");
+        assert_eq!(args[5], "/data/dubbing/events/job1.jsonl");
+
+        assert!(args.contains(&"--lang".to_string()));
+        assert!(args.contains(&"ZH".to_string()));
+        assert!(args.contains(&"--src-lang".to_string()));
+        assert!(args.contains(&"en".to_string()));
+        assert!(args.contains(&"--asr-model".to_string()));
+        assert!(args.contains(&"large-v3".to_string()));
+        assert!(args.contains(&"--no-bgm".to_string()));
+        assert!(args.contains(&"--burn-sub".to_string()));
+        assert!(args.contains(&"--cookies-from-browser".to_string()));
+        assert!(args.contains(&"chrome".to_string()));
+        assert!(args.contains(&"--cover-theme".to_string()));
+        assert!(args.contains(&"tech-grid".to_string()));
+        assert!(args.contains(&"--cover-ratios".to_string()));
+        assert!(args.contains(&"4:3,3:4".to_string()));
+        assert!(args.contains(&"--no-segment-fix".to_string()));
+        assert!(args.contains(&"--force-stage".to_string()));
+        assert!(args.contains(&"fix,tts".to_string()));
+        assert!(args.contains(&"--force".to_string()));
+        assert!(args.contains(&"--max-segments".to_string()));
+        assert!(args.contains(&"5".to_string()));
+        assert!(args.contains(&"--max-height".to_string()));
+        assert!(args.contains(&"720".to_string()));
+        for pair in [
+            ["--emo-alpha", "0.6"],
+            ["--bgm-gain", "0.5"],
+            ["--cover-time", "12.5"],
+        ] {
+            assert!(args.windows(2).any(|args| args == pair));
+        }
+        assert!(args.contains(&"--force".into()));
+        assert!(!args.contains(&"--no-materials".into()));
+        assert!(!args.contains(&"--work-dir".into()));
+
+        let default: DubRequest = serde_json::from_value(serde_json::json!({
+            "source": req.source, "workRoot": req.work_root,
+        }))
+        .unwrap();
+        assert_eq!(build_run_args(&default, &events_path), args[..6]);
+    }
+
+    #[test]
+    fn test_build_bundle_args() {
+        let workdir = PathBuf::from("/tmp/work/demo");
+        let args = build_bundle_args(&workdir);
+        assert_eq!(args, vec!["export-bundle", "/tmp/work/demo"]);
+    }
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let root = std::env::temp_dir();
+            let stamp = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = root.join(format!("concat-dub-{}-{stamp}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_events_resume_split_utf8_and_never_reuse_job_log() {
+        use std::io::Write;
+
+        let dir = TestDir::new();
+        let path = new_events_file(&dir.0, "j1").unwrap();
+        let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(writer, r#"{{"event":"work","path":"/work/demo"}}"#).unwrap();
+        let stage = "{\"event\":\"stage\",\"name\":\"配音\",\"state\":\"start\"}\n";
+        let split = stage.find('配').unwrap() + 1;
+        writer.write_all(&stage.as_bytes()[..split]).unwrap();
+        let mut events = Events::default();
+        events
+            .drain(&path, &mut |_| panic!("partial line parsed"))
+            .unwrap();
+        let second = new_events_file(&dir.0, "j1").unwrap();
+        assert_ne!(path, second);
+        assert_eq!(fs::metadata(second).unwrap().len(), 0);
+        assert!(new_events_file(&dir.0, "../bad").is_err());
+
+        writer.write_all(&stage.as_bytes()[split..]).unwrap();
+        writeln!(
+            writer,
+            r#"{{"event":"done","path":"/work/demo/final.mp4"}}"#
+        )
+        .unwrap();
+        let mut stages = Vec::new();
+        for _ in 0..2 {
+            events
+                .drain(&path, &mut |stage| stages.push(stage))
+                .unwrap();
+        }
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].name, "配音");
+        assert_eq!(events.done, Some(PathBuf::from("/work/demo/final.mp4")));
+    }
+
+    fn summary_fixture(root: &Path) -> (Events, serde_json::Value) {
+        let work = root.join("demo");
+        fs::create_dir_all(work.join("subs")).unwrap();
+        let output = work.join("final.mp4");
+        let zh = work.join("subs/zh.srt");
+        let bilingual = work.join("subs/bilingual.srt");
+        for file in [&output, &zh, &bilingual] {
+            fs::write(file, "fixture").unwrap();
+        }
+        let fields = serde_json::json!({
+            "workdir": work, "final": output, "title": "Test Title",
+            "subtitles": {"zh": zh, "bilingual": bilingual}, "tts_failed": [],
+        });
+        (
+            Events {
+                workdir: Some(work),
+                done: Some(output),
+                ..Events::default()
+            },
+            fields,
+        )
+    }
+
+    #[test]
+    fn test_summary_requires_fresh_matching_completion() {
+        let dir = TestDir::new();
+        let started = SystemTime::now();
+        let (mut events, mut fields) = summary_fixture(&dir.0);
+        let summary = events.workdir.as_ref().unwrap().join("summary.json");
+        fs::write(&summary, fields.to_string()).unwrap();
+        File::options()
+            .write(true)
+            .open(&summary)
+            .unwrap()
+            .set_modified(started - Duration::from_secs(60))
+            .unwrap();
+        assert!(
+            read_summary(&dir.0, &events, started)
+                .unwrap_err()
+                .contains("predates this run")
+        );
+
+        let output = events.done.take().unwrap();
+        assert!(
+            read_summary(&dir.0, &events, started)
+                .unwrap_err()
+                .contains("without work and done")
+        );
+        fs::write(&summary, fields.to_string()).unwrap();
+        let other = output.with_file_name("other.mp4");
+        fs::write(&other, "other").unwrap();
+        events.done = Some(other);
+        assert!(
+            read_summary(&dir.0, &events, started)
+                .unwrap_err()
+                .contains("does not match the done event")
+        );
+
+        events.done = Some(output);
+        fields["tts_failed"] = serde_json::json!([3]);
+        fs::write(&summary, fields.to_string()).unwrap();
+        assert!(
+            read_summary(&dir.0, &events, started)
+                .unwrap_err()
+                .contains("failed TTS segments")
+        );
+    }
+
+    #[test]
+    fn fake_process() {
+        let Ok(mode) = std::env::var("CONCAT_DUB_TEST_CHILD") else {
+            return;
+        };
+        if mode == "success" {
+            println!(r#"{{"event":"stage","name":"stdout-spoof","state":"start"}}"#);
+            // More than a pipe buffer: not draining stdout would block the child.
+            println!("{}", "x".repeat(256 * 1024));
+        } else if mode == "failure" {
+            eprintln!("ERROR: TTS failed for segments: 1,2");
+            for i in 0..25 {
+                eprintln!("detail {i}");
+            }
+            std::process::exit(7);
+        } else if mode == "cancel" {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn fake_child(dub: &Dub, mode: &str, claim: &concat_host::jobs::Job) -> Child {
+        let child = quiet_command(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::fake_process", "--nocapture"])
+            .env("CONCAT_DUB_TEST_CHILD", mode)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        *dub.running.lock().unwrap() = Some(Running {
+            pid: child.id(),
+            cancel_flag: claim.cancel_handle(),
+        });
+        child
+    }
+
+    #[test]
+    fn test_supervisor_requires_zero_exit_and_uses_only_file_events() {
+        let dub = Dub::new();
+        let dir = TestDir::new();
+        let claim = dub.flight().begin("dubbing").unwrap();
+        let started = SystemTime::now();
+        let (events, fields) = summary_fixture(&dir.0);
+        let work = events.workdir.unwrap();
+        let summary = work.join("summary.json");
+        fs::write(&summary, fields.to_string()).unwrap();
+        let event_file = new_events_file(&dir.0, "j1").unwrap();
+        fs::write(
+            &event_file,
+            format!(
+                "{}\n{}\n{}\n",
+                serde_json::json!({"event":"work", "path": work}),
+                serde_json::json!({"event":"stage", "name":"fetch", "state":"start"}),
+                serde_json::json!({"event":"done", "path": events.done}),
+            ),
+        )
+        .unwrap();
+        let mut stages = Vec::new();
+        let outcome = dub.supervise(
+            fake_child(&dub, "success", &claim),
+            &dir.0,
+            &event_file,
+            started,
+            |stage| stages.push(stage),
+            |_| panic!("unexpected process kill"),
+        );
+        let DubOutcome::Done(result) = outcome else {
+            panic!("expected Done, got {outcome:?}")
+        };
+        assert_eq!(result.title, "Test Title");
+        assert_eq!(result.raw, fields);
+        assert_eq!(Path::new(&result.summary), summary);
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].name, "fetch");
+        assert_eq!(stages[0].workdir, work);
+        assert!(!dub.cancel());
+
+        // The same valid summary and events cannot override a failing exit status.
+        let outcome = dub.supervise(
+            fake_child(&dub, "failure", &claim),
+            &dir.0,
+            &event_file,
+            started,
+            |_| {},
+            |_| panic!("unexpected process kill"),
+        );
+        let DubOutcome::Failed(message) = outcome else {
+            panic!("expected Failed, got {outcome:?}")
+        };
+        assert!(message.contains("7"));
+        assert!(message.contains("ERROR: TTS failed for segments: 1,2"));
+        assert!(message.contains("detail 24"));
+        assert!(!message.contains("detail 0\n"));
+        assert!(message.lines().count() <= TAIL_LINES + 1);
+    }
+
+    #[test]
+    fn test_preflight_errors_without_mutating_environment() {
+        let dir = TestDir::new();
+        let missing = dir.0.join("missing-uv.exe");
+        assert!(
+            find_uv(Some(&dir.0), &missing)
+                .unwrap_err()
+                .contains("CONCAT_UV")
+        );
+        fs::write(dir.0.join("dub.py"), "").unwrap();
+        assert!(
+            project_from_candidates([dir.0.clone()])
+                .unwrap_err()
+                .contains("CONCAT_DUB_PROJECT")
+        );
+        fs::write(dir.0.join("pyproject.toml"), "").unwrap();
+        assert_eq!(project_from_candidates([dir.0.clone()]).unwrap(), dir.0);
+    }
+
+    #[test]
+    fn test_single_flight_cancellation_dispatches_kill_for_the_current_child() {
+        let dub = Dub::new();
+        let dir = TestDir::new();
+        let claim = dub.flight().begin("dubbing").unwrap();
+        let child = fake_child(&dub, "cancel", &claim);
+        let pid = child.id();
+        assert!(dub.cancel());
+        assert!(dub.flight().begin("dubbing").is_err());
+        let mut killed = Vec::new();
+        let outcome = dub.supervise(
+            child,
+            &dir.0,
+            &dir.0.join("unused.jsonl"),
+            SystemTime::now(),
+            |_| panic!("cancel must not need progress"),
+            |pid| {
+                killed.push(pid);
+                Ok(())
+            },
+        );
+        assert_eq!(killed, [pid]);
+        assert!(matches!(outcome, DubOutcome::Cancelled));
+        assert!(!dub.cancel());
+        drop(claim);
+        assert!(!dub.flight().is_busy());
+    }
+}
