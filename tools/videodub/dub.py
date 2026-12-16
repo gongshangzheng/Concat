@@ -34,8 +34,9 @@ def main(argv=None):
     r.add_argument("--no-materials", action="store_true", help="skip title/description/cover generation")
     r.add_argument("--max-segments", type=int, default=None, help="only synthesize the first N segments")
     r.add_argument("--max-height", type=int, default=1080, help="max download height")
+    r.add_argument("--no-segment-fix", action="store_true", help="skip the LLM segment repair stage (fix)")
     r.add_argument("--force", action="store_true", help="ignore all caches")
-    r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,translate,tts,assemble,mux,materials")
+    r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,fix,translate,tts,assemble,mux,materials")
 
     b = sub.add_parser("export-bundle", help="write publish.json for the ego-browser publish handoff")
     b.add_argument("workdir", help="work directory produced by `run`")
@@ -71,6 +72,7 @@ def main(argv=None):
             cover_theme=a.cover_theme, cover_ratios=cover_ratios,
             no_materials=a.no_materials, force=a.force, force_stage=fs,
             max_segments=a.max_segments, max_height=a.max_height,
+            segment_fix=not a.no_segment_fix,
         )
     except KeyboardInterrupt:
         return 130

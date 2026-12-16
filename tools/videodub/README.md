@@ -2,7 +2,9 @@
 
 `tools/videodub/` 是 Concat fork 的外部 Python 工具链（独立 `pyproject.toml` 与测试），**不侵入 Concat 的 Rust 核心**：不改 `src/**`、`models/manifest.toml`、`assets/**`，也不要求先构建 Concat。它在任何装有 Python 3.12 + `uv` 的机器上独立运行。
 
-管线把一段外文视频或音频变成中文配音成片：`yt-dlp → faster-whisper → LLM 翻译 → IndexTTS-2.5 克隆音色/继承语气 → Demucs 保留背景乐 → 混音/响度 → 双语字幕 → 双平台文案与横竖封面 → 视频封装`，并支持导出发布包。
+管线把一段外文视频或音频变成中文配音成片：`yt-dlp → faster-whisper → 分段修复(fix) → LLM 翻译 → IndexTTS-2.5 克隆音色/继承语气 → Demucs 保留背景乐 → 混音/响度 → 双语字幕 → 双平台文案与横竖封面 → 视频封装`，并支持导出发布包。
+
+分段修复（`fix`）阶段在 ASR 与翻译之间运行：读取 `02_asr.json`（含词级时间 `words`），由 LLM 审阅分段后只做两类操作——`merge` 合并相邻碎段（≤12 秒、≤110 字符）与 `split` 按原文子串拆分长段，时间由代码用词级时间重算并校验；非法操作或 LLM 失败只记 warning，不中断管线，结果写入 `02_segments.json`，翻译阶段优先使用它。
 
 ## 依赖与首次安装
 
@@ -53,7 +55,8 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 | `--cookies-from-browser` | 无 | yt-dlp 浏览器 cookies，如 `chrome` / `edge` |
 | `--cover-theme` | `tech-grid` | 封面主题，见下节合法值 |
 | `--cover-ratios` | `4:3,3:4` | 逗号分隔的封面比例，可选 `4:3`/`3:4`/`16:9`/`9:16` |
-| `--force-stage` | 空 | 逗号分隔的要重跑阶段：`fetch,asr,translate,tts,assemble,mux,materials` |
+| `--no-segment-fix` | 关 | 跳过分段修复的 LLM 调用，`02_segments.json` 写原分段直拷贝（`fixed=false`） |
+| `--force-stage` | 空 | 逗号分隔的要重跑阶段：`fetch,asr,fix,translate,tts,assemble,mux,materials`（如 `--force-stage fix` 重跑分段修复） |
 | `--force` | 关 | 忽略全部缓存重跑 |
 | `--max-segments` | 不限 | 只合成前 N 句（快速试听） |
 | `--no-materials` | 关 | 跳过文案与封面生成 |
@@ -81,8 +84,8 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 | `cover_4x3.png` | 横版封面 1200×900 |
 | `cover_3x4.png` | 竖版封面 1200×1600 |
 | `publish.json` | `export-bundle` 导出的投稿包清单（相对文件名） |
-| `summary.json` | 各阶段耗时、最终路径、封面、`tts_failed` 等诊断信息 |
-| `00_meta.json` / `02_asr.json` / `03_translate.json` / `04_tts/index.json` | 中间元数据、转写、翻译与 TTS 索引 |
+| `summary.json` | 各阶段耗时、最终路径、封面、`tts_failed`、`segment_fix` 摘要等诊断信息 |
+| `00_meta.json` / `02_asr.json` / `02_segments.json` / `03_translate.json` / `04_tts/index.json` | 中间元数据、转写（含词级时间）、分段修复结果（`fixed`/`operations_applied`/`warnings`）、翻译与 TTS 索引 |
 
 请求额外比例 `16:9` / `9:16` 时还会产出 `cover_16x9.png`（1920×1080）与 `cover_9x16.png`（1080×1920）。纯音频（无视频轨）输入跳过封面阶段并记录 warning，不产出 PNG。
 
@@ -91,6 +94,7 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 - 源路径不存在且不是受支持 URL：明确报错并非零退出。
 - 某句配音没有可用 wav（`04_tts/index.json` 中 `exists` 为假或带 `error`）：仍跑完装配/字幕/封面/物料并写出 `summary.json` 保留诊断产物，`summary.json` 的 `tts_failed` 列出失败句子 id，随后 `pipeline.run` 抛 `RuntimeError`，`dub.py run` 以退出码 `1` 结束，输出包含失败 id。有失败句子的运行不会呈现为完整成品。
 - fetch / asr / translate 异常直接抛出，不吞错。
+- `fix`（分段修复）例外：LLM 调用失败、返回非 JSON 或操作全部非法时不抛异常，写出原分段直拷贝的 `02_segments.json`（`fixed=false`、`operations_applied=0`）并记录 warning，管线继续。
 
 ## 环境变量
 

@@ -43,7 +43,11 @@ def translate(workdir, target: str = "zh", force: bool = False) -> dict:
 
     asr = read_json(workdir / "02_asr.json")
     meta = read_json(workdir / "00_meta.json", {}) or {}
-    segs = asr["segments"]
+    segments_data = read_json(workdir / "02_segments.json")
+    if segments_data and isinstance(segments_data.get("segments"), list):
+        segs = segments_data["segments"]
+    else:
+        segs = asr["segments"]
     cfg = llm_config()
     client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"], timeout=180, max_retries=2)
 

@@ -1,4 +1,4 @@
-"""Orchestration: source -> ASR -> translate -> TTS -> assemble -> subs -> materials -> mux."""
+"""Orchestration: source -> ASR -> fix -> translate -> TTS -> assemble -> subs -> materials -> mux."""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +12,7 @@ from . import asr as ASR
 from . import covers as CV
 from . import fetch as F
 from . import materials as M
+from . import segment_fix as SF
 from . import subtitle as S
 from . import translate as T
 from . import tts as TTS
@@ -39,7 +40,8 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         cover_theme: str = DEFAULT_COVER_THEME,
         cover_ratios: tuple[str, ...] | list[str] = DEFAULT_COVER_RATIOS,
         no_materials: bool = False, force: bool = False, force_stage: dict | None = None,
-        max_segments: int | None = None, max_height: int = 1080) -> dict:
+        max_segments: int | None = None, max_height: int = 1080,
+        segment_fix: bool = True) -> dict:
     work_root = work_root or WORK
     workdir = workdir_for(source, work_root)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -61,6 +63,12 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
     asr = step("asr", lambda: ASR.transcribe(workdir, language=src_lang, model_name=asr_model,
                                              force=force or fs.get("asr", False)))
     print(f"[asr] language={asr['language']} segments={len(asr['segments'])}", flush=True)
+
+    fix = step("fix", lambda: SF.fix_segments(workdir, force=force or fs.get("fix", False),
+                                             use_llm=segment_fix))
+    print(f"[fix] segments={len(fix.get('segments', []))} fixed={fix.get('fixed')} "
+          f"operations_applied={fix.get('operations_applied')} "
+          f"warnings={len(fix.get('warnings', []))}", flush=True)
 
     tr = step("translate", lambda: T.translate(workdir, force=force or fs.get("translate", False)))
 
@@ -129,6 +137,12 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         "cover_warning": cover_warning,
         "segments": len(index),
         "tts_failed": failed,
+        "segment_fix": {
+            "fixed": fix.get("fixed"),
+            "operations_applied": fix.get("operations_applied"),
+            "warnings": list(fix.get("warnings") or []),
+            "segments": len(fix.get("segments") or []),
+        },
         "timings": timings,
     }
     write_json(workdir / "summary.json", summary)

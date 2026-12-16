@@ -12,6 +12,7 @@ import dubpipe.covers as covers_mod
 import dubpipe.fetch as fetch_mod
 import dubpipe.materials as materials_mod
 import dubpipe.pipeline as pipeline
+import dubpipe.segment_fix as segment_fix_mod
 import dubpipe.subtitle as subtitle_mod
 import dubpipe.translate as translate_mod
 import dubpipe.tts as tts_mod
@@ -43,6 +44,13 @@ def _install_stubs(monkeypatch, tmp_path, *, tts_failed: bool = False):
     def fake_transcribe(workdir, language=None, model_name=None, force=False):
         return {"language": "en", "segments": [{"id": 0, "start": 0.0, "end": 1.0,
                                                 "en": "Hello", "zh": "大家好"}]}
+
+    def fake_fix_segments(workdir, *, force=False, use_llm=True):
+        data = {"language": "en", "duration": 1.0, "model": "stub", "fixed": False,
+                "operations_applied": 0, "warnings": [],
+                "segments": [{"id": 0, "start": 0.0, "end": 1.0, "text": "Hello"}]}
+        (workdir / "02_segments.json").write_text(json.dumps(data), encoding="utf-8")
+        return data
 
     def fake_translate(workdir, target="zh", force=False):
         data = {"segments": [{"id": 0, "start": 0.0, "end": 1.0, "en": "Hello", "zh": "大家好"}]}
@@ -119,6 +127,7 @@ def _install_stubs(monkeypatch, tmp_path, *, tts_failed: bool = False):
 
     monkeypatch.setattr(fetch_mod, "fetch", fake_fetch)
     monkeypatch.setattr(asr_mod, "transcribe", fake_transcribe)
+    monkeypatch.setattr(segment_fix_mod, "fix_segments", fake_fix_segments)
     monkeypatch.setattr(translate_mod, "translate", fake_translate)
     monkeypatch.setattr(tts_mod, "synthesize", fake_synthesize)
     monkeypatch.setattr(assemble_mod, "assemble", fake_assemble)
