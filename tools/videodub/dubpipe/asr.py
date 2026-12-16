@@ -21,7 +21,7 @@ def _split_by_words(words: list, max_sec: float, max_chars: int) -> list[dict]:
         if cur:
             text = "".join(w["w"] for w in cur).strip()
             if text:
-                segs.append({"start": cur[0]["s"], "end": cur[-1]["e"], "text": text})
+                segs.append({"start": cur[0]["s"], "end": cur[-1]["e"], "text": text, "words": list(cur)})
             cur = []
 
     for w in words:
@@ -143,7 +143,12 @@ def transcribe(workdir: pathlib.Path, language: str | None = None, model_name: s
             continue
         start = max(s["start"], prev_end)
         end = max(s["end"], start + 0.25)
-        result.append({"id": len(result), "start": round(start, 3), "end": round(end, 3), "text": text})
+        words_out = [
+            {"s": round(float(w["s"]), 3), "e": round(float(w["e"]), 3), "w": w["w"]}
+            for w in s.get("words", [])
+        ]
+        result.append({"id": len(result), "start": round(start, 3), "end": round(end, 3), "text": text,
+                       "words": words_out})
         prev_end = end
 
     data = {
