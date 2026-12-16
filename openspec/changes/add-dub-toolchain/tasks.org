@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 建立 tools/videodub 脚手架并迁入现有管线代码
+* DONE 建立 tools/videodub 脚手架并迁入现有管线代码
 :PROPERTIES:
 :ID: 66daf157-180a-4964-8a3f-5d22bc221453
 :FILES: tools/videodub/**
@@ -27,6 +27,14 @@
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_imports.py` 通过；`tools/videodub` 下存在 design.org D1 清单列出的全部迁入源码（`dub.py`、`dubpipe/` 的 11 个模块、`pyproject.toml`、`.gitignore`、`README.md`、`tests/test_imports.py`）。
+** Evidence
+*** [PASS] 2026-12-16T08:07:39.880Z tools/videodub 脚手架迁入并在 worktree 验收
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1fcc456920e6534035515d83d67eb04762324c0c4a70f829cbe06ec570009252
+:RECORDED_AT: 2026-12-16T08:07:39.880Z
+:END:
+worker t182 (dub-t1) 提交 75736d3a；合并提交 acd38b13。父会话在 worktree 复核：git diff 20ec8320..75736d3a 全部落在 tools/videodub/**；uv run --directory tools/videodub pytest -q tests/test_imports.py -> 2 passed；test_imports 断言 dub.py --help 含 run 且 dubpipe.config.ROOT.name == videodub。18 个文件：dub.py、dubpipe 11 模块+__init__、pyproject.toml、.gitignore、README.md、uv.lock、tests/test_imports.py。
 
 * TODO 实现多比例主题封面子系统 dubpipe/covers.py
 :PROPERTIES:
