@@ -89,7 +89,7 @@ worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pi
 :END:
 隔离分支 integrate-dub-service/3 提交 a7f11f16，合并入 vedit-zh 为 0f1da4ce；修改 concat-api/Cargo.toml、message.rs、lib.rs、job.rs、contract.rs 与生成的 Cargo.lock 1 行。父会话复核 cargo check --locked --profile quick -p concat-api -> exit 0；修正新测试闭包 mut 后用 cargo test --locked --features schema --profile quick -p concat-api --lib -> 84 passed（现有契约/schema 测试覆盖新方法 reply）。主 checkout 原未提交 Cargo.lock 修改继续备份并原样叠回。Uncovered：未真实通过 API 启动 uv/videodub 端到端；MCP 工具与 UI 尚未接（后续叶子 4 / M2）。
 
-* TODO 在 concat-mcp 注册 5 个 dub 工具并补文档
+* DONE 在 concat-mcp 注册 5 个 dub 工具并补文档
 :PROPERTIES:
 :ID: 8279e09c-ffb7-4fbb-9b52-20ea518198c2
 :FILES: src/crates/concat-mcp/src/tools.rs,docs/MCP.md,src/README.md
@@ -109,3 +109,11 @@ worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pi
 ** Acceptance Criteria
 
 `tools.rs` catalogue 出现 5 个新工具且名称/只读/破坏性标记与 design D4 一致；sample arguments 测试通过且 `Toolbox::new()` 不 panic；`docs/MCP.md` 含 Dubbing 行；尝试 `cargo test -p concat-mcp`（若 cargo 环境不可用/超时在报告 Uncovered 如实写明）。
+** Evidence
+*** [PASS] 2026-12-16T15:14:15.466Z concat-mcp 5 个 dub 工具与文档，独立复验 lib 14 + e2e 3 全绿
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e705a06654833eb286826af18e279b9faf23c94ee2451e71367f18c1b89445a8
+:RECORDED_AT: 2026-12-16T15:14:15.466Z
+:END:
+隔离分支 integrate-dub-service/4 提交 1de5bf68，合并入 vedit-zh 为 e864fb67；仅改 tools.rs、docs/MCP.md、src/README.md。父会话独立运行 Windows cargo test --locked --profile quick -p concat-mcp -> lib 14 passed、e2e 3 passed（含 every_tool_has_a_schema_and_a_sample、every_sample_fits_its_schema_and_reads_as_its_request、dub_wait 进度/客户端取消测试）；schema 由 Request 派生，Action::DubWait 仿 ExportWait。Uncovered：真实 uv/videodub 子进程端到端通过 MCP 触发未测；Dubbing 窗口面板（M2）尚未实现。
