@@ -38,3 +38,11 @@
 :END:
 - 长视频（真实 12:42 配音工作目录，189 段 TTS 缓存恢复）：`dub.run` 带 `trimSilence=true,silenceMin=1.0,noBgm=true,noMaterials=true` → 761.83s 裁到 551.25s（148 个内部静音、移除 210.58s），trim 83.8s，输出 `final.mp4` 551.67s 含 H.264+AAC，两份 SRT 189 条按新时长重映射，接口事件/日志正常。
 - 纯音频真 ffmpeg：8s 合成 mp3 + `05_dub.wav` 两段内部静音 → `final.mp3` 3.60s，SRT 两条重映射正确。
+
+*** [PASS] 2026-12-17T01:46:15Z 补充 trim+burn 真实长片联跑验证
+:PROPERTIES:
+:RESULT: pass
+:END:
+- 对 `D:\Temp\dub-long\work\sw_VAk0h5_k`（189 段缓存，原长 12:42）经 `concat-cli api` 调 `dub.run`：`workRoot=D:\Temp\dub-long\work`、`resumeWorkdir=...\sw_VAk0h5_k`、`trimSilence=true`、`silenceMin=1.0`、`silenceMargin=0.15`、`burnSub=true`、`noBgm/noMaterials/noSegmentFix=true`；84.7s 完成（assemble 12.8s、trim 缓存命中 0.3s、burn 69.5s）。
+- 产物：`final_subbed.mp4`（32,340,511 bytes）551.667s、1920×1080 H.264 + AAC；`summary.json.final` 指向 `final_subbed.mp4`，`summary.trim` 保留 761.83s → 551.25s、148 段移除 210.58s；事件按顺序出现 `trim`/`burn` 进度与 `dub.done`（output 为 `final_subbed.mp4`）。
+- 另：不带 `workRoot` 时 resume 被正确拒绝（`resume directory is outside work root`）；`dub.bundle` 对该 `noMaterials=true` 目录按预期返回缺少 `06_materials.json`，`bundle.py` 优先 `summary.final` 已由单测 `test_export_bundle_prefers_summary_final` 覆盖。

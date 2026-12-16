@@ -34,3 +34,12 @@ doctor JSON 与退出码符合规格；桥 diagnose/log 测试通过；面板高
 - 窗口：`cargo build --profile quick -p concat` 后 `concat.exe --smoke` exit 0，日志 `smoke: ok`；面板 Slint 编译通过。
 - 文档/本地化：`scripts/locales.py --check` exit 0（清除了 6 个既有 stale 键）；`tools/videodub/README.md` 与 `src/README.md` 已补 doctor/面板/依赖说明；`git diff --check` 无问题。
 - Uncovered：未做交互式 GUI 手动点击验收（仅窗口 smoke + Slint 编译 + 面板状态单测）；真实 `dub.run` 经 API 而非窗口面板触发（二者共用 `concat_dub::Dub`）；未真实验证 doctor 失败路径的窗口显示（离线单测覆盖）。
+
+*** [PASS] 2026-12-17T01:42:00Z 真实窗口 File → Dubbing 面板点击验收
+:PROPERTIES:
+:RESULT: pass
+:END:
+- 启动 `concat.exe --project D:\Temp\ui-project\UiTest`（已配置 videodub 环境变量）；通过 Win32 `PostMessage` 点击 `File` 菜单项 `Dubbing`（Ctrl+Shift+D）成功打开浮动 Dubbing 面板，窗口树与截图确认标题、`Source`、`Options`、`Advanced`、`Start dubbing` 渲染正常，不再依赖后台 Orca 点击。
+- 面板打开后后台 doctor 自动完成，诊断区显示 7 项全部 OK（uv、venv、IndexTTS、Whisper large-v3-turbo、LLM gateway HTTP 200、ffmpeg、ffprobe）。
+- 空源点击 `Start dubbing` → 显示错误条 `Give a source file or an http(s) URL.`，未启动子进程/未写工作目录；展开 `Advanced` 后窗口树确认 17 个高级字段/开关齐全（Work root、Resume directory、Target/Source language、ASR model、Browser cookies、Cover ratios、Force stages、Max segments、Music gain、Emotion strength、Skip titles and covers、Skip segment repair、Cut long silences、Silence threshold/Min silence/Cut margin）。
+- 未验证：面板内真实点击 `Start dubbing` 跑完整任务（由共享 `concat_dub::Dub` 的 API 与状态机测试覆盖）。
