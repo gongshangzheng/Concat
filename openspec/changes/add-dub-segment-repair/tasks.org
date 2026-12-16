@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 保留 ASR 词级时间并实现 segment_fix 分段修复模块
+* DONE 保留 ASR 词级时间并实现 segment_fix 分段修复模块
 :PROPERTIES:
 :ID: 7978330d-1596-49ff-b787-e8fa590aea03
 :FILES: tools/videodub/dubpipe/asr.py,tools/videodub/dubpipe/segment_fix.py,tools/videodub/tests/test_segment_fix.py
@@ -21,6 +21,14 @@
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_segment_fix.py tests/test_imports.py` 全绿；`tests/test_segment_fix.py` 覆盖合法 merge、非法 merge、带 words 的 split、无 words 的 split、非法 split、LLM 异常回退、缓存与 force、`use_llm=False`、缺 `02_asr.json`、`_parse_json_reply`。
+** Evidence
+*** [PASS] 2026-12-16T08:46:17.698Z segment_fix 模块与 ASR words 保留，13 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 855abdf675953fe283e73d8ac42b9f4fcc1d32630fd15c9a0d8214547060dffb
+:RECORDED_AT: 2026-12-16T08:46:17.698Z
+:END:
+worker t18b 提交 a2a0ab3d，合并入 vedit-zh。父会话复核：diff 223ad5d4..HEAD 为 tools/videodub/dubpipe/asr.py、dubpipe/segment_fix.py、tests/test_segment_fix.py；uv run --directory tools/videodub pytest -q tests/test_segment_fix.py tests/test_imports.py -> 13 passed。Uncovered：真实 LLM 调用与下游 pipeline 集成留给 U2。
 
 * TODO 把分段修复接入 pipeline/translate/CLI 并补文档与测试
 :PROPERTIES:
