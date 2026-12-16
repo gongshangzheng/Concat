@@ -6,7 +6,7 @@ import argparse
 import pathlib
 import sys
 
-from dubpipe import covers, pipeline
+from dubpipe import bundle, covers, pipeline
 from dubpipe.config import (COVER_THEME_CHOICES, DEFAULT_COVER_RATIOS, DEFAULT_COVER_THEME,
                             DEFAULT_EMO_ALPHA, DEFAULT_LANG, WORK, WHISPER_MODEL)
 
@@ -36,7 +36,21 @@ def main(argv=None):
     r.add_argument("--max-height", type=int, default=1080, help="max download height")
     r.add_argument("--force", action="store_true", help="ignore all caches")
     r.add_argument("--force-stage", default="", help="comma list of stages to redo: fetch,asr,translate,tts,assemble,mux,materials")
+
+    b = sub.add_parser("export-bundle", help="write publish.json for the ego-browser publish handoff")
+    b.add_argument("workdir", help="work directory produced by `run`")
     a = ap.parse_args(argv)
+
+    if a.cmd == "export-bundle":
+        try:
+            out = bundle.export_bundle(pathlib.Path(a.workdir))
+        except KeyboardInterrupt:
+            return 130
+        except (FileNotFoundError, ValueError, OSError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(f"publish.json written: {out}")
+        return 0
 
     if a.cover_theme not in COVER_THEME_CHOICES:
         ap.error(f"invalid --cover-theme {a.cover_theme!r}; valid themes: {', '.join(COVER_THEME_CHOICES)}")
