@@ -164,7 +164,7 @@ worker t185 (dub-t4) 提交 f6f527fa，合并入 vedit-zh。父会话复核：di
 :END:
 worker t186 (dub-t5) 提交 44d689c2，合并入 vedit-zh。父会话复核：diff a212154e..HEAD 为 README.md、dubpipe/pipeline.py、tests/test_contract.py；uv run --directory tools/videodub pytest -q -> 33 passed（原 28 + 新增 5）；README 为当前工具说明书（产物、选项、四主题、环境变量、限制、export-bundle）。Uncovered：失败语义用打桩测试，未跑真实 IndexTTS/ffmpeg 端到端。
 
-* TODO 投稿包导出 dub.py export-bundle 与 publish.json
+* DONE 投稿包导出 dub.py export-bundle 与 publish.json
 :PROPERTIES:
 :ID: 15881e7e-744a-46ad-bb7b-239ebb9d1ed0
 :FILES: tools/videodub/dub.py,tools/videodub/dubpipe/bundle.py,tools/videodub/tests/test_export_bundle.py
@@ -186,3 +186,11 @@ worker t186 (dub-t5) 提交 44d689c2，合并入 vedit-zh。父会话复核：di
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q tests/test_export_bundle.py` 全绿；`export-bundle` 产出的 `publish.json` 字段与 D5 逐项一致，缺成片/缺封面/缺物料时非零退出并点名缺的文件。
+** Evidence
+*** [PASS] 2026-12-16T08:27:05.981Z export-bundle + publish.json 契约通过，42 passed，并用 ego-browser validate_bundle.py 交叉验证 valid
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 826c3ed2cd4fdac9395a5fe1d83310f6bab43ba21b18df7b6471a5dd68c0dcb8
+:RECORDED_AT: 2026-12-16T08:27:05.981Z
+:END:
+worker t187 (dub-t6) 提交 911e32fa，合并入 vedit-zh。父会话复核：diff 2a6d66dd..HEAD 为 dub.py、dubpipe/bundle.py、tests/test_export_bundle.py；uv run --directory tools/videodub pytest -q -> 42 passed；用临时工作目录（final.mp4/cover_4x3.png/cover_3x4.png/06_materials.json 含 6 个 tags）调 export_bundle 生成 publish.json，再跑 MyConf ego-browser/scripts/validate_bundle.py --json 得 errors=[] warnings=[]，resolved douyin tags 截到 5 个、cover=cover_4x3.png、coverVertical=cover_3x4.png。Uncovered：未在真实下载工作目录端到端重跑。

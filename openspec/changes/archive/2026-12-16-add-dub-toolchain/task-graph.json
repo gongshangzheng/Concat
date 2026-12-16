@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "89708d2b91c375b6a75c7bf649990bf9682b7903b746f307900eab8972f93e30",
+  "sourceSha256": "d3d72c5c215782eda7110b79e619fc54696c904c57128966570bc0f7081ad59a",
   "nodes": [
     {
       "taskId": "66daf157-180a-4964-8a3f-5d22bc221453",
@@ -239,8 +239,8 @@
       "taskId": "15881e7e-744a-46ad-bb7b-239ebb9d1ed0",
       "position": "6",
       "line": 167,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "state": "DONE",
+      "materializedState": "DONE",
       "role": "leaf",
       "ancestorIds": [],
       "childIds": [],
@@ -256,24 +256,30 @@
         "blockedBy": []
       },
       "delivery": {
-        "delivered": false,
-        "closed": false,
+        "delivered": true,
+        "closed": true,
         "cancelled": false,
-        "reason": "incomplete_state",
+        "reason": "delivered",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "826c3ed2cd4fdac9395a5fe1d83310f6bab43ba21b18df7b6471a5dd68c0dcb8",
-          "status": "missing_evidence",
-          "validPass": false,
-          "recordCount": 0
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 1,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
+          "latestCriteriaSha256": "826c3ed2cd4fdac9395a5fe1d83310f6bab43ba21b18df7b6471a5dd68c0dcb8",
+          "latestRecordedAt": "2026-12-16T08:27:05.981Z",
+          "latestPassCriteriaSha256": "826c3ed2cd4fdac9395a5fe1d83310f6bab43ba21b18df7b6471a5dd68c0dcb8",
+          "latestPassRecordedAt": "2026-12-16T08:27:05.981Z"
         }
       },
       "summary": {
         "leafCount": 1,
-        "deliveredLeafCount": 0,
+        "deliveredLeafCount": 1,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "closedLeafCount": 1,
+        "incompleteLeafCount": 0
       }
     }
   ],
@@ -311,10 +317,10 @@
   ],
   "summary": {
     "leafCount": 6,
-    "deliveredLeafCount": 5,
+    "deliveredLeafCount": 6,
     "cancelledLeafCount": 0,
-    "closedLeafCount": 5,
-    "incompleteLeafCount": 1
+    "closedLeafCount": 6,
+    "incompleteLeafCount": 0
   },
   "cycleEdges": [],
   "diagnostics": []
