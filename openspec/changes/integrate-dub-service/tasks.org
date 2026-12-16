@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 给 videodub 增加 --work-dir 与 --events 机器可读事件
+* DONE 给 videodub 增加 --work-dir 与 --events 机器可读事件
 :PROPERTIES:
 :ID: 64dc889a-06b3-4968-8503-c533fe5b7b23
 :FILES: tools/videodub/dub.py,tools/videodub/dubpipe/pipeline.py,tools/videodub/README.md,tools/videodub/tests/test_pipeline_events.py
@@ -22,6 +22,14 @@
 ** Acceptance Criteria
 
 `uv run --default-index https://mirrors.aliyun.com/pypi/simple --directory tools/videodub pytest -q` 全绿（既有 61 项不回归 + 新增事件测试）；事件文件行格式与 design D1 一致；`dub.py run --help` 含 `--work-dir` 与 `--events`。
+** Evidence
+*** [PASS] 2026-12-16T09:14:43.462Z videodub --work-dir/--events JSONL 事件落地，全量 65 passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1021239574f2cff9d9bd4d2e690733e823cb7a4b263afd121a050436d527c6d0
+:RECORDED_AT: 2026-12-16T09:14:43.462Z
+:END:
+worker t18k 提交 1f029950（rebase 到 7c2143d1 后合并），改 dub.py、pipeline.py、README.md、新增 tests/test_pipeline_events.py；父会话复核 diff 仅这 4 文件；uv run --directory tools/videodub pytest -q -> 65 passed；dub.py run --help 含 --work-dir/--events。
 
 * TODO 新增薄桥 crate concat-dub
 :PROPERTIES:
