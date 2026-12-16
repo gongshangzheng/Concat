@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import pathlib
 import re
 import time
@@ -41,18 +42,35 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         cover_ratios: tuple[str, ...] | list[str] = DEFAULT_COVER_RATIOS,
         no_materials: bool = False, force: bool = False, force_stage: dict | None = None,
         max_segments: int | None = None, max_height: int = 1080,
-        segment_fix: bool = True) -> dict:
+        segment_fix: bool = True, work_dir: pathlib.Path | None = None,
+        events_path: pathlib.Path | None = None) -> dict:
     work_root = work_root or WORK
-    workdir = workdir_for(source, work_root)
+    workdir = pathlib.Path(work_dir) if work_dir else workdir_for(source, work_root)
     workdir.mkdir(parents=True, exist_ok=True)
     fs = force_stage or {}
     timings = {}
+    events = pathlib.Path(events_path) if events_path else None
+    if events is not None:
+        events.parent.mkdir(parents=True, exist_ok=True)
+        events.write_text("", encoding="utf-8")
+
+    def _event(obj: dict) -> None:
+        if events is None:
+            return
+        with open(events, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            fh.flush()
+
+    _event({"event": "work", "path": str(workdir.resolve())})
 
     def step(name, fn):
         t0 = time.time()
         print(f"\n=== [{name}] {workdir.name} ===", flush=True)
+        _event({"event": "stage", "name": name, "state": "start"})
         r = fn()
-        timings[name] = round(time.time() - t0, 1)
+        elapsed = time.time() - t0
+        timings[name] = round(elapsed, 1)
+        _event({"event": "stage", "name": name, "state": "done", "seconds": round(elapsed, 3)})
         print(f"=== [{name}] done in {timings[name]}s ===", flush=True)
         return r
 
@@ -150,6 +168,7 @@ def run(source: str, work_root: pathlib.Path | None = None, *, lang: str = DEFAU
         msg = "TTS failed for segments: " + ",".join(map(str, failed))
         print(f"[tts] ERROR: {msg}", flush=True)
         raise RuntimeError(msg)
+    _event({"event": "done", "path": str(pathlib.Path(final).resolve())})
     print("\n=== DONE ===", flush=True)
     print(f"final     : {summary['final']}", flush=True)
     print(f"subtitles : {subs['zh']} | {subs['bilingual']}", flush=True)

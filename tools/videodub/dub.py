@@ -18,6 +18,8 @@ def main(argv=None):
     r = sub.add_parser("run", help="run the full pipeline on a URL or local file")
     r.add_argument("source", help="YouTube/Bilibili URL or local video/audio path")
     r.add_argument("--work-root", default=str(WORK), help="output root (default: ./work)")
+    r.add_argument("--work-dir", default=None, help="explicit work directory (overrides <work-root>/<key>)")
+    r.add_argument("--events", default=None, help="write machine-readable JSONL stage events to this file")
     r.add_argument("--lang", default=DEFAULT_LANG, help="IndexTTS target language code (ZH/EN/JA/ES/AR)")
     r.add_argument("--src-lang", default=None, help="force source language for ASR (e.g. en); default auto")
     r.add_argument("--asr-model", default=WHISPER_MODEL, help="faster-whisper model name")
@@ -73,6 +75,8 @@ def main(argv=None):
             no_materials=a.no_materials, force=a.force, force_stage=fs,
             max_segments=a.max_segments, max_height=a.max_height,
             segment_fix=not a.no_segment_fix,
+            work_dir=pathlib.Path(a.work_dir) if a.work_dir else None,
+            events_path=pathlib.Path(a.events) if a.events else None,
         )
     except KeyboardInterrupt:
         return 130

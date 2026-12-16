@@ -30,7 +30,20 @@ uv sync --directory tools/videodub --extra bgm
 uv run --directory tools/videodub python dub.py run <url|file> [选项]
 ```
 
-`<url|file>` 可以是本地视频/音频文件，也可以是受支持的 YouTube / B 站 URL。产物写入 `--work-root` 下的视频子目录（默认 `tools/videodub/work/<视频名>/`）。
+`<url|file>` 可以是本地视频/音频文件，也可以是受支持的 YouTube / B 站 URL。产物写入 `--work-root` 下的视频子目录（默认 `tools/videodub/work/<视频名>/`）；传 `--work-dir <path>` 时直接使用该目录，不再按 `<work-root>/<视频名>` 计算。
+
+#### 机器可读事件（`--events <file>`）
+
+给 `--events <jsonl>` 时，`dub.py run` 在运行开始时清空/新建该文件，每写一行立刻 flush，每行一个 JSON 对象：
+
+| 事件 | 行格式 | 说明 |
+|---|---|---|
+| 工作目录 | `{"event":"work","path":"<绝对 workdir 路径>"}` | 首行，先于任何阶段事件 |
+| 阶段开始 | `{"event":"stage","name":"<name>","state":"start"}` | 每个阶段进入前一行 |
+| 阶段完成 | `{"event":"stage","name":"<name>","state":"done","seconds":<float>}` | 阶段结束后一行 |
+| 完成 | `{"event":"done","path":"<绝对 final 路径>"}` | 成功收尾的末行，`final` 为成片路径 |
+
+阶段名沿用现有管线：`fetch, asr, fix, translate, tts, assemble, subtitles, burn, materials, covers`（`burn`/`materials`/`covers` 按选项与输入条件出现）。`tts_failed` 非空而失败的运行只写已发生的阶段事件，不写 `done` 末行（由退出码表达失败）；不传 `--events` 时不创建任何事件文件，stdout 与产物不变。
 
 ### 导出投稿包
 
@@ -45,6 +58,8 @@ uv run --directory tools/videodub python dub.py export-bundle <workdir>
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `--work-root` | `./work` | 输出根目录；每个视频一个子目录 |
+| `--work-dir` | 无 | 显式工作目录，覆盖 `<work-root>/<视频名>` 计算 |
+| `--events` | 无 | 机器可读 JSONL 事件文件（每行一个 JSON 对象，写后 flush；格式见上文「机器可读事件」） |
 | `--lang` | `ZH` | IndexTTS 目标语言代码（`ZH`/`EN`/`JA`/`ES`/`AR`） |
 | `--src-lang` | 自动 | 强制 ASR 源语言（如 `en`） |
 | `--asr-model` | `large-v3-turbo` | faster-whisper 模型名 |
