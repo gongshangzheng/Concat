@@ -1,77 +1,118 @@
-# VideoDub — 视频翻译 + 音色/语气克隆配音管线
+# videodub — 翻译配音、封面与投稿物料工具链
 
-把英文（或任意语言）视频/音频变成中文配音版本：**yt-dlp → faster-whisper → LLM 翻译 → IndexTTS-2.5（克隆原声 + 继承原语气 + 语速对齐）→ Demucs 保留背景乐 → 混音/响度 → 字幕 + 投稿物料**。
+`tools/videodub/` 是 Concat fork 的外部 Python 工具链（独立 `pyproject.toml` 与测试），**不侵入 Concat 的 Rust 核心**：不改 `src/**`、`models/manifest.toml`、`assets/**`，也不要求先构建 Concat。它在任何装有 Python 3.12 + `uv` 的机器上独立运行。
 
-## 目录
+管线把一段外文视频或音频变成中文配音成片：`yt-dlp → faster-whisper → LLM 翻译 → IndexTTS-2.5 克隆音色/继承语气 → Demucs 保留背景乐 → 混音/响度 → 双语字幕 → 双平台文案与横竖封面 → 视频封装`，并支持导出发布包。
 
-| 路径 | 作用 |
-|---|---|
-| `D:\code\IndexTTS` | IndexTTS-2.5 官方仓库 + uv 环境 + 权重 (`checkpoints/`, 5.1 GB) |
-| `tools\videodub` | 本管线（uv 项目，独立于 Concat Rust 核心） |
-| `tools\videodub\work\<视频>` | 每个视频的中间产物与成品 |
-| `D:\models\whisper` | faster-whisper 模型缓存 |
+## 依赖与首次安装
 
-## 用法
+项目依赖写在 `pyproject.toml`（`yt-dlp`、`faster-whisper`、`openai`、`pillow`、`numpy`、`soundfile`、`requests`）。首次同步环境：
 
 ```powershell
-uv run --directory tools/videodub dub.py run "https://www.youtube.com/watch?v=XXXX" --cookies-from-browser chrome
+uv sync --directory tools/videodub
 ```
 
-本地文件也可以直接跑（会走完整流程，只是不下载）：
+需要背景乐人声分离（Demucs）时安装可选 extra：
 
 ```powershell
-uv run dub.py run "D:\videos\test.mp4" --no-materials
+uv sync --directory tools/videodub --extra bgm
 ```
 
-常用选项：
+`--no-bgm` 运行不需要 demucs，只保留人声配音。测试依赖在 dev 组（`pytest>=8`）。
 
-| 选项 | 说明 |
-|---|---|
-| `--no-bgm` | 不做 Demucs 人声分离，只保留配音（首次需要装 `uv sync --extra bgm`） |
-| `--bgm-gain 0.45` | 背景乐增益（默认 0.45，人声说话时再压低 45%） |
-| `--emo-alpha 1.0` | 原句情绪对配音的影响强度（0~1，默认 1.0；0.7~0.8 更稳） |
-| `--burn-sub` | 把中文字幕烧进画面（重编码） |
-| `--force-stage tts` | 只重跑某阶段：`fetch,asr,translate,tts,assemble,mux,materials` |
-| `--force` | 全部重跑 |
-| `--max-segments N` | 只合成前 N 句（快速试听） |
-| `--no-materials` | 跳过标题/简介/封面生成 |
-| `--cover-time 12.5` | 指定封面取自第几秒的画面 |
+## 命令
 
-## 产物（`work\<视频>\`）
+### 运行完整管线
+
+```powershell
+uv run --directory tools/videodub python dub.py run <url|file> [选项]
+```
+
+`<url|file>` 可以是本地视频/音频文件，也可以是受支持的 YouTube / B 站 URL。产物写入 `--work-root` 下的视频子目录（默认 `tools/videodub/work/<视频名>/`）。
+
+### 导出投稿包
+
+```powershell
+uv run --directory tools/videodub python dub.py export-bundle <workdir>
+```
+
+检查工作目录里的成片与横竖封面，结合 `06_materials.json` 写出 `publish.json`（只含相对文件名，供发布流程审阅使用）；缺成片、封面或物料时非零退出并指明缺失文件。
+
+## 选项（`run`）
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `--work-root` | `./work` | 输出根目录；每个视频一个子目录 |
+| `--lang` | `ZH` | IndexTTS 目标语言代码（`ZH`/`EN`/`JA`/`ES`/`AR`） |
+| `--src-lang` | 自动 | 强制 ASR 源语言（如 `en`） |
+| `--asr-model` | `large-v3-turbo` | faster-whisper 模型名 |
+| `--emo-alpha` | `1.0` | 原句情绪对配音的影响强度 0~1 |
+| `--bgm-gain` | `0.45` | 背景乐增益（说话时再 ducking） |
+| `--no-bgm` | 关 | 跳过 Demucs 人声分离，只保留配音 |
+| `--burn-sub` | 关 | 把中文字幕烧进画面（重编码） |
+| `--cookies-from-browser` | 无 | yt-dlp 浏览器 cookies，如 `chrome` / `edge` |
+| `--cover-theme` | `tech-grid` | 封面主题，见下节合法值 |
+| `--cover-ratios` | `4:3,3:4` | 逗号分隔的封面比例，可选 `4:3`/`3:4`/`16:9`/`9:16` |
+| `--force-stage` | 空 | 逗号分隔的要重跑阶段：`fetch,asr,translate,tts,assemble,mux,materials` |
+| `--force` | 关 | 忽略全部缓存重跑 |
+| `--max-segments` | 不限 | 只合成前 N 句（快速试听） |
+| `--no-materials` | 关 | 跳过文案与封面生成 |
+| `--max-height` | `1080` | 下载视频的最大高度 |
+| `--cover-time` | 自动选帧 | 指定封面取帧秒数（保留参数） |
+
+封面主题合法值（非法值解析时报错并列出合法主题）：
+
+- `editorial-dark`：深色胶片压暗 + 白字 + 琥珀 accent
+- `clean-light`：浅色卡片 + 深墨字 + 细边线
+- `tech-grid`：暗底细网格 + 青色 accent（默认）
+- `warm-card`：暖米色底板 + 深棕字 + 圆角相框感
+
+## 产物（`<workdir>/`）
 
 | 文件 | 内容 |
 |---|---|
-| `final.mp4` / `final_subbed.mp4` | 成品视频（中文配音 + 原背景乐） |
+| `final.mp4` | 中文配音成片（原视频流 + AAC 混音；纯音频源则交付 `final.mp3`） |
+| `final.mp3` | 纯音频源的配音成片 |
 | `subs/zh.srt` | 中文字幕 |
 | `subs/bilingual.srt` | 中英双语字幕 |
-| `05_mix.wav` | 纯音频成品（立体声 44.1k，-16 LUFS） |
-| `cover.jpg` | B 站封面 1146×717 |
-| `06_materials.json` | 5 个候选标题、简介、标签 |
-| `02_asr.json` / `03_translate.json` | 逐句原文/译文 + 时间轴 |
+| `05_mix.wav` | 混音后的纯音频成品（立体声 44.1k，loudnorm） |
 | `04_tts/seg_*.wav` | 每句的克隆配音（可单独替换/重录） |
-| `summary.json` | 各阶段耗时与最终路径 |
+| `06_materials.json` | 5 个候选标题、B 站/抖音结构化文案、标签、`covers`、`cover_frames`、来源与参考来源 |
+| `cover_4x3.png` | 横版封面 1200×900 |
+| `cover_3x4.png` | 竖版封面 1200×1600 |
+| `publish.json` | `export-bundle` 导出的投稿包清单（相对文件名） |
+| `summary.json` | 各阶段耗时、最终路径、封面、`tts_failed` 等诊断信息 |
+| `00_meta.json` / `02_asr.json` / `03_translate.json` / `04_tts/index.json` | 中间元数据、转写、翻译与 TTS 索引 |
 
-## 工作流程细节
+请求额外比例 `16:9` / `9:16` 时还会产出 `cover_16x9.png`（1920×1080）与 `cover_9x16.png`（1080×1920）。纯音频（无视频轨）输入跳过封面阶段并记录 warning，不产出 PNG。
 
-1. **fetch** — `yt-dlp` 下载 ≤1080p 的 mp4（YouTube 需要登录/反爬时加 `--cookies-from-browser chrome|edge`），抽 16k 单声道给 ASR、44.1k 立体声给 BGM 分离。
-2. **asr** — `faster-whisper large-v3-turbo`（GPU fp16 + VAD + 词级时间戳），按标点和 11s / 110 字符切成适合配音与字幕的短句。
-3. **translate** — 调用本机 pi 的 OpenAI 兼容网关（`~/.pi/agent/models.json` 里的 magpie，`http://127.0.0.1:3425/v1`），带视频标题/简介/前文做上下文，分块 40 句，严格按 id 返回 JSON。可用环境变量 `VDUB_LLM_BASE_URL / VDUB_LLM_API_KEY / VDUB_LLM_MODEL` 换成任意 OpenAI 兼容服务。
-4. **tts** — IndexTTS-2.5 (`use_bf16=True`, `use_qwen_emo=False`)：
-   - 扬声器参考 `ref.wav`：从原视频前 10~12 秒干净语音拼出，克隆**音色**；
-   - 情绪参考 `emo/seg_XXXX.wav`：**每一句原声**的对应切片，继承**语气**；
-   - 第一遍自然语速合成；超出该句时间槽的句子第二遍用 `duration_factor` 加速（下限 0.72），仍超出由合成阶段用 `atempo` 最多 1.45× 兜底。
-5. **assemble** — 按原时间轴把配音铺回；Demucs `htdemucs` 两轨分离出去掉人声的 `no_vocals` 作为背景乐，说话时自动压低；`loudnorm` 归一到 -16 LUFS。
-6. **subtitles** — 中文 / 中英双语 SRT。
-7. **materials** — LLM 生成 5 个标题候选 + 简介 + 标签；PIL 取视频帧打标题生成封面。
-8. **mux** — 原视频流直拷 + AAC 192k 混音，`+faststart`。
+## 失败语义
 
-## 约束与注意
+- 源路径不存在且不是受支持 URL：明确报错并非零退出。
+- 某句配音没有可用 wav（`04_tts/index.json` 中 `exists` 为假或带 `error`）：仍跑完装配/字幕/封面/物料并写出 `summary.json` 保留诊断产物，`summary.json` 的 `tts_failed` 列出失败句子 id，随后 `pipeline.run` 抛 `RuntimeError`，`dub.py run` 以退出码 `1` 结束，输出包含失败 id。有失败句子的运行不会呈现为完整成品。
+- fetch / asr / translate 异常直接抛出，不吞错。
 
-- **显存（重要）**：IndexTTS-2.5 (bf16) 加载后占约 7.5 GB 显存。不要和其它常驻 GPU 服务同时跑（本机 AmphionLive 占 8.4 GB，两者相加超 16 GB 后会掉进共享内存，实测 RTF 从 ~0.9 恶化到 13）；配音前先停掉它们。
-- **速度**：RTX 5060 Ti 16 GB 独占时 RTF ≈ 0.9（约 1 分钟音频 → 1 分钟合成，另加 ~15 s 模型加载）；Demucs CPU 分离约 0.3 倍实时。
-- **首次加载的辅助模型**：IndexTTS 会把 `hf_cache/w2v-bert-2.0`（4.4 GB）、`semantic_codec`（169 MB）、`campplus_cn_common.bin`（27 MB）、`bigvgan` 下载到 `D:\code\IndexTTS\checkpoints\hf_cache`；不要同时开两个 IndexTTS 进程去下这些文件（会互相写坏，本机踩过 `w2v-bert-2.0` 损坏的坑，删目录重下即可）。
-- **许可证**：IndexTTS 权重为 *bilibili Model Use License*（非商用；商用联系 `indexspeech@bilibili.com`）。搬运 YouTube 视频到 B 站请自行确认内容授权。
-- **多人对话**：当前版本对全片使用同一个音色（单人/双人访谈中另一人也会用同一音色）；需要分角色时再扩展说话人分离。
-- **无 OpenAI key 时**：翻译阶段依赖本机 magpie 网关（pi 正在运行时可用）；否则设置 `VDUB_LLM_BASE_URL/API_KEY/MODEL`。
-- **网络**：HuggingFace 直连超时，ASR 模型走 `hf-mirror.com`（`HF_ENDPOINT=https://hf-mirror.com`）；IndexTTS 权重走 ModelScope。
-- **Windows Defender**：已把 `D:\code`、`D:\DevCache`、`D:\models`、`D:\miniconda3` 加入排除目录（缓解 uv 解压/模型加载被逐文件扫描）。
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `INDEXTTS_DIR` | IndexTTS-2.5 官方仓库与 uv 环境目录（默认 `D:\code\IndexTTS`） |
+| `INDEXTTS_CKPT` | IndexTTS 权重目录（默认 `$INDEXTTS_DIR/checkpoints`） |
+| `VDUB_WORK` | 默认输出根目录（覆盖 `tools/videodub/work`） |
+| `VDUB_WHISPER_DIR` | faster-whisper 模型缓存目录（默认 `D:\models\whisper`） |
+| `VDUB_ASR_MODEL` | 默认 ASR 模型名 |
+| `VDUB_ASR_DEVICE` | ASR 设备选择（CUDA / CPU） |
+| `VDUB_LLM_BASE_URL` | OpenAI 兼容翻译/文案网关地址（覆盖本机默认网关） |
+| `VDUB_LLM_API_KEY` | 上述网关的 API key |
+| `VDUB_LLM_MODEL` | 上述网关的模型名 |
+
+此外 `FFMPEG` / `FFPROBE` / `UV` 可覆盖可执行文件名。
+
+## 限制与注意
+
+- **单音色**：当前版本全片使用同一克隆音色，多人对话会共用同一声音；分角色需要额外说话人分离。
+- **IndexTTS 许可**：权重为 bilibili Model Use License，**仅限非商用**；商用需联系 `indexspeech@bilibili.com`。搬运内容请自行确认授权。
+- **显存**：IndexTTS-2.5 (bf16) 加载后约占 7.5 GB 显存，需独占 GPU；与其它常驻 GPU 服务并行会掉进共享内存、速度急剧恶化。
+- **翻译与文案依赖 OpenAI 兼容网关**：无可用网关/密钥时翻译阶段会失败；文案 LLM 失败时会自动走本地回退文本（仍满足字数与「原视频：<链接>」约束），但翻译本身不静默回退。
+- **首次权重下载**：IndexTTS 辅助模型与 ASR 模型首次加载需要网络（可用镜像）；不要同时启动两个 IndexTTS 进程下载同一缓存。
+- **封面渲染离线**：仅依赖本地 Pillow/numpy 与本地字体，不调用网络服务；真实端到端（下载→识别→配音→混音）需要 GPU 与网络，不在离线测试覆盖内。
